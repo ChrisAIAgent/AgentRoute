@@ -12,6 +12,7 @@ from app.errors import AppError
 from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions
 from app.services.importer import ImportStore
 from app.services.jobs import JobStore
+from app.services.idempotency import IdempotencyStore
 
 
 def create_app(database_url=DATABASE_URL):
@@ -22,6 +23,7 @@ def create_app(database_url=DATABASE_URL):
         application.state.engine = engine
         application.state.sessions = sessionmaker(engine, expire_on_commit=False)
         application.state.imports = ImportStore()
+        application.state.idempotency = IdempotencyStore(application.state.sessions)
         application.state.jobs = JobStore(application.state.sessions)
         yield
         application.state.jobs.close()

@@ -115,3 +115,14 @@ class ColumnConfig(Base):
     label = Column(Text, nullable=False)
     seq = Column(Integer, nullable=False)
     enabled = Column(Integer, nullable=False, default=1)
+
+
+class IdempotencyKey(Base):
+    __tablename__ = "idempotency_key"
+    key = Column(Text, primary_key=True)
+    scope = Column(Text, nullable=False, index=True)
+    request_hash = Column(Text, nullable=False)
+    status_code = Column(Integer, nullable=False)
+    response_json = Column(Text, nullable=False)
+    created_at = Column(Text, nullable=False)
+    expires_at = Column(Text, nullable=False, index=True)

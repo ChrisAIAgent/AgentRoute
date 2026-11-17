@@ -32,5 +32,8 @@ def status(pid: int, key: str, request: Request, db=Depends(get_db)):
     return request.app.state.imports.snapshot(pid, key)
 
 @router.post("/commit")
-def commit(pid: int, data: ImportCommit, request: Request, if_match: str | None = Header(None), db=Depends(get_db)):
-    return importer.commit(db, request.app.state.imports, pid, data.import_id, if_match)
+def commit(pid: int, data: ImportCommit, request: Request, if_match: str | None = Header(None),
+           idempotency_key: str | None = Header(None), db=Depends(get_db)):
+    return request.app.state.idempotency.execute(idempotency_key,f'{pid}:imports/commit',
+        {'body':data.model_dump(mode='json'),'if_match':if_match},200,
+        lambda: importer.commit(db, request.app.state.imports, pid, data.import_id, if_match))
