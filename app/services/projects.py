@@ -3,7 +3,7 @@ import json
 from sqlalchemy import select, update, func
 
 from app.errors import AppError
-from app.models import Project, Driver, Visit, ColumnConfig, timestamp
+from app.models import Project, Driver, Visit, Solution, ColumnConfig, timestamp
 
 DEFAULT_COLUMNS = [
     "Driver Name", "Driver Phone", "Stop Number", "Visit Name", "Address", "Street",
@@ -32,8 +32,9 @@ def detail(db, project):
     result = serialize(project)
     result["visit_count"] = db.scalar(select(func.count()).select_from(Visit).where(Visit.project_id == project.id))
     result["driver_count"] = db.scalar(select(func.count()).select_from(Driver).where(Driver.project_id == project.id))
-    result["current_solution"] = None
-    result["status"] = "draft"
+    solution=db.get(Solution,project.active_solution_id) if project.active_solution_id else None
+    result["current_solution"] = solution.id if solution else None
+    result["status"] = solution.status if solution else "draft"
     return result
 
 
@@ -83,7 +84,7 @@ def delete_project(db, pid, header):
 def duplicate_project(db, pid, name):
     source = get_project(db, pid)
     data = serialize(source)
-    for key in ("id", "version", "created_at", "updated_at"):
+    for key in ("id", "version", "created_at", "updated_at", "active_solution_id"):
         data.pop(key)
     copy = Project(**{**data, "name": name, "version": 0})
     db.add(copy)

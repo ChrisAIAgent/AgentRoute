@@ -15,7 +15,7 @@ def check(response):
 def main():
     with httpx.Client(base_url="http://127.0.0.1:8080", timeout=30, trust_env=False) as client:
         assert client.get('/').status_code == 200
-        assert check(client.get('/api/health')) == {'status':'ok','solver':'unavailable'}
+        assert check(client.get('/api/health'))['status']=='ok'
         name = f"11.17阶段1验收-{time.time_ns()}"
         project = check(client.post('/api/projects', json={'name':name,'plan_date':'2026-11-17'}))
         pid, blockers = project['id'], 0

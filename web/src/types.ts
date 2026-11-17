@@ -1,6 +1,11 @@
-export interface Project { id: number; name: string; plan_date: string; version: number; visit_count: number; driver_count: number; status: string }
+export interface Project { id: number; name: string; plan_date: string; version: number; visit_count: number; driver_count: number; status: string; current_solution: number | null }
 export interface Driver { id: number; name: string; person_key: string; trip_seq: number; plate: string | null; phone: string | null; capacity: number; shift_start: number; shift_end: number; start_address: string }
 export interface Visit { id: number; name: string; address: string; lat: number | null; lng: number | null; tw_start: number | null; tw_end: number | null; duration_min: number; load: number; notes: string | null; notes2: string | null; types: string | null; custom_notes: Record<string,string>; geocode_state: string }
 export interface Issue { row: number; level: string; field: string; message: string }
 export interface Preview { import_id: string; state: string; done: number; total: number | null; columns: string[]; fields: string[]; mapping: Record<string,string>; blockers: number; warnings: number; issues: Issue[]; error?: string }
 export const hhmm = (n: number | null) => n == null ? '' : `${String(Math.floor(n / 60)).padStart(2,'0')}:${String(n % 60).padStart(2,'0')}`;
+
+export interface Step { id: number; driver_id: number; visit_id: number|null; seq: number; stop_number: number; arrival_min: number; start_min: number|null; finish_min: number|null; idle_min: number; duration_min: number; distance_m: number|null; distance_km: number|null; load: number|null; visit: Visit|null }
+export interface PlannedDriver extends Driver { steps: Step[]; total_load: number; number_of_stops: number }
+export interface Solution { id: number; version_no: number; fingerprint: string; metrics: { vehicles_used: number; unserved: number; total_distance_km: number; total_time_min: number; late_count: number; late_minutes: number; overtime_minutes: number; solve_ms: number; feasible: boolean; solver: string; solver_version: string }; drivers: PlannedDriver[]; unserved: {visit_id:number;reason:string;detail:string;visit:Visit}[]; timeline: {start_min:number;end_min:number;ticks:number[]}; warnings:{code:string;detail:string;driver_ids:number[]}[] }
+export interface Job {job_id:string;state:'running'|'succeeded'|'failed';progress:{phase:string;done:number;total:number};result?:{solution_id:number;version:number}}

@@ -22,6 +22,9 @@ class Project(Base):
     export_prefix = Column(Text, nullable=False, default="Routific")
     options = Column(Text, nullable=False, default="{}")
     version = Column(Integer, nullable=False, default=0)
+    depot_lat = Column(Float, nullable=False, default=45.40021)
+    depot_lng = Column(Float, nullable=False, default=-73.51757)
+    active_solution_id = Column(Integer)
     created_at = Column(Text, nullable=False, default=timestamp)
     updated_at = Column(Text, nullable=False, default=timestamp)
 
@@ -82,6 +85,8 @@ class Solution(Base):
     solver = Column(Text)
     metrics = Column(Text, nullable=False, default="{}")
     options = Column(Text, nullable=False, default="{}")
+    unserved = Column(Text, nullable=False, default="[]")
+    fingerprint = Column(Text, nullable=False, default="")
     created_at = Column(Text, nullable=False, default=timestamp)
 
 
@@ -93,9 +98,9 @@ class Step(Base):
     visit_id = Column(Integer, ForeignKey("visit.id"))
     stop_number = Column(Integer, nullable=False)
     seq = Column(Integer, nullable=False)
-    arrival_time = Column(Text, nullable=False)
-    start_time = Column(Text)
-    finish_time = Column(Text)
+    arrival_min = Column(Integer, nullable=False)
+    start_min = Column(Integer)
+    finish_min = Column(Integer)
     idle_min = Column(Integer, nullable=False, default=0)
     distance_m = Column(Float)  # NULL preserves the ADR-003 uncomputed-distance state.
     load = Column(Integer)

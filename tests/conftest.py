@@ -55,3 +55,14 @@ def xlsx(rows):
     book.save(output)
     book.close()
     return output.getvalue()
+
+
+@pytest.fixture
+def small_snapshot():
+    return {'project':{'id':1,'version':0,'depot_lat':45.40021,'depot_lng':-73.51757},
+            'drivers':[{'id':i+1,'seq':i+1,'name':f'D{i+1}','person_key':f'P{i+1}','trip_seq':1,
+                        'plate':None,'phone':None,'capacity':20,'start_lat':None,'start_lng':None,
+                        'shift_start':690,'shift_end':1020,'start_address':'depot'} for i in range(3)],
+            'visits':[{'id':i+1,'name':f'V{i+1}','lat':45.401+i*.0005,'lng':-73.518-i*.0003,
+                       'duration_min':5,'load':2,'tw_start':690,'tw_end':990,'address':'address',
+                       'notes':None,'notes2':None,'types':None,'custom_notes':{}} for i in range(20)]}

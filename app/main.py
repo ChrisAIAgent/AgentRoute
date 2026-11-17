@@ -9,8 +9,9 @@ from sqlalchemy.orm import sessionmaker
 from app.config import DATABASE_URL, WEB_DIST
 from app.db import make_engine, migrate
 from app.errors import AppError
-from app.api import health, projects, imports, drivers, visits
+from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions
 from app.services.importer import ImportStore
+from app.services.jobs import JobStore
 
 
 def create_app(database_url=DATABASE_URL):
@@ -21,7 +22,9 @@ def create_app(database_url=DATABASE_URL):
         application.state.engine = engine
         application.state.sessions = sessionmaker(engine, expire_on_commit=False)
         application.state.imports = ImportStore()
+        application.state.jobs = JobStore(application.state.sessions)
         yield
+        application.state.jobs.close()
         application.state.imports.close()
         engine.dispose()
 
@@ -36,7 +39,7 @@ def create_app(database_url=DATABASE_URL):
         return JSONResponse(status_code=422, content={"code": "E_VALIDATION", "message": "输入不合法，请检查字段",
                             "detail": {"errors": [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]}})
 
-    for module in (health, projects, imports, drivers, visits):
+    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions):
         application.include_router(module.router)
 
     @application.api_route("/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"])

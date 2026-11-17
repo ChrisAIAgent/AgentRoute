@@ -4,4 +4,5 @@ router = APIRouter(prefix="/api")
 
 @router.get("/health")
 def health():
-    return {"status": "ok", "solver": "unavailable"}
+    import ortools
+    return {"status": "ok", "solver": "ortools", "solver_version":ortools.__version__}
