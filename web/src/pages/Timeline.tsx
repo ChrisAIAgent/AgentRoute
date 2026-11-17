@@ -4,7 +4,7 @@ import { Job, Project, Solution } from '../types';
 import Gantt from '../components/Gantt';
 import TimelineToolbar from '../components/TimelineToolbar';
 
-const phases:Record<string,string>={reading_inputs:'读取输入',matrix_ready:'距离矩阵完成',first_solution:'首解已找到',search_finished:'路线搜索完成',saved:'已保存'};
+const phases:Record<string,string>={starting:'启动求解进程',reading_inputs:'读取输入',matrix_ready:'距离矩阵完成',first_solution:'首解已找到',search_finished:'路线搜索完成',saved:'已保存'};
 
 export default function Timeline({project,changed,onError}:{project:Project;changed:()=>Promise<void>;onError:(e:unknown)=>void}){
   const [solution,setSolution]=useState<Solution|null>(null),[jobId,setJobId]=useState<string|null>(()=>localStorage.getItem(`solve-${project.id}`)),[job,setJob]=useState<Job|null>(null),[starting,setStarting]=useState(false),[expanded,setExpanded]=useState(false),[error,setError]=useState('');
@@ -12,7 +12,7 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
   const key=`solve-${project.id}`;
   useEffect(()=>{let active=true;if(project.current_solution)api<Solution>(`/solutions/${project.current_solution}`).then(s=>{if(active)setSolution(s);}).catch(onError);return()=>{active=false;};},[project.current_solution,project.id]);
   useEffect(()=>{if(!jobId)return;let active=true;let timer:ReturnType<typeof setTimeout>;localStorage.setItem(key,jobId);
-    async function poll(){try{const value=await api<Job>(`/jobs/${jobId}`);if(!active)return;setJob(value);if(value.state==='succeeded'&&value.result){const result=await api<Solution>(`/solutions/${value.result.solution_id}`);if(!active)return;setSolution(result);localStorage.removeItem(key);setJobId(null);await changedRef.current();}else{timer=setTimeout(poll,300);}}
+    async function poll(){try{const value=await api<Job>(`/jobs/${jobId}`);if(!active)return;setJob(value);if(value.state==='succeeded'&&value.result){const result=await api<Solution>(`/solutions/${value.result.solution_id}`);if(!active)return;setSolution(result);localStorage.removeItem(key);setJobId(null);await changedRef.current();}else if(value.state==='cancelled'){localStorage.removeItem(key);setJobId(null);}else{timer=setTimeout(poll,300);}}
       catch(e){if(active){setError(e instanceof Error?e.message:String(e));localStorage.removeItem(key);setJobId(null);if(e instanceof ApiError&&e.code==='E_INPUT_CHANGED')await changedRef.current();}}}
     void poll();return()=>{active=false;clearTimeout(timer);};
   },[jobId,key]);
@@ -20,7 +20,7 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
   return <><TimelineToolbar expanded={expanded} setExpanded={setExpanded}/>{error&&<p role="alert" className="inline-error">{error}</p>}
     {jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
     {solution?<><div className="solution-metrics"><span>{solution.metrics.vehicles_used} routes</span><span>{solution.metrics.total_distance_km.toFixed(2)} km</span><span>{solution.metrics.total_time_min} min</span><span>迟到 {solution.metrics.late_count} 停点 / {solution.metrics.late_minutes} min</span><span>OR-Tools {solution.metrics.solver_version}</span></div><Gantt solution={solution} expanded={expanded}/>
-      <div className="unserved"><strong>UNSCHEDULED ({solution.unserved.length})</strong>{solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {u.detail}</div>)}</div>{solution.warnings.map((w,i)=><p key={i} className="inline-error">{w.detail}（{w.driver_ids.join(', ')}）</p>)}</>:<p>尚未生成路线</p>}
+      <div className="unserved"><strong>UNSCHEDULED ({solution.unserved.length})</strong>{solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {typeof u.detail==='string'?u.detail:JSON.stringify(u.detail)}</div>)}</div>{solution.warnings.map((w,i)=><p key={i} className="inline-error">{w.detail}（{w.driver_ids.join(', ')}）</p>)}</>:<p>尚未生成路线</p>}
     <div className="solve-actions"><button className="primary" disabled={starting||!!jobId} onClick={start}>Reoptimize</button></div>
   </>;
 }

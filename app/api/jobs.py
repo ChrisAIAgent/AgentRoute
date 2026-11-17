@@ -10,3 +10,8 @@ def read(key:str,request:Request):
         error=job['error']
         return JSONResponse(status_code=error['status'],content={**job,**error})
     return job
+
+
+@router.delete('/{key}')
+def cancel(key:str,request:Request):
+    return request.app.state.jobs.cancel(key)

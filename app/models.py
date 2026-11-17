@@ -126,3 +126,21 @@ class IdempotencyKey(Base):
     response_json = Column(Text, nullable=False)
     created_at = Column(Text, nullable=False)
     expires_at = Column(Text, nullable=False, index=True)
+
+
+class Job(Base):
+    __tablename__ = 'job'
+    __table_args__ = (CheckConstraint("state IN ('queued','running','cancelling','cancelled','succeeded','failed')"),)
+    id = Column(Text, primary_key=True)
+    project_id = Column(Integer, ForeignKey('project.id', ondelete='CASCADE'), nullable=False)
+    kind = Column(Text, nullable=False)
+    state = Column(Text, nullable=False)
+    phase = Column(Text, nullable=False)
+    done = Column(Integer, nullable=False, default=0)
+    total = Column(Integer, nullable=False, default=5)
+    input_version = Column(Integer, nullable=False)
+    result_solution_id = Column(Integer, ForeignKey('solution.id', ondelete='SET NULL'))
+    error_json = Column(Text)
+    cancel_requested = Column(Integer, nullable=False, default=0)
+    created_at = Column(Text, nullable=False, default=timestamp)
+    updated_at = Column(Text, nullable=False, default=timestamp)

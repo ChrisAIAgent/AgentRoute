@@ -30,33 +30,53 @@ def individual_reason(visit, index, drivers, matrix, count, mode):
 
 
 def dropped_reason(visit, routes, snapshot, matrix, options):
-    """Diagnose insertion into final routes; never call soft lateness a hard-window failure."""
-    count=len(snapshot['visits'])
-    indices={v['id']:i for i,v in enumerate(snapshot['visits'])}
+    """Explain the cheapest feasible insertion using the solver's objective units."""
+    if not coordinate_ok(visit['lat'],visit['lng']):
+        return 'no_route',{'lat':visit['lat'],'lng':visit['lng'],'geocode_state':visit.get('geocode_state'),'message':'坐标无效，无法计算路线'}
     visits={v['id']:v for v in snapshot['visits']}
-    capacity_fit,shift_fit=False,False
+    indices={v['id']:i for i,v in enumerate(snapshot['visits'])}
+    count=len(visits); weights=options['weights']
+    free=[]; candidates=[]; shift_candidates=[]; earliest=[]; requirements=[]; available=[]
+    def evaluate(ids,d,depot):
+        finish=d['shift_start'];previous=depot;metres=travel=late=0;arrivals=[]
+        for vid in ids:
+            v=visits[vid];index=indices[vid]
+            arrival=finish+matrix['travel'][previous][index]
+            start=max(arrival,v['tw_start'] or 0)
+            arrivals.append((vid,arrival,start))
+            late+=max(0,start-v['tw_end']) if v['tw_end'] is not None else 0
+            metres+=matrix['metres'][previous][index];travel+=matrix['travel'][previous][index]
+            finish=start+v['duration_min'];previous=index
+        metres+=matrix['metres'][previous][depot];travel+=matrix['travel'][previous][depot]
+        returned=finish+matrix['travel'][previous][depot]
+        cost=metres/1000*weights['distance']+travel*weights['time']+late*weights['late']+(weights['vehicles'] if ids else 0)
+        return returned,metres,cost,arrivals
     for i,d in enumerate(snapshot['drivers']):
-        ordered=[vid for vid,_ in routes[d['id']]['visits']]
-        if d['capacity'] and sum(visits[vid]['load'] for vid in ordered)+visit['load']>d['capacity']:
-            continue
-        capacity_fit=True
-        for position in range(len(ordered)+1):
-            finish,previous,window_ok=d['shift_start'],count+i,True
-            for vid in ordered[:position]+[visit['id']]+ordered[position:]:
-                v=visits[vid]; index=indices[vid]
-                start=max(finish+matrix['travel'][previous][index],v['tw_start'] or 0)
-                if v['tw_end'] is not None and start>v['tw_end']:
-                    window_ok=False
-                finish,previous=start+v['duration_min'],index
-            if finish+matrix['travel'][previous][count+i]<=shift_end(d):
-                shift_fit=True
-                if options['tw_mode']=='soft' or window_ok:
-                    return 'no_route','在当前搜索与目标权重下未选入路线，可人工复核'
-    if not capacity_fit:
-        return 'capacity','最终各趟次剩余容量不足'
-    if not shift_fit:
-        return 'shift','插入最终路线会超过班次结束时间'
-    return 'time_window','插入最终路线会违反硬时间窗'
+        ids=[vid for vid,_ in routes[d['id']]['visits']]
+        remaining=d['capacity']-sum(visits[x]['load'] for x in ids) if d['capacity'] else float('inf')
+        free.append(remaining)
+        if remaining<visit['load']:continue
+        base=evaluate(ids,d,count+i)
+        available.append(max(0,shift_end(d)-base[0]))
+        for position in range(len(ids)+1):
+            current=evaluate(ids[:position]+[visit['id']]+ids[position:],d,count+i)
+            requirements.append(max(0,current[0]-base[0]))
+            if current[0]>shift_end(d):continue
+            shift_candidates.append(current)
+            starts={vid:start for vid,arrival,start in current[3]}
+            earliest.append(next(arrival for vid,arrival,start in current[3] if vid==visit['id']))
+            if options['tw_mode']=='hard' and any(visits[vid]['tw_end'] is not None and start>visits[vid]['tw_end'] for vid,start in starts.items()):continue
+            candidates.append({'extra_km':(current[1]-base[1])/1000,'extra_cost':current[2]-base[2],'best_driver_id':d['id']})
+    if free and max(free)<visit['load']:
+        return 'capacity',{'load':visit['load'],'max_free_capacity':max(free)}
+    if not shift_candidates:
+        return 'shift',{'required_minutes':min(requirements) if requirements else visit['duration_min'],'max_free_minutes':max(available,default=0)}
+    if not candidates:
+        return 'time_window',{'earliest_arrival':min(earliest,default=None),'tw_end':visit['tw_end'],'message':'插入会违反本点或后续停点的硬时间窗'}
+    best=min(candidates,key=lambda c:(c['extra_cost'],c['best_driver_id']))
+    if best['extra_cost']>weights['unserved']:
+        return 'distance',best
+    return 'no_route',{'lat':visit['lat'],'lng':visit['lng'],'geocode_state':visit.get('geocode_state'),**best,'message':'存在可行插入，但当前启发式未选入，需人工复核'}
 
 
 def solve(snapshot, options, progress=lambda phase:None):
@@ -75,6 +95,10 @@ def solve(snapshot, options, progress=lambda phase:None):
     for i,v in enumerate(visits):
         reason,detail=individual_reason(v,i,drivers,matrix,len(visits),options['tw_mode'])
         if reason:
+            if reason=='capacity':detail={'load':v['load'],'max_free_capacity':max((d['capacity'] for d in drivers),default=0),'message':detail}
+            elif reason=='shift':detail={'required_minutes':min(max(drivers[j]['shift_start']+matrix['travel'][len(visits)+j][i],v['tw_start'] or 0)+v['duration_min']+matrix['travel'][i][len(visits)+j]-drivers[j]['shift_start'] for j in range(len(drivers))),'max_free_minutes':max(shift_end(d)-d['shift_start'] for d in drivers),'message':detail}
+            elif reason=='time_window':detail={'earliest_arrival':min(d['shift_start']+matrix['travel'][len(visits)+j][i] for j,d in enumerate(drivers)),'tw_end':v['tw_end'],'message':detail}
+            else:detail={'lat':v['lat'],'lng':v['lng'],'geocode_state':v.get('geocode_state'),'message':detail}
             unserved.append({'visit_id':v['id'],'reason':reason,'detail':detail,
                              'window':[v['tw_start'],v['tw_end']]})
         else:
