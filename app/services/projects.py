@@ -17,7 +17,7 @@ DEFAULT_COLUMNS = [
 def get_project(db, pid):
     project = db.get(Project, pid)
     if project is None:
-        raise AppError(404, "NOT_FOUND", "项目不存在，请返回项目列表")
+        raise AppError(404, "E_NOT_FOUND", "项目不存在，请返回项目列表")
     return project
 
 

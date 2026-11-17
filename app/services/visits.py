@@ -6,7 +6,7 @@ from app.services.projects import claim_version, serialize, get_project
 def patch_visit(db, vid, data, header):
     visit = db.get(Visit, vid)
     if visit is None:
-        raise AppError(404, "NOT_FOUND", "停点不存在，请刷新列表")
+        raise AppError(404, "E_NOT_FOUND", "停点不存在，请刷新列表")
     claim_version(db, visit.project_id, header)
     for key, value in data.items():
         setattr(visit, key, value)

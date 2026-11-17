@@ -15,7 +15,7 @@ export default function App(){
   function onError(value:unknown){setError(value instanceof Error?value.message:String(value));if(value instanceof ApiError&&value.status===409&&['E_VERSION_CONFLICT','E_INPUT_CHANGED'].includes(value.code)){void refresh().catch(()=>{});setRefreshKey(k=>k+1);}}
   function navigate(next:string){setError('');setPage(next);}
   const title=page==='projects'?'Projects':page==='upload'?'Upload':page==='drivers'?'Drivers':page==='timeline'?'Timeline':'Stops';
-  return <PageLayout page={page} project={page==='projects'?null:project} navigate={navigate} toolbar={<><h1>{title}</h1>{project&&page!=='projects'&&page!=='upload'&&<button onClick={()=>navigate('upload')}><UploadIcon size={16}/> Upload</button>}</>} subbar={page==='stops'?`Manage stops (${project?.visit_count??0})`:page==='drivers'?`Drivers (${project?.driver_count??0})`:title}>
+  return <PageLayout page={page} project={page==='projects'?null:project} navigate={navigate} toolbar={<><h1>{title}</h1>{project&&page!=='projects'&&page!=='upload'&&<button onClick={()=>navigate('upload')}><UploadIcon size={16}/> Upload</button>}</>} subbar={page==='timeline'?null:page==='stops'?`Manage stops (${project?.visit_count??0})`:page==='drivers'?`Drivers (${project?.driver_count??0})`:title}>
     {error&&<p className="inline-error" role="alert">{error}</p>}
     {page==='projects'&&<Projects refreshKey={refreshKey} onError={onError} open={(p,upload)=>{setProject(p);navigate(upload?'upload':'stops');}}/>}
     {project&&page==='stops'&&<Stops key={project.id} project={project} changed={refresh} onError={onError}/>}

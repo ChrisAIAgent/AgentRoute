@@ -46,7 +46,7 @@ def create_app(database_url=DATABASE_URL):
 
     @application.api_route("/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"], include_in_schema=False)
     def unknown_api(path: str):
-        raise AppError(404, "NOT_FOUND", "接口不存在，请检查路径")
+        raise AppError(404, "E_NOT_FOUND", "接口不存在，请检查路径")
 
     if WEB_DIST.exists():
         application.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")
