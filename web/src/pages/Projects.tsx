@@ -1,10 +1,10 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, listAll } from '../api';
 import { Project } from '../types';
 
 export default function Projects({open,refreshKey,onError}: {open:(project:Project, upload?:boolean)=>void; refreshKey:number; onError:(error:unknown)=>void}) {
   const [projects,setProjects]=useState<Project[]>([]), [form,setForm]=useState<'create'|'upload'|null>(null), [busy,setBusy]=useState(false);
-  const load=()=>api<Project[]>('/projects').then(setProjects).catch(onError);
+  const load=()=>listAll<Project>('/projects').then(setProjects).catch(onError);
   useEffect(()=>{void load();},[refreshKey]);
   async function create(event:FormEvent<HTMLFormElement>) {event.preventDefault(); const data=new FormData(event.currentTarget); setBusy(true); try {const project=await api<Project>('/projects','POST',{name:data.get('name'),plan_date:data.get('date')}); setForm(null); open(project,form==='upload');} catch(error){onError(error);} finally{setBusy(false);}}
   async function remove(project:Project) {if(!confirm(`删除项目“${project.name}”及其司机、停点？`))return; try {await api(`/projects/${project.id}`,'DELETE',undefined,project.version); await load();}catch(error){onError(error);await load();}}

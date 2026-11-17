@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, Depends, Header, Response, Query
 from sqlalchemy import select
 
 from app.db import get_db
+from app.services.pagination import page
 from app.models import Project
 from app.schemas import ProjectCreate, ProjectPatch, Duplicate
 from app.services import projects
@@ -9,8 +10,8 @@ from app.services import projects
 router = APIRouter(prefix="/api/projects")
 
 @router.get("")
-def list_projects(db=Depends(get_db)):
-    return [projects.detail(db, p) for p in db.scalars(select(Project).order_by(Project.id.desc()))]
+def list_projects(limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0),db=Depends(get_db)):
+    return page(db,Project,select(Project).order_by(Project.id.desc()),lambda p:projects.detail(db,p),limit,offset)
 
 @router.post("", status_code=201)
 def create(data: ProjectCreate, db=Depends(get_db)):

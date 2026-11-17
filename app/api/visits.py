@@ -18,7 +18,7 @@ def visits(pid: int, limit: int = Query(50, ge=1, le=500), offset: int = Query(0
         filters.append(or_(Visit.name.contains(q, autoescape=True), Visit.address.contains(q, autoescape=True)))
     total = db.scalar(select(func.count()).select_from(Visit).where(*filters))
     rows = db.scalars(select(Visit).where(*filters).order_by(Visit.id).offset(offset).limit(limit))
-    return {"items": [serialize(v) for v in rows], "total": total}
+    return {"items": [serialize(v) for v in rows], "total": total, "limit": limit, "offset": offset}
 
 @router.patch("/visits/{vid}")
 def patch(vid: int, data: VisitPatch, if_match: str | None = Header(None), db=Depends(get_db)):

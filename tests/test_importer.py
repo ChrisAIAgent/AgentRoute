@@ -37,8 +37,8 @@ def test_real_samples(client,project):
         assert response['total']==150
         rows.extend(response['items'])
     assert len({v['id'] for v in rows})==150
-    assert len(client.get(f"/api/projects/{project['id']}/drivers").json())==6
-    driver=client.get(f"/api/projects/{project['id']}/drivers").json()[1]
+    assert len(client.get(f"/api/projects/{project['id']}/drivers").json()['items'])==6
+    driver=client.get(f"/api/projects/{project['id']}/drivers").json()['items'][1]
     assert driver['name']=='MTL-Tony-2' and driver['person_key']=='MTL-Tony' and driver['trip_seq']==2
     assert client.get(f"/api/projects/{project['id']}/visits?q={rows[0]['name']}").json()['total']==1
     assert rows[0]['custom_notes']['合并订单号']=='999149559;999163456'
@@ -87,7 +87,7 @@ def test_trip_normalization_and_overlap(client,project,first_end,second_start,wa
     assert bool(overlap)==warning
     if overlap: assert overlap[0]['row']==3
     assert commit(client,project,report).status_code==200
-    trips=client.get(f"/api/projects/{project['id']}/drivers").json()
+    trips=client.get(f"/api/projects/{project['id']}/drivers").json()['items']
     assert [d['name'] for d in trips]==['MTL-A','MTL-A-2']
     assert [d['person_key'] for d in trips]==['MTL-A','MTL-A']
     assert [d['trip_seq'] for d in trips]==[1,2]

@@ -23,3 +23,15 @@ export function upload(path: string, data: FormData, progress: (value: number) =
     xhr.send(data);
   });
 }
+
+
+export interface Page<T> {items:T[];total:number;limit:number;offset:number}
+export async function listAll<T>(path:string):Promise<T[]> {
+  const rows:T[]=[];
+  for(let offset=0;;){
+    const page=await api<Page<T>>(`${path}${path.includes('?')?'&':'?'}limit=500&offset=${offset}`);
+    rows.push(...page.items);
+    offset+=page.items.length;
+    if(offset>=page.total||page.items.length===0)return rows;
+  }
+}

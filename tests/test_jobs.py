@@ -69,7 +69,7 @@ def test_async_persist_activate_and_solution_isolation(client,project,small_snap
     activated=client.post(f'/api/solutions/{ids[0]}/activate',headers={'If-Match':str(detail['version'])})
     assert activated.status_code==200
     assert client.get(f"/api/projects/{project['id']}").json()['current_solution']==ids[0]
-    assert len(client.get(f"/api/projects/{project['id']}/solutions").json())==2
+    assert len(client.get(f"/api/projects/{project['id']}/solutions").json()['items'])==2
     with client.app.state.sessions() as db:
         earlier=db.get(Solution,ids[0])
         assert earlier.unserved=='[]' and earlier.fingerprint==first['fingerprint']
