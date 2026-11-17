@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+data/
+out/
+*.db
+*.db-wal
+*.db-shm
+web/node_modules/
+web/dist/
+停点/
+司机Excel表/
+Routific导出结果/
+区域图/
+订单分配工作.docx

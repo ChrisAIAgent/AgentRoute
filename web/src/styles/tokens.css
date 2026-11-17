@@ -1,0 +1,120 @@
+/* ============================================================
+   设计令牌 · 唯一色值来源
+   规范见 docs/02-视觉设计规范.md
+   前端请勿在组件里手写 hex，一律 var(--xxx)
+   ============================================================ */
+
+:root {
+  /* ---------- 品牌与语义 ---------- */
+  --c-primary:        #469CFC;
+  --c-primary-hover:  #2E86E8;
+  --c-primary-soft:   #EBF4FF;
+
+  --c-text:           #2B3639;
+  --c-text-secondary: #485A5F;
+  --c-text-muted:     #91A1A7;
+
+  --c-border:         #E0E7E9;
+  --c-border-strong:  #B5C4C9;
+  --c-bg-app:         #E5E3DF;
+  --c-bg-surface:     #FFFFFF;
+  --c-bg-subtle:      #F5F7F8;
+
+  --c-danger:         #F16466;
+  --c-warning:        #FF9500;
+  --c-success:        #4CD964;
+  --c-info:           #469CFC;
+
+  --c-danger-soft:    rgba(241, 100, 102, .10);
+  --c-warning-soft:   rgba(255, 149, 0, .12);
+  --c-success-soft:   rgba(76, 217, 100, .12);
+
+  /* ---------- 车辆配色（顺序即分配顺序） ---------- */
+  --d1:  #5856D6;  --d1-strong: #312FC1;  --d1-soft: #9B9AE6;
+  --d2:  #FF2D55;  --d2-strong: #F0002E;  --d2-soft: #FF8199;
+  --d3:  #007AFF;  --d3-strong: #0062CC;  --d3-soft: #66AFFF;
+  --d4:  #FF9500;  --d4-strong: #CC7700;  --d4-soft: #FFBF66;
+  --d5:  #AAD723;  --d5-strong: #88AC1C;  --d5-soft: #CDE979;
+  --d6:  #4CD964;  --d6-strong: #29C143;  --d6-soft: #94E8A2;
+  --d7:  #EF4294;  --d7-strong: #E11375;  --d7-soft: #F58EBF;
+  --d8:  #FFCC00;  --d8-strong: #CCA300;  --d8-soft: #FFE066;
+  --d9:  #64D2FF;  --d9-strong: #0091C2;  --d9-soft: #B3E9FF;
+  --d10: #FF3B30;  --d10-strong: #F20D00; --d10-soft: #FF8983;
+  --d11: #5AC8FA;  --d11-strong: #18B2F8; --d11-soft: #9CDEFC;
+  --d12: #8E8E93;  --d12-strong: #717176; --d12-soft: #BBBBBE;
+
+  /* 未分配：固定，不参与轮转 */
+  --c-unserved:        #4A4847;
+  --c-unserved-strong: #3B3A39;
+  --c-unserved-soft:   #94918F;
+
+  /* ---------- 字体 ---------- */
+  --font-sans: Lato, "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-20: 20px;
+  --fs-24: 24px;
+  --fs-32: 32px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-bold: 700;
+  --lh-tight: 1.25;
+  --lh-body: 1.5;
+
+  /* ---------- 间距 / 圆角 / 阴影 ---------- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+
+  --shadow-1: 0 1px 2px rgba(43, 54, 57, .08);
+  --shadow-2: 0 4px 16px rgba(43, 54, 57, .12);
+
+  /* ---------- 尺寸 ---------- */
+  --h-topbar: 56px;
+  --w-rail: 220px;
+  --w-rail-collapsed: 48px;
+  --h-gantt-row: 44px;
+  --h-gantt-block: 34px;
+  --w-matrix-cell: 64px;
+  --h-matrix-cell: 36px;
+  --w-marker: 24px;
+
+  /* ---------- 动效 ---------- */
+  --t-fast: 120ms;
+  --t-base: 200ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+}
+
+/* 等宽数字：时间 / 里程 / 序号必须用 */
+.tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* 车辆色映射工具类（1..12），组件按 driver.colorIndex 取用 */
+.driver-1  { --driver: var(--d1);  --driver-strong: var(--d1-strong);  --driver-soft: var(--d1-soft); }
+.driver-2  { --driver: var(--d2);  --driver-strong: var(--d2-strong);  --driver-soft: var(--d2-soft); }
+.driver-3  { --driver: var(--d3);  --driver-strong: var(--d3-strong);  --driver-soft: var(--d3-soft); }
+.driver-4  { --driver: var(--d4);  --driver-strong: var(--d4-strong);  --driver-soft: var(--d4-soft); }
+.driver-5  { --driver: var(--d5);  --driver-strong: var(--d5-strong);  --driver-soft: var(--d5-soft); }
+.driver-6  { --driver: var(--d6);  --driver-strong: var(--d6-strong);  --driver-soft: var(--d6-soft); }
+.driver-7  { --driver: var(--d7);  --driver-strong: var(--d7-strong);  --driver-soft: var(--d7-soft); }
+.driver-8  { --driver: var(--d8);  --driver-strong: var(--d8-strong);  --driver-soft: var(--d8-soft); }
+.driver-9  { --driver: var(--d9);  --driver-strong: var(--d9-strong);  --driver-soft: var(--d9-soft); }
+.driver-10 { --driver: var(--d10); --driver-strong: var(--d10-strong); --driver-soft: var(--d10-soft); }
+.driver-11 { --driver: var(--d11); --driver-strong: var(--d11-strong); --driver-soft: var(--d11-soft); }
+.driver-12 { --driver: var(--d12); --driver-strong: var(--d12-strong); --driver-soft: var(--d12-soft); }
+.driver-unserved {
+  --driver: var(--c-unserved);
+  --driver-strong: var(--c-unserved-strong);
+  --driver-soft: var(--c-unserved-soft);
+}

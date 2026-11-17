@@ -1,0 +1,25 @@
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+export async function api<T>(path: string, method = 'GET', body?: unknown, version?: number): Promise<T> {
+  const response = await fetch(`/api${path}`, { method, headers: { 'Content-Type': 'application/json', ...(version == null ? {} : {'If-Match': String(version)}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!response.ok) { const error = await response.json(); throw new ApiError(response.status, error.message || '请求失败，请重试'); }
+  return response.status === 204 ? undefined as T : response.json();
+}
+
+export function upload(path: string, data: FormData, progress: (value: number) => void, signal: AbortSignal): Promise<{import_id: string}> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api${path}`);
+    xhr.upload.onprogress = event => { if (event.lengthComputable) progress(Math.round(event.loaded * 100 / event.total)); };
+    xhr.onload = () => {
+      try { const data = JSON.parse(xhr.responseText); xhr.status < 300 ? resolve(data) : reject(new ApiError(xhr.status, data.message)); }
+      catch { reject(new Error('响应无法解析，请重新上传')); }
+    };
+    xhr.onerror = () => reject(new Error('上传连接中断，请重试'));
+    xhr.onabort = () => reject(new DOMException('Cancelled', 'AbortError'));
+    signal.addEventListener('abort', () => xhr.abort(), {once: true});
+    xhr.send(data);
+  });
+}

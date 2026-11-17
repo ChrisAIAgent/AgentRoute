@@ -1,0 +1,147 @@
+# ChrisDispatch
+
+本地 Web 版配送分车与派单系统。用于承接旧版 Routific 退役后的现有分单流程，保留输入表、人工复核习惯与下游 CSV 契约。单机运行、无需账号。当前实现阶段 1：项目管理、单页导入与校验、司机和停点列表、停点修复。
+
+规格冲突以 [`docs/06-规格裁决记录.md`](docs/06-规格裁决记录.md) 为准。阶段 2–4 尚未实施。
+
+> 参考产品的业务流程作为行为基线；本系统为独立自研实现，不复用其代码与素材。
+
+---
+
+## 文档索引
+
+| 文件 | 内容 | 主要读者 |
+|---|---|---|
+| [`docs/01-开发文档.md`](docs/01-开发文档.md) | 产品定义、架构、数据模型、CSV 契约、求解规格、页面规格、接口、里程碑、测试 | 全员，先读这个 |
+| [`docs/02-视觉设计规范.md`](docs/02-视觉设计规范.md) | 版权边界、色板（含 13 组车辆色）、字体、组件形态、验收 | 前端 / 设计 |
+| [`docs/03-Agent接入规范.md`](docs/03-Agent接入规范.md) | MCP 工具集、CLI、错误码、幂等、确定性、**租约与接管**、Agent 配方 | 后端 / 集成方 |
+| [`docs/04-任务分解.md`](docs/04-任务分解.md) | 45 条可验收任务，按 M1–M5 排期 | 开发负责人 |
+| [`docs/05-界面照抄清单.md`](docs/05-界面照抄清单.md) | **逐页对照表**：布局、控件、状态、文案、禁止原创项、验收勾选 | 前端 / 产品 / 验收 |
+| [`docs/06-规格裁决记录.md`](docs/06-规格裁决记录.md) | **冲突时的最终口径**（ADR）：范围、行数公式、depot 取值 | 全员 |
+| [`docs/07-成长型Agent可行性评估.md`](docs/07-成长型Agent可行性评估.md) | 成长型 Agent 的可行性、数据体检、四层方案与推进顺序 | 你 / 负责人 |
+| [`PROMPT-阶段2.md`](PROMPT-阶段2.md) | 阶段 2（求解 + 甘特只读）任务书，可直接粘贴 | 你 / 开发 |
+| [`PROMPT.md`](PROMPT.md) | **第一版开发任务书**：可直接粘贴给开发/编码 Agent，含范围、阶段、验收、纠偏话术 | 你 / 开发 |
+| [`design/tokens.css`](design/tokens.css) | 设计令牌（唯一色值来源） | 前端 |
+| [`design/tokens.json`](design/tokens.json) | 同上，供 JS/构建使用 | 前端 |
+
+**建议阅读顺序**：01 §1（保真度边界）→ 05（照着做界面）→ 01 §7（CSV 契约）→ **06（有冲突先查这里）** → 02（视觉）→ 03（Agent）→ 04（排期）。
+**开工**：把 `PROMPT.md` §0 整段粘给开发。
+
+---
+
+## 四条不可协商的约束
+
+1. **CSV 只能从 `app/services/exporter.py` 产出**。其他地方拼 CSV，一律打回；阶段 1 不导出 CSV。
+2. **Agent 与 UI 同权**。任何功能如果只有界面能触发，视为未完成。
+3. **时间只由服务端计算**。接口不接受前端传来的到达/完成时间，避免两套算法分叉。
+4. **导入/导出格式冻结**（`docs/01` §7.0）。列名列序、编码、行序、文件名、summary 公式一律不得改动；改了 CI 直接阻断合并。
+
+---
+
+## 技术栈
+
+| 层 | 选型 |
+|---|---|
+| 前端 | React 18 + TypeScript + Vite；阶段 2 自绘甘特，阶段 3 加 dnd-kit |
+| 后端 | FastAPI + SQLAlchemy + SQLite(WAL) |
+| 求解 | 阶段 2：OR-Tools `RoutingModel`（VRPTW） |
+| Agent | 阶段 4：最小 CLI，与 REST 共用 service；第一版不做 MCP |
+| 运行 | 单端口 `8080`，`python -m app` 即用 |
+
+---
+
+## 快速开始（开发环境）
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Set-Location web
+npm.cmd ci
+npm.cmd run build
+Set-Location ..
+.\.venv\Scripts\python.exe -m app
+```
+
+打开 <http://127.0.0.1:8080>。使用虚拟环境激活后，也可直接 `python -m app`。
+FastAPI 托管 `web/dist`，运行时只有 8080 一个端口。数据默认位于 `data/app.db`，启动时自动执行迁移并启用 WAL、外键。可通过 `CHRISDISPATCH_DATABASE_URL` 指定独立 SQLite 路径。
+
+阶段 1 验证（项目根目录，第二个终端）：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe tests/verify_stage1.py
+```
+
+预期测试结果：`26 passed`。包含订单 `999171907` 的 `notes2 == "Lime Griffintown"` 断言。真实 HTTP 验收脚本通过 REST 创建带唯一后缀的验收项目，导入两份本地样本并保留结果供浏览器查看，输出：
+
+```text
+HTTP 8080: OK
+project_id=<本次项目ID>
+150 visits / 6 drivers / 0 blockers
+Pagination: 50 + 50 + 50; unique IDs: 150
+```
+
+界面流程：Projects → Create → 打开项目 → Upload → 选司机/停点类型并上传 → 同页调整列映射、校验 → 确认入库 → 列表。停点列表每页 50 行，支持名称/地址搜索；Edit 可修复坐标、时间窗、载量、服务时长。时间窗编辑值通过接口转换为分钟数，接口拒绝到达/开始/完成时间字段。
+
+上传进度只表示浏览器实际已发送字节；后台解析/校验通过轮询显示已完成行数，未伪造百分比。预览保留一小时，重启后需重新上传；已确认导入的数据持久保存在 SQLite。预览不改项目版本；确认入库、PATCH、DELETE 需 `If-Match`，缺失 428、冲突 409。
+
+ADR-006/007：每个 driver 是独立趟次；`MTL-A-2` 保存原名，归一 `person_key=MTL-A / trip_seq=2`，容量不合并，`Plate/车牌` 映射到 `plate`。导入时同人班次区间重叠只警告（包含跨零点班次，首尾相接不算重叠）；阶段 2 求解后以实际出发至返回的路线占用时间做最终校验。此阶段列表显示三字段，人分组折叠按 ADR 可后置。
+
+Notes 2 自动映射顺序按配置：`Internal Notes → Notes2 Shop → Notes 2 → 内部备注`，每行取第一个非空值；用户手工选其他来源时按选择读取。配置顺序优先于输入表的物理列顺序。本修复影响重新导入的数据，不会直接改写已导入项目。
+
+数据库迁移检查（仅在独立测试库上回滚）：
+
+```powershell
+$env:CHRISDISPATCH_DATABASE_URL = 'sqlite:///data/migration-check.db'
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m alembic downgrade base
+.\.venv\Scripts\python.exe -m alembic upgrade head
+Remove-Item Env:CHRISDISPATCH_DATABASE_URL
+```
+
+接口清单见 [`docs/stage1-接口与验证.md`](docs/stage1-接口与验证.md)。求解、甘特、派单、导出及产品 CLI 在后续阶段实现。
+---
+
+## 本目录现有内容
+
+| 路径 | 说明 | 是否入代码库 |
+|---|---|---|
+| `docs/` `design/` | 本项目交付文档 | ✅ 入 |
+| `停点/` | 停点表（含客户与门店信息） | ❌ 建议 `.gitignore`，仅作本地样本 |
+| `司机Excel表/` | 司机表 | ❌ 同上 |
+| `Routific导出结果/` | 历史导出基线（对账用） | ⚠️ 可脱敏后作为测试基线，否则不入 |
+| `区域图/` | 服务区域素材（当前为空） | — |
+| `订单分配工作.docx` | 业务说明材料 | ❌ 不入库 |
+
+`.gitignore` 建议：
+
+```gitignore
+data/
+out/
+*.db
+*.db-wal
+*.db-shm
+停点/
+司机Excel表/
+区域图/
+订单分配工作.docx
+!docs/**
+!design/**
+```
+
+---
+
+## 需要业务方确认的两件事
+
+1. **界面基准**：以现有旧版控制台（甘特 + 派单矩阵）为准，还是以新版界面为准？新版需追加一轮界面梳理（约 3–5 人日）。
+2. **配色**：`02` 里的车辆色板取自现有产品，可直接沿用；品牌主色 `#469CFC` 是否换成公司色？
+
+---
+
+## 当前状态
+
+| 项 | 状态 |
+|---|---|
+| 开发规格 | ✅ 完成（4 份文档 + 设计令牌） |
+| 代码 | 阶段 1 已实现；阶段 2–4 待确认开工 |
+| 基线数据 | ✅ 13 组历史 CSV + 26 份停点表可作为回归集 |

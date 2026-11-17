@@ -1,0 +1,55 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.orm import sessionmaker
+
+from app.config import DATABASE_URL, WEB_DIST
+from app.db import make_engine, migrate
+from app.errors import AppError
+from app.api import health, projects, imports, drivers, visits
+from app.services.importer import ImportStore
+
+
+def create_app(database_url=DATABASE_URL):
+    @asynccontextmanager
+    async def lifespan(application):
+        engine = make_engine(database_url)
+        migrate(engine)
+        application.state.engine = engine
+        application.state.sessions = sessionmaker(engine, expire_on_commit=False)
+        application.state.imports = ImportStore()
+        yield
+        application.state.imports.close()
+        engine.dispose()
+
+    application = FastAPI(title="ChrisDispatch", lifespan=lifespan)
+
+    @application.exception_handler(AppError)
+    async def app_error(request: Request, exc: AppError):
+        return JSONResponse(status_code=exc.status, content={"code": exc.code, "message": exc.message, "detail": exc.detail})
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        return JSONResponse(status_code=422, content={"code": "E_VALIDATION", "message": "输入不合法，请检查字段",
+                            "detail": {"errors": [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]}})
+
+    for module in (health, projects, imports, drivers, visits):
+        application.include_router(module.router)
+
+    @application.api_route("/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"])
+    def unknown_api(path: str):
+        raise AppError(404, "NOT_FOUND", "接口不存在，请检查路径")
+
+    if WEB_DIST.exists():
+        application.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="web")
+    else:
+        @application.get("/")
+        def missing_build():
+            return JSONResponse(status_code=503, content={"message": "请先在 web 目录执行 npm ci 和 npm run build"})
+    return application
+
+
+app = create_app()
