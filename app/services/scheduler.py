@@ -16,6 +16,38 @@ def fingerprint(drivers):
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def lay_out_route(driver, ordered_visit_ids, visits, indices, matrix, departure,
+                  start_overrides=None):
+    """Pure route arithmetic. No validation, mutation, warnings or database IO."""
+    depot = indices[('depot', driver['id'])]
+    previous, finish = depot, departure
+    steps = [dict(visit_id=None, stop_number=0, seq=0, arrival_min=departure,
+                  start_min=departure, finish_min=None, idle_min=0, distance_m=0.0, load=None)]
+    distance, load, late, late_count = 0.0, 0, 0, 0
+    for offset, vid in enumerate(ordered_visit_ids):
+        visit, index = visits[vid], indices[vid]
+        arrival = finish + matrix['travel'][previous][index]
+        start = (start_overrides[offset] if start_overrides is not None
+                 else max(arrival, visit['tw_start'] if visit['tw_start'] is not None else arrival))
+        end = start + visit['duration_min']
+        tardiness = max(0, start-visit['tw_end']) if visit['tw_end'] is not None else 0
+        late += tardiness
+        late_count += int(tardiness > 0)
+        segment = matrix['metres'][previous][index]
+        steps.append(dict(visit_id=vid, stop_number=offset+1, seq=offset+1, arrival_min=arrival,
+                          start_min=start, finish_min=end, idle_min=start-arrival,
+                          distance_m=segment, load=visit['load']))
+        distance += segment
+        load += visit['load']
+        previous, finish = index, end
+    returned = finish + matrix['travel'][previous][depot] if ordered_visit_ids else departure
+    segment = matrix['metres'][previous][depot] if ordered_visit_ids else 0.0
+    steps.append(dict(visit_id=None, stop_number=999, seq=len(steps), arrival_min=returned,
+                      start_min=returned, finish_min=None, idle_min=0, distance_m=segment, load=None))
+    return dict(steps=steps, distance_m=distance+segment, late_min=late, late_count=late_count,
+                overtime_min=max(0, returned-shift_end(driver)), returned_min=returned, load=load)
+
+
 def build_plan(snapshot, routes, matrix, unserved, options, solve_ms, solver_version):
     visits = {v['id']:v for v in snapshot['visits']}
     indices = {v['id']:i for i,v in enumerate(snapshot['visits'])}
@@ -23,40 +55,28 @@ def build_plan(snapshot, routes, matrix, unserved, options, solve_ms, solver_ver
     assigned = set()
     for number, driver in enumerate(snapshot['drivers']):
         route = routes[driver['id']]
-        depot = len(visits)+number
         departure = route['departure']
-        previous, finish = depot, departure
-        steps = [dict(visit_id=None, stop_number=0, seq=0, arrival_min=departure,
-                      start_min=departure, finish_min=None, idle_min=0, distance_m=0.0, load=None)]
-        load = 0
-        for seq, (vid,start) in enumerate(route['visits'],1):
-            visit, index = visits[vid], indices[vid]
+        ids = [vid for vid, _ in route['visits']]
+        indices[('depot', driver['id'])] = len(visits)+number
+        layout = lay_out_route(driver, ids, visits, indices, matrix, departure,
+                               [start for _, start in route['visits']])
+        steps, load, returned = layout['steps'], layout['load'], layout['returned_min']
+        for step in steps[1:-1]:
+            vid = step['visit_id']
             if vid in assigned:
-                raise AppError(422,'E_INFEASIBLE','求解结果包含重复停点',{'visit_id':vid})
+                raise AppError(422,'E_INFEASIBLE','求解结果出现重复停点',{'visit_id':vid})
             assigned.add(vid)
-            arrival = finish + matrix['travel'][previous][index]
-            end = start + visit['duration_min']
-            lower, upper = visit['tw_start'], visit['tw_end']
-            if start < arrival or (lower is not None and start < lower) or (options['tw_mode']=='hard' and upper is not None and start>upper):
-                raise AppError(422,'E_INFEASIBLE','求解结果时间约束不满足',{'visit_id':vid,'driver_id':driver['id'],'window':[lower,upper]})
-            tardiness = max(0,start-upper) if upper is not None else 0
-            late += tardiness
-            late_count += int(tardiness>0)
-            segment = matrix['metres'][previous][index]
-            steps.append(dict(visit_id=vid,stop_number=seq,seq=seq,arrival_min=arrival,start_min=start,
-                              finish_min=end,idle_min=start-arrival,distance_m=segment,load=visit['load']))
-            distance += segment
-            load += visit['load']
-            previous, finish = index, end
-        returned = finish + matrix['travel'][previous][depot] if route['visits'] else departure
-        segment = matrix['metres'][previous][depot] if route['visits'] else 0.0
-        steps.append(dict(visit_id=None,stop_number=999,seq=len(steps),arrival_min=returned,
-                          start_min=returned,finish_min=None,idle_min=0,distance_m=segment,load=None))
+            lower, upper = visits[vid]['tw_start'], visits[vid]['tw_end']
+            if step['start_min'] < step['arrival_min'] or (lower is not None and step['start_min'] < lower) or (options['tw_mode']=='hard' and upper is not None and step['start_min']>upper):
+                raise AppError(422,'E_INFEASIBLE','求解结果时间约束校验失败',{'visit_id':vid,'driver_id':driver['id'],'window':[lower,upper]})
+            distance += step['distance_m']
         if departure < driver['shift_start'] or returned>shift_end(driver) or (driver['capacity'] and load>driver['capacity']):
-            raise AppError(422,'E_INFEASIBLE','求解结果容量或班次约束不满足',{'driver_id':driver['id'],'load':load,'return_min':returned})
-        distance += segment
+            raise AppError(422,'E_INFEASIBLE','求解结果容量或班次约束校验失败',{'driver_id':driver['id'],'load':load,'return_min':returned})
+        distance += steps[-1]['distance_m']
+        late += layout['late_min']
+        late_count += layout['late_count']
         total_time += returned-departure
-        overtime += max(0,returned-shift_end(driver))
+        overtime += layout['overtime_min']
         used += int(bool(route['visits']))
         drivers.append(dict(driver,steps=steps,total_load=load,number_of_stops=len(route['visits'])))
     unserved_ids = [u['visit_id'] for u in unserved]
