@@ -74,3 +74,33 @@ def test_concurrent_replay_only_executes_once(client):
         responses=list(pool.map(lambda _:client.app.state.idempotency.execute('race','scope',{},202,operation),range(2)))
     assert len(count)==1
     assert [r.status_code for r in responses]==[202,202]
+
+
+def test_response_is_atomic_with_business_write(client):
+    import pytest
+    from app.services.idempotency import persist_response
+    store=client.app.state.idempotency
+    def interrupted_after_commit():
+        with client.app.state.sessions() as db:
+            persist_response(db,{'id':7})
+            db.commit()
+        raise RuntimeError('connection lost after durable commit')
+    with pytest.raises(RuntimeError):
+        store.execute('crash','atomic',{},201,interrupted_after_commit)
+    replay=store.execute('crash','atomic',{},201,lambda:1/0)
+    assert replay.status_code==201 and replay.headers['Idempotent-Replay']=='true'
+    import json
+    assert json.loads(replay.body)=={'id':7}
+
+
+def test_failed_import_version_can_be_replayed(client,project):
+    report=preview(client,project,'v.csv',b'Name,Address,Duration\r\na,address,10\r\n')
+    url=f"/api/projects/{project['id']}/imports/commit"
+    body={'import_id':report['import_id']}
+    headers={'If-Match':'99','Idempotency-Key':'bad-version'}
+    first=client.post(url,json=body,headers=headers)
+    replay=client.post(url,json=body,headers=headers)
+    assert first.status_code==replay.status_code==409
+    assert replay.headers['Idempotent-Replay']=='true'
+    assert replay.json()==first.json()
+    assert client.post(url,json=body,headers={'If-Match':'0','Idempotency-Key':'fixed-version'}).status_code==200

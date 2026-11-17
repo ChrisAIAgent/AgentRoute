@@ -6,6 +6,18 @@ import TimelineToolbar from '../components/TimelineToolbar';
 
 const phases:Record<string,string>={starting:'启动求解进程',reading_inputs:'读取输入',matrix_ready:'距离矩阵完成',first_solution:'首解已找到',search_finished:'路线搜索完成',saved:'已保存'};
 
+function reasonDetail(detail:string|Record<string,unknown>,solution:Solution):string {
+  if(typeof detail==='string')return detail;
+  if(typeof detail.extra_km==='number'&&typeof detail.extra_cost==='number'){
+    const driver=solution.drivers.find(d=>d.id===detail.best_driver_id);
+    return `最合适司机：${driver?.name??detail.best_driver_id}；新增 ${detail.extra_km.toFixed(1)} km，目标成本增加 ${detail.extra_cost.toFixed(1)}`;
+  }
+  if('max_free_capacity' in detail)return `货量 ${detail.load}，最大剩余容量 ${detail.max_free_capacity}`;
+  if('required_minutes' in detail)return `至少需要 ${detail.required_minutes} min，最大剩余班次 ${detail.max_free_minutes} min`;
+  if('earliest_arrival' in detail)return `最早到达 ${detail.earliest_arrival} min，窗口截止 ${detail.tw_end} min；${detail.message??''}`;
+  return String(detail.message??'坐标或数据异常，请核对停点');
+}
+
 export default function Timeline({project,changed,onError}:{project:Project;changed:()=>Promise<void>;onError:(e:unknown)=>void}){
   const [solution,setSolution]=useState<Solution|null>(null),[jobId,setJobId]=useState<string|null>(()=>localStorage.getItem(`solve-${project.id}`)),[job,setJob]=useState<Job|null>(null),[starting,setStarting]=useState(false),[expanded,setExpanded]=useState(false),[error,setError]=useState('');
   const changedRef=useRef(changed);changedRef.current=changed;
@@ -20,7 +32,7 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
   return <><TimelineToolbar expanded={expanded} setExpanded={setExpanded}/>{error&&<p role="alert" className="inline-error">{error}</p>}
     {jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
     {solution?<><div className="solution-metrics"><span>{solution.metrics.vehicles_used} routes</span><span>{solution.metrics.total_distance_km.toFixed(2)} km</span><span>{solution.metrics.total_time_min} min</span><span>迟到 {solution.metrics.late_count} 停点 / {solution.metrics.late_minutes} min</span><span>OR-Tools {solution.metrics.solver_version}</span></div><Gantt solution={solution} expanded={expanded}/>
-      <div className="unserved"><strong>UNSCHEDULED ({solution.unserved.length})</strong>{solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {typeof u.detail==='string'?u.detail:JSON.stringify(u.detail)}</div>)}</div>{solution.warnings.map((w,i)=><p key={i} className="inline-error">{w.detail}（{w.driver_ids.join(', ')}）</p>)}</>:<p>尚未生成路线</p>}
+      <div className="unserved"><strong>UNSCHEDULED ({solution.unserved.length})</strong>{solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {reasonDetail(u.detail,solution)}</div>)}</div>{solution.warnings.map((w,i)=><p key={i} className="inline-error">{w.detail}（{w.driver_ids.join(', ')}）</p>)}</>:<p>尚未生成路线</p>}
     <div className="solve-actions"><button className="primary" disabled={starting||!!jobId} onClick={start}>Reoptimize</button></div>
   </>;
 }

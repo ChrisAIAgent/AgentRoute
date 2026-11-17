@@ -2,11 +2,22 @@
 import hashlib
 import json
 import threading
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete
 from fastapi.responses import JSONResponse
 from app.errors import AppError
 from app.models import IdempotencyKey
+
+
+_pending_response = ContextVar('idempotency_response',default=None)
+
+
+def persist_response(db,content):
+    """Join the response to the business transaction, closing the crash gap."""
+    pending=_pending_response.get()
+    if pending:
+        db.add(IdempotencyKey(**pending,response_json=canonical(content)))
 
 
 def canonical(value):
@@ -39,13 +50,19 @@ class IdempotencyStore:
                 if record:
                     db.delete(record)
                     db.commit()
+                pending={'key':identity,'scope':scope,'request_hash':digest,'status_code':status,
+                         'created_at':now.isoformat(),'expires_at':(now+timedelta(hours=24)).isoformat()}
+                token=_pending_response.set(pending)
                 try:
                     content=operation()
                     actual_status=status
                 except AppError as exc:
                     content={'code':exc.code,'message':exc.message,'detail':exc.detail}
                     actual_status=exc.status
-                db.add(IdempotencyKey(key=identity,scope=scope,request_hash=digest,status_code=actual_status,
-                    response_json=canonical(content),created_at=now.isoformat(),expires_at=(now+timedelta(hours=24)).isoformat()))
-                db.commit()
+                finally:
+                    _pending_response.reset(token)
+                db.expire_all()
+                if db.get(IdempotencyKey,identity) is None:
+                    db.add(IdempotencyKey(**{**pending,'status_code':actual_status},response_json=canonical(content)))
+                    db.commit()
                 return JSONResponse(status_code=actual_status,content=content)

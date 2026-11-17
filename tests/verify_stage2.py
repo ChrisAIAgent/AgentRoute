@@ -54,7 +54,7 @@ def main():
                     canonical.append(f"{d['id']}:{s['seq']}:{s['visit_id'] or 0}:{s['arrival_min']}")
                     assert isinstance(s['arrival_min'],int)
             assert plan['fingerprint']==hashlib.sha256('|'.join(canonical).encode()).hexdigest()
-            assert all(u['reason'] in ('capacity','time_window','shift','no_route') for u in plan['unserved'])
+            assert all(u['reason'] in ('capacity','time_window','shift','distance','no_route') for u in plan['unserved'])
             results.append({'wall_s':round(wall,3),'solution_id':plan['id'],'metrics':plan['metrics'],'fingerprint':plan['fingerprint']})
         assert results[0]['fingerprint']==results[1]['fingerprint'],results
         output={'project_id':pid,'visits':150,'drivers':6,'replay_identical':True,'runs':results}

@@ -127,6 +127,14 @@ def start_preview(db, store, pid, kind, filename, content, mapping):
 
 
 def commit(db, store, pid, key, header):
+    try:
+        return _commit(db,store,pid,key,header)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _commit(db, store, pid, key, header):
     with store.lock:
         job = store.get(pid, key)
         if job["state"] != "ready":
@@ -148,7 +156,10 @@ def commit(db, store, pid, key, header):
             else:
                 values["custom_notes"] = json.dumps(values["custom_notes"], ensure_ascii=False)
             db.add(model(**values))
+        result={"imported":len(rows),"blockers":0,"warnings":sum(i["level"]=="warning" for i in issues),
+                "version":get_project(db,pid).version}
+        from app.services.idempotency import persist_response
+        persist_response(db,result)
         db.commit()
         job["state"] = "committed"
-        return {"imported": len(rows), "blockers": 0, "warnings": sum(i["level"] == "warning" for i in issues),
-                "version": get_project(db, pid).version}
+        return result

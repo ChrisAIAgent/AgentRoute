@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from app.config import DATABASE_URL, WEB_DIST
 from app.db import make_engine, migrate
 from app.errors import AppError
-from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions
+from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions, schema
 from app.services.importer import ImportStore
 from app.services.jobs import JobStore
 from app.services.idempotency import IdempotencyStore
@@ -30,7 +30,7 @@ def create_app(database_url=DATABASE_URL):
         application.state.imports.close()
         engine.dispose()
 
-    application = FastAPI(title="ChrisDispatch", lifespan=lifespan)
+    application = FastAPI(title="ChrisDispatch", version="0.2.5", lifespan=lifespan)
 
     @application.exception_handler(AppError)
     async def app_error(request: Request, exc: AppError):
@@ -41,10 +41,10 @@ def create_app(database_url=DATABASE_URL):
         return JSONResponse(status_code=422, content={"code": "E_VALIDATION", "message": "输入不合法，请检查字段",
                             "detail": {"errors": [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]}})
 
-    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions):
+    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema):
         application.include_router(module.router)
 
-    @application.api_route("/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"])
+    @application.api_route("/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"], include_in_schema=False)
     def unknown_api(path: str):
         raise AppError(404, "NOT_FOUND", "接口不存在，请检查路径")
 

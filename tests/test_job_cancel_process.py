@@ -6,12 +6,13 @@ from app.models import Solution
 from test_jobs import load_small
 
 
-def test_cancel_reaps_real_process_without_solution(client,project,small_snapshot,monkeypatch):
+def test_cancel_reaps_real_process_without_solution(client,project,small_snapshot,monkeypatch,tmp_path):
     load_small(client,project,small_snapshot)
+    pidfile=tmp_path/"worker.pid"
     original=subprocess.Popen
     children=[]
     def slow_worker(args,**kwargs):
-        proc=original([sys.executable,'-u','-c',"import sys,time;sys.stdin.readline();time.sleep(60)"],**kwargs)
+        proc=original([getattr(sys,'_base_executable',sys.executable),'-u','-c',f"import os,sys,time;from pathlib import Path;Path({str(pidfile)!r}).write_text(str(os.getpid()));sys.stdin.readline();time.sleep(60)"],**kwargs)
         children.append(proc)
         return proc
     monkeypatch.setattr('app.services.jobs.subprocess.Popen',slow_worker)
@@ -20,6 +21,8 @@ def test_cancel_reaps_real_process_without_solution(client,project,small_snapsho
     while not children and time.monotonic()<deadline:time.sleep(.01)
     assert children
     proc=children[0]
+    while not pidfile.exists() and time.monotonic()<deadline:time.sleep(.01)
+    assert int(pidfile.read_text())==proc.pid
     assert proc.poll() is None
     with client.app.state.sessions() as db:
         before=db.scalar(select(func.count()).select_from(Solution))

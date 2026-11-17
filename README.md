@@ -1,8 +1,8 @@
 # ChrisDispatch
 
-本地 Web 版配送分车与派单系统。用于承接旧版 Routific 退役后的现有分单流程，保留输入表、人工复核习惯与下游 CSV 契约。单机运行、无需账号。当前实现阶段 1：项目管理、单页导入与校验、司机和停点列表、停点修复。
+本地 Web 版配送分车与派单系统。用于承接旧版 Routific 退役后的现有分单流程，保留输入表、人工复核习惯与下游 CSV 契约。单机运行、无需账号。已实现阶段 1、阶段 2 和 M2.5：项目导入与校验、OR-Tools 求解、持久化方案、只读甘特、幂等请求、可取消的持久化作业、CLI 和机器可读 Schema。
 
-规格冲突以 [`docs/06-规格裁决记录.md`](docs/06-规格裁决记录.md) 为准。阶段 2–4 尚未实施。
+规格冲突以 [`docs/06-规格裁决记录.md`](docs/06-规格裁决记录.md) 为准。阶段 3 拖拽与阶段 4 CSV 导出尚未实施。
 
 > 参考产品的业务流程作为行为基线；本系统为独立自研实现，不复用其代码与素材。
 
@@ -46,7 +46,7 @@
 | 前端 | React 18 + TypeScript + Vite；阶段 2 自绘甘特，阶段 3 加 dnd-kit |
 | 后端 | FastAPI + SQLAlchemy + SQLite(WAL) |
 | 求解 | 阶段 2：OR-Tools `RoutingModel`（VRPTW） |
-| Agent | 阶段 4：最小 CLI，与 REST 共用 service；第一版不做 MCP |
+| Agent | M2.5：HTTP CLI 与 Schema；不做 MCP |
 | 运行 | 单端口 `8080`，`python -m app` 即用 |
 
 ---
@@ -73,7 +73,7 @@ FastAPI 托管 `web/dist`，运行时只有 8080 一个端口。数据默认位�
 .\.venv\Scripts\python.exe tests/verify_stage1.py
 ```
 
-预期测试结果：`26 passed`。包含订单 `999171907` 的 `notes2 == "Lime Griffintown"` 断言。真实 HTTP 验收脚本通过 REST 创建带唯一后缀的验收项目，导入两份本地样本并保留结果供浏览器查看，输出：
+阶段 1 原有 26 项测试保留，当前全套预期结果见 [M2.5 验收记录](docs/M2.5-验收记录.md)。包含订单 `999171907` 的 `notes2 == "Lime Griffintown"` 断言。真实 HTTP 验收脚本通过 REST 创建带唯一后缀的验收项目，导入两份本地样本并保留结果供浏览器查看，输出：
 
 ```text
 HTTP 8080: OK
@@ -144,7 +144,7 @@ out/
 | 项 | 状态 |
 |---|---|
 | 开发规格 | ✅ 完成（4 份文档 + 设计令牌） |
-| 代码 | 阶段 1 已实现；阶段 2–4 待确认开工 |
+| 代码 | 阶段 1、2、M2.5 已实现；阶段 3、4 尚未实施 |
 | 基线数据 | ✅ 13 组历史 CSV + 26 份停点表可作为回归集 |
 
 
@@ -171,3 +171,29 @@ out/
 solve/imports/commit 自动执行，防止未保护的创建请求重复写入。
 `--json` 的 stdout 只有一行 JSON，日志走 stderr；退出码：0 成功、1 连接/服务错误、
 2 参数/输入/版本冲突、3 求解作业失败或等待超时。
+
+
+## M2.5 接口与验证
+
+- `POST /api/projects/{id}/solve` 与 `POST /api/projects/{id}/imports/commit` 支持可选的
+  `Idempotency-Key`。同项目同操作同键同请求重放首次响应及状态码，响应头
+  `Idempotent-Replay: true`；不同请求返回 `409 E_IDEMPOTENCY_MISMATCH`。
+  键有效期 24 小时，启动时清理。导入/作业创建与幂等响应在同一事务保存。
+- `DELETE /api/jobs/{id}` 终止独立 worker 后才标记 cancelled；`cancelling` 仍占用项目求解槽。
+  子进程不访问数据库。启动时未完成作业改为 failed / E_JOB_INTERRUPTED / stale=true。
+- 所有列表统一 `{items,total,limit,offset}`，默认 limit=50，最大 500。
+- `GET /api/schema` 返回版本、CLI 参数、HTTP 端点、OpenAPI 字段 schema 和错误码。
+- 未分配原因按 ADR-011：capacity / shift / time_window / distance / no_route。
+  distance 记录可行插入的额外成本，不代表存在距离上限。
+
+```powershell
+.venv/Scripts/python.exe -m pytest -q
+.venv/Scripts/python.exe tests/e2e_cli.py
+.venv/Scripts/python.exe tests/verify_stage2.py
+```
+
+`e2e_cli.py` 在空临时目录启动独立服务和数据库，使用 CLI 导入自建 150 点/6 司机数据，
+求解、查看和激活方案；不依赖原有数据库，不删除现有项目。`verify_stage2.py` 使用真实本地样本，
+同 seed 连跑两次并核对指纹、容量、班次和 150 个停点的去向。
+
+验收证据与限制见 [M2.5 验收记录](docs/M2.5-验收记录.md)。当前仅本地提交，未推送远端。

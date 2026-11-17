@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -49,6 +50,8 @@ class JobStore:
                 raise AppError(422,'E_VALIDATION','项目求解参数不合法',{'errors':str(exc)})
             key=uuid.uuid4().hex
             db.add(Job(id=key,project_id=pid,kind='solve',state='running',phase='starting',done=0,total=5,input_version=snapshot['project']['version']))
+            from app.services.idempotency import persist_response
+            persist_response(db,{'job_id':key})
             try:
                 db.commit()
             except IntegrityError:
@@ -79,7 +82,8 @@ class JobStore:
                 with self.sessions() as db:
                     job=db.get(Job,key)
                     if not job or job.cancel_requested or job.state!='running':return None
-                proc=subprocess.Popen([sys.executable,'-X','utf8','-m','app.solver_worker'],cwd=ROOT,
+                proc=subprocess.Popen([getattr(sys,'_base_executable',sys.executable) if os.name=='nt' else sys.executable,'-X','utf8','-m','app.solver_worker'],cwd=ROOT,
+                    env={**os.environ,'PYTHONPATH':os.pathsep.join(sys.path)},
                     stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=stderr,text=True,encoding='utf-8')
                 self.processes[key]=proc
                 proc.stdin.write(json.dumps({'snapshot':snapshot,'options':options})+'\n')
@@ -108,7 +112,7 @@ class JobStore:
             with self.lock, self.sessions() as db:
                 job=db.get(Job,key)
                 if not job or job.cancel_requested or job.state!='running' or plan is None:return
-                result=save_plan(db,snapshot,options,plan)
+                result=save_plan(db,snapshot,options,plan,commit=False)
                 job.result_solution_id=result['solution_id']
                 job.state='succeeded'
                 job.phase='saved'

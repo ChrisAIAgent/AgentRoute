@@ -23,7 +23,7 @@ def capture_inputs(db, pid, overrides):
     return snapshot,options
 
 
-def save_plan(db, snapshot, options, plan):
+def save_plan(db, snapshot, options, plan, *, commit=True):
     pid,version=snapshot['project']['id'],snapshot['project']['version']
     try:
         claim_version(db,pid,str(version))
@@ -41,7 +41,10 @@ def save_plan(db, snapshot, options, plan):
         for step in driver['steps']:
             db.add(Step(solution_id=solution.id,driver_id=driver['id'],**step))
     get_project(db,pid).active_solution_id=solution.id
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return {'solution_id':solution.id,'version':version+1,'fingerprint':solution.fingerprint}
 
 
