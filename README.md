@@ -146,3 +146,28 @@ out/
 | 开发规格 | ✅ 完成（4 份文档 + 设计令牌） |
 | 代码 | 阶段 1 已实现；阶段 2–4 待确认开工 |
 | 基线数据 | ✅ 13 组历史 CSV + 26 份停点表可作为回归集 |
+
+
+## M2.5 CLI（本地 HTTP 客户端）
+
+先运行 `.venv/Scripts/python.exe -m app`。PowerShell 中使用 `./dispatch.cmd`，或
+`.venv/Scripts/python.exe -m dispatch`；在任意目录可用 dispatch.py 的绝对路径。
+`DISPATCH_BASE_URL` 默认 `http://127.0.0.1:8080`。
+
+```powershell
+./dispatch.cmd health --json
+./dispatch.cmd project create --name test --date 2026-11-17 --json
+./dispatch.cmd project list --limit 50 --offset 0 --json
+./dispatch.cmd project get 1 --json
+./dispatch.cmd import --project 1 --kind drivers --file ./drivers.xlsx --commit --json
+./dispatch.cmd import --project 1 --kind visits --file ./visits.xlsx --commit --json
+./dispatch.cmd solve --project 1 --time-limit 30 --wait --json
+./dispatch.cmd solution list --project 1 --json
+./dispatch.cmd solution get 1 --json
+./dispatch.cmd solution activate 1 --json
+```
+
+不加 `--commit` 只预览校验。每个写请求自动带幂等键；网络重试仅对读取及已接入幂等保护的
+solve/imports/commit 自动执行，防止未保护的创建请求重复写入。
+`--json` 的 stdout 只有一行 JSON，日志走 stderr；退出码：0 成功、1 连接/服务错误、
+2 参数/输入/版本冲突、3 求解作业失败或等待超时。
