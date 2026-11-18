@@ -30,9 +30,9 @@ PATCH /api/solutions/{sid}/steps 的 body 增加可选 optimize: boolean（默�
 · 时间窗按软窗处理：排不进原窗就出 LATE 告警，不拒绝请求。
 · 容量不参与重排（集合已定），超容量照常出 OVER_CAPACITY。
 
-【3. 单车/多车重排接口】
-POST /api/solutions/{sid}/optimize-routes
-  body: {driver_ids:[int]}      // 必填，非空
+【3. 重排与局部分配两个接口】
+A) POST /api/solutions/{sid}/optimize-routes
+  body: {driver_ids:[int]}      // 必填，非空；仅重排这些车
   行为：对每辆车做「停点集合固定、带时间窗的 TSP 重排」，逐车独立求解；
         其他车不变；全量重算后用 lay_out_route 落时间；新版本并激活。
   返回：完整方案（与 PATCH steps 同形状）。
@@ -40,15 +40,27 @@ POST /api/solutions/{sid}/optimize-routes
   · driver_ids 含不存在或不属于该方案的车 → 422 E_VALIDATION
   · 空车跳过，不算失败
   · 同一输入同一结果（固定 seed），便于撤销与对比
-  · 单车 ≤ 30 点应在 200ms 内完成；超时不影响正确性，但要在报告里给实测值
+  · 单车 ≤ 30 点应在 200ms 内完成
+
+B) POST /api/solutions/{sid}/assign-and-optimize
+  body: {visit_ids:[int], driver_ids:[int]}   // 均必填、非空
+  行为：把这些停点作为一组，在给定司机集合内做局部 VRPTW 分配 + 排车，
+        已有其他车的停点一律不动；成功后新版本并激活。
+  约束：visit_ids 可以包含已分配的停点（会被重新分配到 driver_ids 中），
+        也可以包含未分配停点；driver_ids 之外的车不受影响。
+  规则：
+  · 出现不属于该方案的 visit_id / driver_id → 422 E_VALIDATION
+  · driver_ids 为空 → 422，提示至少选一辆车
+  · 时间窗软约束，排不进照常出 LATE，不拒绝
 
 【4. 前端】
 · 圈选面板：保留 改派 下拉 + [Assign] 按钮；Assign 旁加复选框
-  「分配后优化该车路线」，默认勾选 → 走 optimize=true。
+  「分配后优化该车路线」，默认勾选 → 走 PATCH steps 的 optimize=true。
 · 工具栏新增 [Optimize]（与全局 Reoptimize 分开）：
   - 未圈选 → 置灰，tooltip「先圈选停点」
-  - 选中含未分配停点 → 置灰，tooltip「选中含未分配停点，请先 Assign」
-  - 其余 → 可点，文案「Optimize N drivers」，调 optimize-routes（去重后的车主）
+  - 选中全部已分配 → 直接调 optimize-routes（车主去重），文案「Optimize N drivers」
+  - 选中含未分配停点 → 弹出小对话框：司机多选（默认全选）+「分配并优化」，
+    调 assign-and-optimize；取消不产生请求
 · 停点详情侧栏（宽 320px，浮在地图右侧，可关闭，Esc 关闭）：
   点 marker 或甘特块 → 选中并打开；显示 名称/地址/时间窗/载量/服务时长/备注/
   当前所属车与序号/是否未分配；底部三个动作：编辑、改派、移出。
@@ -68,7 +80,7 @@ POST /api/solutions/{sid}/optimize-routes
    该车 9 个点顺序合理，其余 10 车无变化
 3. 再圈选 5 个点 → 工具栏 Optimize 可点，文案显示「Optimize 1 driver」→ 只重排该车
 4. 不圈选时 Optimize 置灰且 tooltip 为「先圈选停点」；
-   选中未分配点时为「选中含未分配停点，请先 Assign」
+   选中含未分配点时弹出司机多选框，选全部司机执行「分配并优化」→ 等价于一次全局分配
 5. 点 marker 打开右侧详情，字段与停点表一致；Esc 可关；关闭后仍能继续圈选
 6. 全局 Reoptimize 仍可用，生成 solved 版本；draft 版本仍在历史里
 7. draft 直接导出：31 列、行数 = 已分配 + 2×11，结构与 solved 一致
