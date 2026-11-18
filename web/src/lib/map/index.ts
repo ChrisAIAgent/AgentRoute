@@ -27,13 +27,13 @@ export class MapAdapter {
   private enabled = false;
   private cleanup?: () => void;
 
-  constructor(private onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void) {}
+  constructor(private onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void, private tiles: {url?:string; attribution?:string} = {}) {}
 
   mount(el: HTMLElement, center: GeoPoint, zoom: number): void {
     this.map = L.map(el, {zoomControl: true}).setView([center.lat, center.lng], zoom);
     const env = (import.meta as ImportMeta & {env: Record<string, string>}).env;
-    L.tileLayer(env.VITE_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: env.VITE_TILE_ATTRIBUTION || '&copy; OpenStreetMap contributors',
+    L.tileLayer(this.tiles.url || env.VITE_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: this.tiles.attribution || env.VITE_TILE_ATTRIBUTION || '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(this.map);
     this.resize = new ResizeObserver(() => this.map?.invalidateSize({pan: false}));

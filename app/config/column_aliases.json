@@ -9,7 +9,14 @@
     "shift_end": ["Shift End", "班次结束"],
     "start_address": ["Start Address", "起点地址"],
     "start_lat": ["Start Latitude", "start_lat"],
-    "start_lng": ["Start Longitude", "start_lng"]
+    "start_lng": ["Start Longitude", "start_lng"],
+    "end_address": ["End Address"],
+    "end_lat": ["End Latitude", "end_lat"],
+    "end_lng": ["End Longitude", "end_lng"],
+    "speed_kmh": ["Speed(km/h)", "speed_kmh"],
+    "driving_speed_ratio": ["Driving Speed"],
+    "break_start": ["Break Start"],
+    "break_end": ["Break End"]
   },
   "visits": {
     "name": ["Name", "名称", "门店", "客户名"],

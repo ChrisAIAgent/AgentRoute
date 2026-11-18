@@ -28,11 +28,12 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
   const missingSelected = missing.filter(v => selected.has(v.id)).length;
 
   useEffect(() => {
-    const map = new MapAdapter((ids, mode) => callback.current(ids, mode));
+    const settings = JSON.parse(project.settings || '{}');
+    const map = new MapAdapter((ids, mode) => callback.current(ids, mode), {url:settings.map_provider === 'custom' ? settings.tile_url : undefined, attribution:settings.tile_attribution});
     adapter.current = map;
     map.mount(host.current!, {lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757}, 10);
     return () => map.destroy();
-  }, [project.id]);
+  }, [project.id, project.settings]);
 
   useEffect(() => {
     const began = performance.now();
@@ -45,14 +46,14 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
       document.body.append(probe);
       const color = getComputedStyle(probe).getPropertyValue('--driver').trim() || styles.getPropertyValue('--c-primary');
       probe.remove();
-      const points = [{lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757}];
+      const points = [{lat: d.start_lat ?? project.depot_lat ?? 45.40021, lng: d.start_lng ?? project.depot_lng ?? -73.51757}];
       for (const step of d.steps) {
         if (step.visit?.lat == null || step.visit.lng == null) continue;
         const v = step.visit;
         stops.push({id: v.id, lat: v.lat!, lng: v.lng!, label: String(step.stop_number), color, name: v.name});
         points.push({lat: v.lat!, lng: v.lng!});
       }
-      points.push(points[0]);
+      points.push({lat:d.end_lat ?? points[0].lat,lng:d.end_lng ?? points[0].lng});
       routes.push({points, color});
     });
     for (const u of solution.unserved) {
@@ -63,7 +64,7 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
     adapter.current?.setRoutes(routes);
     adapter.current?.fit();
     console.debug('dispatch-map-render', JSON.stringify({markers: stops.length - 1, routes: routes.length, elapsed_ms: performance.now() - began}));
-  }, [solution.id, project.id]);
+  }, [solution.id, project.id, project.settings]);
 
   useEffect(() => adapter.current?.setSelection([...selected]), [selected, solution.id]);
   useEffect(() => adapter.current?.setDrawing(drawing), [drawing]);

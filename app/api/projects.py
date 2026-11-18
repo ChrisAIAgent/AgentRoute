@@ -6,8 +6,18 @@ from app.services.pagination import page
 from app.models import Project
 from app.schemas import ProjectCreate, ProjectPatch, Duplicate
 from app.services import projects
+from app.services import settings
+from app.schemas import ProjectSettings
 
 router = APIRouter(prefix="/api/projects")
+
+@router.get('/{pid}/settings')
+def read_settings(pid:int,db=Depends(get_db)):
+    return settings.read(db,pid)
+
+@router.patch('/{pid}/settings')
+def patch_settings(pid:int,data:ProjectSettings,if_match:str|None=Header(None),db=Depends(get_db)):
+    return settings.patch(db,pid,data.model_dump(exclude_unset=True),if_match)
 
 @router.get("")
 def list_projects(limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0),db=Depends(get_db)):

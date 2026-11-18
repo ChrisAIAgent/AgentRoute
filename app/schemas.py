@@ -68,6 +68,9 @@ class SolveOptions(StrictModel):
     tw_mode: Literal['soft','hard'] = 'soft'
     allow_unserved: bool = True
     weights: SolveWeights = Field(default_factory=SolveWeights)
+    driver_ids: list[int] = Field(default_factory=list)
+    relax_shift: bool = False
+    ignore_capacity: bool = False
 
 
 class SolveRequest(StrictModel):
@@ -82,3 +85,48 @@ class Move(StrictModel):
 
 class StepsPatch(StrictModel):
     moves: list[Move] = Field(min_length=1)
+
+
+class Break(StrictModel):
+    start: int = Field(ge=0, le=2879)
+    end: int = Field(ge=0, le=2880)
+    duration_min: int | None = Field(default=None, gt=0)
+
+
+class DriverPatch(StrictModel):
+    locked: bool | None = None
+    breaks: list[Break] | None = None
+    speed_kmh: float | None = Field(default=None, gt=0, le=150)
+    end_address: str | None = None
+    end_lat: float | None = Field(default=None, ge=-90, le=90)
+    end_lng: float | None = Field(default=None, ge=-180, le=180)
+    phone: str | None = None
+
+
+class LockDrivers(StrictModel):
+    locked: bool
+    driver_ids: list[int] = Field(default_factory=list)
+
+
+class ProjectSettings(StrictModel):
+    optimization_preference: Literal['balanced', 'distance', 'time'] = 'balanced'
+    auto_balance: bool = False
+    avoid_tolls: bool = False
+    use_traffic: bool = False
+    tw_mode: Literal['soft', 'hard'] = 'soft'
+    fixed_departure: bool = False
+    strict_start: bool = False
+    stop_lateness_penalty: float = Field(default=50, ge=0)
+    driver_lateness_penalty: float = Field(default=50, ge=0)
+    default_duration_min: int = Field(default=10, gt=0)
+    default_load: int = Field(default=0, ge=0)
+    distance_unit: Literal['km', 'mi'] = 'km'
+    time_unit: Literal['min', 'h'] = 'min'
+    map_provider: Literal['osm', 'custom'] = 'osm'
+    map_key: str = ''
+    tile_url: str = ''
+    tile_attribution: str = ''
+    road_factor: float = Field(default=1.3, ge=1, le=4)
+    export_prefix: str = 'Routific'
+    include_custom_columns: bool = True
+    language: Literal['zh', 'en'] = 'zh'

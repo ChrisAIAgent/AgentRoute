@@ -121,3 +121,8 @@ progress { accent-color: var(--c-primary); }
 .unassigned-marker { background:white!important; color:#666; border-color:#888; }
 .map-selected span { outline:2px solid #222; transform:scale(1.25); }
 @media(max-width:899px) { .map-half { flex-basis:50%; } .map-divider { display:none; } }
+.settings-form { max-width:1000px; }
+.settings-form fieldset { margin-bottom:16px; display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; padding:16px; background:white; border:1px solid var(--c-border); }
+.settings-form label { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; }
+.settings-form small { flex-basis:100%; color:var(--c-text-secondary); }
+.map-tools small { display:block; background:white; padding:4px; }

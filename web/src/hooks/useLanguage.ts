@@ -1,0 +1,15 @@
+import {useEffect, useState} from 'react';
+
+const chinese: Record<string, string> = {
+  Projects: '项目', Stops: '停点', Drivers: '司机', Timeline: '时间线', Settings: '设置', Upload: '上传',
+};
+
+export function useLanguage() {
+  const [language,setLanguage] = useState(localStorage.getItem('chrisdispatch.language') || 'en');
+  useEffect(() => {
+    const change = () => setLanguage(localStorage.getItem('chrisdispatch.language') || 'en');
+    window.addEventListener('dispatch-language', change);
+    return () => window.removeEventListener('dispatch-language', change);
+  }, []);
+  return (text: string) => language === 'zh' ? chinese[text] || text : text;
+}

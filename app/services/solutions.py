@@ -12,12 +12,30 @@ def capture_inputs(db, pid, overrides):
     project=get_project(db,pid)
     version=project.version
     stored=json.loads(project.options)
+    settings=json.loads(project.settings)
+    if settings:
+        preference=settings.get('optimization_preference','balanced')
+        presets={'balanced':{},'distance':{'distance':2,'time':0},'time':{'distance':0,'time':2}}
+        stored={**stored,'tw_mode':settings.get('tw_mode','soft'),'weights':{**stored.get('weights',{}),**presets[preference],
+                'late':settings.get('stop_lateness_penalty',50),'overtime':settings.get('driver_lateness_penalty',50)}}
     requested={**stored,**overrides}
     requested['weights']={**stored.get('weights',{}),**overrides.get('weights',{})}
     options=SolveOptions.model_validate(requested).model_dump()
     snapshot={'project':serialize(project),
               'drivers':[serialize(d) for d in db.scalars(select(Driver).where(Driver.project_id==pid).order_by(Driver.id))],
               'visits':[serialize(v) for v in db.scalars(select(Visit).where(Visit.project_id==pid,Visit.archived==0).order_by(Visit.id))]}
+    ids={d['id'] for d in snapshot['drivers']}
+    for driver in snapshot['drivers']:
+        if driver.get('end_address') and driver['end_address'] != driver['start_address'] and driver.get('end_lat') is None:
+            raise AppError(422,'E_VALIDATION','终点不同于起点，请补充终点坐标',{'driver_id':driver['id']})
+    if set(options['driver_ids'])-ids:
+        raise AppError(422,'E_DRIVER_NOT_FOUND','参与求解的司机不属于该项目',{'driver_ids':sorted(set(options['driver_ids'])-ids)})
+    if (options['relax_shift'] or options['ignore_capacity']) and not options['driver_ids']:
+        raise AppError(422,'E_VALIDATION','预优化放宽约束必须明确选择参与车辆')
+    if any(d['locked'] for d in snapshot['drivers']) and project.active_solution_id:
+        previous=read_solution(db,project.active_solution_id)
+        snapshot['locked_routes']={str(d['id']):{'visits':[s['visit_id'] for s in d['steps'] if s['visit_id'] is not None],
+                                  'departure':d['steps'][0]['arrival_min']} for d in previous['drivers'] if d['steps']}
     if db.scalar(select(Project.version).where(Project.id==pid)) != version:
         raise AppError(409,'E_INPUT_CHANGED','读取输入期间数据已变更，请重跑')
     return snapshot,options

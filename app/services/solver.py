@@ -1,5 +1,6 @@
 """OR-Tools 9.15; model and search operate only in integer minutes."""
 import time
+import json
 
 import ortools
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
@@ -19,9 +20,11 @@ def individual_reason(visit, index, drivers, matrix, count, mode):
         return 'capacity','停点货量超过所有趟次容量'
     shift_possible=False
     for i,d in capacity_drivers:
-        arrival=d['shift_start']+matrix['travel'][count+i][index]
+        travel=matrix.get('vehicle_travel',{}).get(d['id'],matrix['travel'])
+        endpoint=matrix.get('ends',{}).get(d['id'],count+i)
+        arrival=d['shift_start']+travel[count+i][index]
         start=max(arrival,visit['tw_start'] or 0)
-        if start+visit['duration_min']+matrix['travel'][index][count+i] > shift_end(d):
+        if start+visit['duration_min']+travel[index][endpoint] > shift_end(d):
             continue
         shift_possible=True
         if mode!='hard' or visit['tw_end'] is None or start<=visit['tw_end']:
@@ -38,17 +41,19 @@ def dropped_reason(visit, routes, snapshot, matrix, options):
     count=len(visits); weights=options['weights']
     free=[]; candidates=[]; shift_candidates=[]; earliest=[]; requirements=[]; available=[]
     def evaluate(ids,d,depot):
+        travel_matrix=matrix.get('vehicle_travel',{}).get(d['id'],matrix['travel'])
+        endpoint=matrix.get('ends',{}).get(d['id'],depot)
         finish=d['shift_start'];previous=depot;metres=travel=late=0;arrivals=[]
         for vid in ids:
             v=visits[vid];index=indices[vid]
-            arrival=finish+matrix['travel'][previous][index]
+            arrival=finish+travel_matrix[previous][index]
             start=max(arrival,v['tw_start'] or 0)
             arrivals.append((vid,arrival,start))
             late+=max(0,start-v['tw_end']) if v['tw_end'] is not None else 0
-            metres+=matrix['metres'][previous][index];travel+=matrix['travel'][previous][index]
+            metres+=matrix['metres'][previous][index];travel+=travel_matrix[previous][index]
             finish=start+v['duration_min'];previous=index
-        metres+=matrix['metres'][previous][depot];travel+=matrix['travel'][previous][depot]
-        returned=finish+matrix['travel'][previous][depot]
+        metres+=matrix['metres'][previous][endpoint];travel+=travel_matrix[previous][endpoint]
+        returned=finish+travel_matrix[previous][endpoint]
         cost=metres/1000*weights['distance']+travel*weights['time']+late*weights['late']+(weights['vehicles'] if ids else 0)
         return returned,metres,cost,arrivals
     for i,d in enumerate(snapshot['drivers']):
@@ -79,7 +84,7 @@ def dropped_reason(visit, routes, snapshot, matrix, options):
     return 'no_route',{'lat':visit['lat'],'lng':visit['lng'],'geocode_state':visit.get('geocode_state'),**best,'message':'存在可行插入，但当前启发式未选入，需人工复核'}
 
 
-def solve(snapshot, options, progress=lambda phase:None):
+def _solve_core(snapshot, options, progress=lambda phase:None):
     began=time.monotonic()
     deadline=began+options['time_limit_s']
     drivers,visits=snapshot['drivers'],snapshot['visits']
@@ -107,8 +112,11 @@ def solve(snapshot, options, progress=lambda phase:None):
         raise AppError(422,'E_INFEASIBLE','必须全服务，但存在不可行停点',{'constraints':unserved})
     # Each driver's own depot is a distinct node even if coordinates coincide.
     nodes=valid+list(range(len(visits),len(visits)+len(drivers)))
-    starts=list(range(len(valid),len(nodes)))
-    manager=pywrapcp.RoutingIndexManager(len(nodes),len(drivers),starts,starts)
+    starts=list(range(len(valid),len(valid)+len(drivers)))
+    if len(matrix['metres']) > len(visits)+len(drivers):
+        nodes += list(range(len(visits)+len(drivers),len(matrix['metres'])))
+    ends=[nodes.index(matrix['ends'][d['id']]) for d in drivers]
+    manager=pywrapcp.RoutingIndexManager(len(nodes),len(drivers),starts,ends)
     routing=pywrapcp.RoutingModel(manager)
     routing.solver().ReSeed(options['seed'])
     weights=options['weights']
@@ -125,15 +133,47 @@ def solve(snapshot, options, progress=lambda phase:None):
     transit_id=routing.RegisterTransitCallback(transit)
     routing.SetArcCostEvaluatorOfAllVehicles(routing.RegisterTransitCallback(cost))
     horizon=max(shift_end(d) for d in drivers)
-    routing.AddDimension(transit_id,horizon,horizon,False,'Time')
+    if matrix['vehicle_travel']:
+        callbacks=[]
+        for driver in drivers:
+            travel=matrix['vehicle_travel'].get(driver['id'],matrix['travel'])
+            def vehicle_transit(a,b,travel=travel):
+                ia,ib=nodes[manager.IndexToNode(a)],nodes[manager.IndexToNode(b)]
+                return travel[ia][ib]+(visits[ia]['duration_min'] if ia<len(visits) else 0)
+            callbacks.append(routing.RegisterTransitCallback(vehicle_transit))
+        routing.AddDimensionWithVehicleTransits(callbacks,horizon,horizon,False,'Time')
+    else:
+        routing.AddDimension(transit_id,horizon,horizon,False,'Time')
     time_dim=routing.GetDimensionOrDie('Time')
     demands=[visits[n]['load'] if n<len(visits) else 0 for n in nodes]
     demand_id=routing.RegisterUnaryTransitCallback(lambda a:demands[manager.IndexToNode(a)])
     unlimited=sum(v['load'] for v in visits)
     routing.AddDimensionWithVehicleCapacity(demand_id,0,[d['capacity'] or unlimited for d in drivers],True,'Capacity')
+    break_intervals={}
+    settings=snapshot['project'].get('settings',{})
+    settings=json.loads(settings) if isinstance(settings,str) else settings
+    mean_work=settings.get('_balance_mean',(sum(v['duration_min'] for v in visits)+sum(min((value for j,value in enumerate(row[:len(visits)]) if j!=i),default=0) for i,row in enumerate(matrix['travel'][:len(visits)])))/max(1,len(drivers)))
     for i,d in enumerate(drivers):
+        rests=d.get('breaks',[])
+        rests=json.loads(rests) if isinstance(rests,str) else rests
+        intervals=[]
+        for number,rest in enumerate(rests or []):
+            duration=rest.get('duration_min') or rest['end']-rest['start']
+            interval=routing.solver().FixedDurationIntervalVar(rest['start'],rest['end']-duration,duration,False,f"rest_{d['id']}_{number}")
+            intervals.append(interval)
+            routing.AddIntervalToAssignment(interval)
+        if intervals:
+            service_times=[visits[nodes[manager.IndexToNode(index)]]['duration_min'] if nodes[manager.IndexToNode(index)]<len(visits) else 0 for index in range(routing.Size())]
+            time_dim.SetBreakIntervalsOfVehicle(intervals,i,service_times)
+            break_intervals[d['id']]=intervals
+        if settings.get('auto_balance'):
+            time_dim.SetSoftSpanUpperBoundForVehicle(pywrapcp.BoundCost(round(mean_work*1.15),round(weights['time']*COST_SCALE)),i)
         time_dim.CumulVar(routing.Start(i)).SetRange(d['shift_start'],shift_end(d))
         time_dim.CumulVar(routing.End(i)).SetRange(d['shift_start'],shift_end(d))
+        if settings.get('fixed_departure') or settings.get('strict_start'):
+            time_dim.CumulVar(routing.Start(i)).SetValue(d['shift_start'])
+        if options.get('relax_shift'):
+            time_dim.SetCumulVarSoftUpperBound(routing.End(i),d.get('_original_shift_end',shift_end(d)),round(weights['overtime']*COST_SCALE))
         routing.AddVariableMinimizedByFinalizer(time_dim.CumulVar(routing.Start(i)))
         routing.AddVariableMinimizedByFinalizer(time_dim.CumulVar(routing.End(i)))
         routing.SetFixedCostOfVehicle(round(weights['vehicles']*COST_SCALE),i)
@@ -176,6 +216,9 @@ def solve(snapshot, options, progress=lambda phase:None):
         if improved is not None:
             assignment=improved
     progress('search_finished')
+    for driver in drivers:
+        if driver['id'] in break_intervals:
+            driver['_scheduled_breaks']=[{'start':assignment.StartValue(interval),'end':assignment.EndValue(interval)} for interval in break_intervals[driver['id']]]
     routes={}
     for i,d in enumerate(drivers):
         node=routing.Start(i)
@@ -194,3 +237,7 @@ def solve(snapshot, options, progress=lambda phase:None):
             unserved.append({'visit_id':visit['id'],'reason':reason,'detail':detail})
     unserved=[{key:item[key] for key in ('visit_id','reason','detail')} for item in unserved]
     return build_plan(snapshot,routes,matrix,unserved,options,round((time.monotonic()-began)*1000),ortools.__version__)
+
+def solve(snapshot, options, progress=lambda phase:None):
+    from app.services.optimization import needs_extended, solve_extended
+    return solve_extended(snapshot,options,progress,_solve_core) if needs_extended(snapshot,options) else _solve_core(snapshot,options,progress)

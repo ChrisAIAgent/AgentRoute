@@ -21,6 +21,7 @@ class Project(Base):
     distance_unit = Column(Text, nullable=False, default="km")
     export_prefix = Column(Text, nullable=False, default="Routific")
     options = Column(Text, nullable=False, default="{}")
+    settings = Column(Text, nullable=False, default="{}")
     version = Column(Integer, nullable=False, default=0)
     depot_lat = Column(Float, nullable=False, default=45.40021)
     depot_lng = Column(Float, nullable=False, default=-73.51757)
@@ -47,6 +48,11 @@ class Driver(Base):
     start_lat = Column(Float)
     start_lng = Column(Float)
     locked = Column(Integer, nullable=False, default=0)
+    breaks = Column(Text, nullable=False, default='[]')
+    speed_kmh = Column(Float)
+    end_address = Column(Text)
+    end_lat = Column(Float)
+    end_lng = Column(Float)
 
 
 class Visit(Base):

@@ -1,6 +1,7 @@
 """Canonical server-side steps, metrics and ADR-009 fingerprint."""
 import hashlib
 import math
+import json
 
 from app.errors import AppError
 
@@ -20,15 +21,30 @@ def lay_out_route(driver, ordered_visit_ids, visits, indices, matrix, departure,
                   start_overrides=None):
     """Pure route arithmetic. No validation, mutation, warnings or database IO."""
     depot = indices[('depot', driver['id'])]
+    endpoint = matrix.get('ends', {}).get(driver['id'], depot)
+    travel = matrix.get('vehicle_travel', {}).get(driver['id'], matrix['travel'])
+    rests = driver.get('_scheduled_breaks', driver.get('breaks', []))
+    rests = json.loads(rests) if isinstance(rests, str) else rests
+    windows = sorted((b['start'], b['start'] + (b.get('duration_min') or b['end'] - b['start'])) for b in rests)
+    def arrive(finish, minutes):
+        arrival = finish + minutes
+        for begin, end in windows:
+            if finish < end and arrival > begin:
+                arrival += end - max(finish, begin)
+        return arrival
     previous, finish = depot, departure
     steps = [dict(visit_id=None, stop_number=0, seq=0, arrival_min=departure,
                   start_min=departure, finish_min=None, idle_min=0, distance_m=0.0, load=None)]
     distance, load, late, late_count = 0.0, 0, 0, 0
     for offset, vid in enumerate(ordered_visit_ids):
         visit, index = visits[vid], indices[vid]
-        arrival = finish + matrix['travel'][previous][index]
+        arrival = arrive(finish, travel[previous][index])
         start = (start_overrides[offset] if start_overrides is not None
                  else max(arrival, visit['tw_start'] if visit['tw_start'] is not None else arrival))
+        if start_overrides is None:
+            for begin, end in windows:
+                if start < end and start + visit['duration_min'] > begin:
+                    start = end
         end = start + visit['duration_min']
         tardiness = max(0, start-visit['tw_end']) if visit['tw_end'] is not None else 0
         late += tardiness
@@ -40,8 +56,8 @@ def lay_out_route(driver, ordered_visit_ids, visits, indices, matrix, departure,
         distance += segment
         load += visit['load']
         previous, finish = index, end
-    returned = finish + matrix['travel'][previous][depot] if ordered_visit_ids else departure
-    segment = matrix['metres'][previous][depot] if ordered_visit_ids else 0.0
+    returned = arrive(finish, travel[previous][endpoint]) if ordered_visit_ids else departure
+    segment = matrix['metres'][previous][endpoint] if ordered_visit_ids else 0.0
     steps.append(dict(visit_id=None, stop_number=999, seq=len(steps), arrival_min=returned,
                       start_min=returned, finish_min=None, idle_min=0, distance_m=segment, load=None))
     return dict(steps=steps, distance_m=distance+segment, late_min=late, late_count=late_count,

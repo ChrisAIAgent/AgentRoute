@@ -34,7 +34,7 @@ class ImportStore:
             raise AppError(404, "IMPORT_EXPIRED", "导入预览不存在或已过期，请重新上传")
         return job
 
-    def start(self, pid, kind, filename, content, mapping=None, existing=(), existing_trips=()):
+    def start(self, pid, kind, filename, content, mapping=None, existing=(), existing_trips=(), defaults=None):
         if kind not in ("drivers", "visits"):
             raise AppError(422, "E_VALIDATION", "类型必须为 drivers 或 visits")
         if not filename.lower().endswith((".xlsx", ".csv")):
@@ -49,7 +49,7 @@ class ImportStore:
                 raise AppError(429, "IMPORT_BUSY", "预览数量已达上限，请稍后重试或重启服务清理预览")
             key = uuid.uuid4().hex
             job = dict(import_id=key, project_id=pid, kind=kind, state="parsing", done=0, total=None,
-                       created=time.monotonic(), columns=[], mapping={}, rows=[], issues=[], encoding=None)
+                       created=time.monotonic(), columns=[], mapping={}, rows=[], issues=[], encoding=None, defaults=defaults or {})
             self.jobs[key] = job
         self.pool.submit(self._parse, job, filename, content, mapping, existing, existing_trips)
         return key
@@ -75,6 +75,16 @@ class ImportStore:
                     raise ValueError("无法识别 CSV 编码，请另存为 UTF-8 或 GBK")
                 raw = self._read_rows(job, csv.reader(io.StringIO(decoded, newline="")))
             targets = ALIASES[job["kind"]]
+            if job['kind']=='visits' and job['defaults']:
+                for field,key in [('duration_min','default_duration_min'),('load','default_load')]:
+                    if key not in job['defaults']:
+                        continue
+                    source=next((col for alias in targets[field] for col in job['columns'] if col.casefold()==alias.casefold()),targets[field][0])
+                    if source not in job['columns']:
+                        job['columns'].append(source)
+                    for _,values in raw:
+                        if not text(values.get(source)):
+                            values[source]=job['defaults'][key]
             automatic = {}
             for field, names in targets.items():
                 source = next((col for name in names for col in job["columns"]
@@ -118,12 +128,12 @@ class ImportStore:
 
 
 def start_preview(db, store, pid, kind, filename, content, mapping):
-    get_project(db, pid)
+    project=get_project(db, pid)
     model = Driver if kind == "drivers" else Visit
     existing = list(db.scalars(select(model.name).where(model.project_id == pid)))
     trips = [dict(name=d.name, person_key=d.person_key, shift_start=d.shift_start, shift_end=d.shift_end)
              for d in db.scalars(select(Driver).where(Driver.project_id == pid))] if kind == "drivers" else []
-    return store.start(pid, kind, filename, content, mapping, existing, trips)
+    return store.start(pid, kind, filename, content, mapping, existing, trips, json.loads(project.settings))
 
 
 def commit(db, store, pid, key, header):

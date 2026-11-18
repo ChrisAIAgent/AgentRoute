@@ -1,4 +1,5 @@
 import math
+import json
 import re
 from datetime import datetime, time
 from decimal import Decimal, ROUND_HALF_UP
@@ -69,12 +70,17 @@ def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), exis
             try:
                 if field.startswith("custom:"):
                     custom[field[7:]] = text(value)
-                elif field in ("shift_start", "shift_end", "tw_start", "tw_end"):
+                elif field in ("shift_start", "shift_end", "tw_start", "tw_end", "break_start", "break_end"):
                     row[field] = minutes(value)
                 elif field in ("capacity", "duration_min", "load"):
                     row[field] = integer(value)
-                elif field in ("lat", "start_lat", "lng", "start_lng"):
+                elif field in ("lat", "start_lat", "lng", "start_lng", "end_lat", "end_lng"):
                     row[field] = coordinate(value, 90 if field.endswith("lat") else 180)
+                elif field in ('speed_kmh', 'driving_speed_ratio'):
+                    speed = float(value) * (40 if field == 'driving_speed_ratio' else 1)
+                    if not math.isfinite(speed) or not 0 < speed <= 150:
+                        raise ValueError('速度应在 0–150km/h；Driving Speed 按 40km/h 的倍率解释')
+                    row['speed_kmh'] = speed
                 elif field == "types":
                     row[field] = ", ".join(part.strip() for part in text(value).split(",") if part.strip())
                 else:
@@ -98,6 +104,14 @@ def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), exis
             row.update(custom_notes=custom, geocode_state="ok" if has_coords else "pending",
                        location_name=row.get("address", ""))
         else:
+            begin, end = row.pop('break_start', None), row.pop('break_end', None)
+            if begin is not None or end is not None:
+                if begin is None or end is None or end <= begin:
+                    issue('blocker', 'breaks', '请填写完整且结束晚于开始的休息时间')
+                else:
+                    row['breaks'] = json.dumps([{'start':begin, 'end':end}])
+            if row.get('end_address') and row['end_address'] != row.get('start_address') and row.get('end_lat') is None:
+                issue('warning', 'end_address', '终点不同于起点，请在司机编辑中补终点坐标后求解')
             name = row.get("name", "")
             row["person_key"] = name[:-2] if name.endswith("-2") else name
             row["trip_seq"] = 2 if name.endswith("-2") else 1

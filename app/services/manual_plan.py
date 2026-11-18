@@ -4,7 +4,7 @@ from app.services.matrix import build_matrix
 from app.services.scheduler import lay_out_route, fingerprint, shift_end
 
 
-def recompute(snapshot, orders, departures, unserved, solver_version):
+def recompute(snapshot, orders, departures, unserved, solver_version, start_overrides=None):
     visits = {v['id']: v for v in snapshot['visits']}
     indices = {v['id']: i for i, v in enumerate(snapshot['visits'])}
     matrix = build_matrix(snapshot)
@@ -14,7 +14,8 @@ def recompute(snapshot, orders, departures, unserved, solver_version):
         indices[('depot', driver['id'])] = len(visits)+number
         departure = departures.get(driver['id'], driver['shift_start'])
         ids = orders[driver['id']]
-        layout = lay_out_route(driver, ids, visits, indices, matrix, departure, None)
+        overrides = start_overrides.get(driver['id']) if start_overrides else None
+        layout = lay_out_route(driver, ids, visits, indices, matrix, departure, overrides)
         steps = layout['steps']
         drivers.append(dict(driver, steps=steps, total_load=layout['load'], number_of_stops=len(ids)))
         for step in steps[1:-1]:
