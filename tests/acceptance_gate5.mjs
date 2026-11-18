@@ -156,6 +156,7 @@ try {
   await cdp('Page.enable');
   await cdp('Network.enable');
   await cdp('Network.setBlockedURLs', {urls:['https://*']});
+  await cdp('Page.bringToFront');
   await cdp('Emulation.setDeviceMetricsOverride', {width:1400,height:980,deviceScaleFactor:1,mobile:false});
   await cdp('Page.setDownloadBehavior', {behavior:'allow', downloadPath:resolve(out)});
   const demoResult = mode ? undefined : await demoWorkflow();

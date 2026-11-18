@@ -163,6 +163,19 @@ async function ensureDrawing() {
   const pressed = await browser("document.querySelector('.map-tools button').getAttribute('aria-pressed')");
   if (pressed !== 'true') await browser("document.querySelector('.map-tools button').click()");
   await wait(() => browser("document.querySelector('.map-tools button').getAttribute('aria-pressed')==='true'"), 'drawing on');
+  await settleMap();
+}
+// Entering draw mode expands the map half and may re-fit an untouched view, so marker
+// geometry is only trustworthy once two consecutive reads agree.
+async function settleMap(limit = 4000) {
+  const end = performance.now() + limit;
+  let previous = null;
+  while (performance.now() < end) {
+    const current = JSON.stringify(await readMarkers());
+    if (current === previous) return;
+    previous = current;
+    await sleep(140);
+  }
 }
 async function clearSelection() {
   await browser(`(()=>{const b=[...document.querySelectorAll('.map-selection-panel button')].find(x=>x.textContent.trim()==='清空选择');if(b)b.click();})()`);
@@ -186,6 +199,7 @@ async function selectChunk(targetCount) {
   let takeAll = false;       // widen to all remaining unserved if a chunk comes back empty
   let lastBox = null, lastSel = [];
   for (let attempt = 0; attempt < 5; attempt++) {
+    await ensureDrawing();
     const markers = await readMarkers();
     const rect = await mapRect();
     const unserved = markers.filter(m => m.unserved).sort((a, b) => a.x - b.x || a.id - b.id);
@@ -226,6 +240,19 @@ async function selectChunk(targetCount) {
   throw Error(`lasso could not isolate unserved chunk; lastSel=${JSON.stringify(sortedNum(lastSel))} box=${JSON.stringify(lastBox)}`);
 }
 
+// ---- gantt drag (cross-car reassignment) ----
+const mouse = (type, x, y, buttons = 0) => cdp('Input.dispatchMouseEvent', {type, x: Math.round(x), y: Math.round(y), button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: 1});
+async function drag(fromX, fromY, toX, toY) {
+  await mouse('mousePressed', fromX, fromY, 1);
+  await mouse('mouseMoved', fromX + 6, fromY + 2, 1); await sleep(40);
+  for (let i = 1; i <= 8; i++) { await mouse('mouseMoved', fromX + (toX - fromX) * i / 8, fromY + (toY - fromY) * i / 8, 1); await sleep(25); }
+  await sleep(120); await mouse('mouseReleased', toX, toY, 0); await sleep(300);
+}
+async function planNow() {
+  const p = await readApi(`/projects/${projectId}`);
+  return readApi(`/solutions/${p.current_solution}`);
+}
+
 // ---- assign via UI (single-vehicle reorder when optimize checked) ----
 let projectId, currentSolutionId;
 async function assignBatch(targetId, batchIds, prevPlan, meta) {
@@ -257,6 +284,7 @@ try {
   await cdp('Page.enable');
   await cdp('Network.enable');
   await cdp('Network.setBlockedURLs', {urls: ['https://*']});
+  await cdp('Page.bringToFront');
   await cdp('Emulation.setDeviceMetricsOverride', {width: 1400, height: 980, deviceScaleFactor: 1, mobile: false});
   await cdp('Page.setDownloadBehavior', {behavior: 'allow', downloadPath: resolve(out)});
 
@@ -280,7 +308,7 @@ try {
   assert.equal(realDrivers.length, 10, 'expected 10 real drivers + 1 placeholder');
   assert.equal(partition(draft).assigned.length, 0, 'draft must have zero assigned stops');
   await saveJson('draft-solution.json', draft);
-  await wait(() => browser("document.querySelectorAll('.map-stop.unassigned-marker').length===79"), '79 draft markers');
+  await wait(() => browser("document.querySelectorAll('.map-stop.unassigned-marker').length===79"), '79 draft markers', 45000);
   // hide leaflet controls so lasso corners are not intercepted (test-only DOM tweak)
   await browser("document.querySelectorAll('.leaflet-control-zoom,.leaflet-control-attribution').forEach(e=>e.style.display='none')");
   await snapshot('01-draft');
@@ -353,6 +381,57 @@ try {
   await saveJson('final-solution.json', finalPlan);
   await snapshot('03-final-all-assigned');
   console.log('all assigned:', fp.assigned.length, 'unserved:', fp.unserved.length, 'driversWithStops:', result.driversWithStops);
+
+  // ---- cross-car gantt drag + undo (M6 batch 2 acceptance on the 79-stop sample) ----
+  result.stage = 'cross-car';
+  await wait(() => browser("!document.querySelector('.footer-actions .reoptimize').disabled"), 'idle before cross-car drag', 30000);
+  const beforeDrag = await planNow();
+  const source = await browser(`(()=>{const gs=document.querySelector('.gantt-scroll').getBoundingClientRect();
+    const found=[];
+    for(const b of document.querySelectorAll('.gantt-block[data-visit-id]')){
+      const r=b.getBoundingClientRect();
+      if(r.top<gs.top+40||r.bottom>gs.bottom-40||r.width<4)continue;
+      const x=r.left+r.width/2,y=r.top+r.height/2;const el=document.elementFromPoint(x,y);
+      if(el&&el.closest('.gantt-block')===b)found.push({visitId:+b.dataset.visitId,driverId:+b.closest('.gantt-row').dataset.driverId,x,y,w:r.width});
+    }
+    found.sort((a,b)=>b.w-a.w);return found[0]??null;})()`);
+  assert(source, 'a hit-testable gantt block to drag across cars');
+  // aim at a row well inside the viewport: dnd-kit auto-scroll near the edges shifts rows mid-drag
+  const targetRow = await browser(`(()=>{const gs=document.querySelector('.gantt-scroll').getBoundingClientRect();
+    const rows=[...document.querySelectorAll('.gantt-row')].map(r=>({id:+r.dataset.driverId,t:r.querySelector('.gantt-track').getBoundingClientRect()}))
+      .filter(o=>o.id!==${source.driverId}&&o.t.top>gs.top+60&&o.t.bottom<gs.bottom-60);
+    const o=rows[Math.floor(rows.length/2)];return o?{driverId:o.id,x:o.t.left+o.t.width*0.6,y:o.t.top+o.t.height/2}:null;})()`);
+  assert(targetRow, 'a second visible driver row to drop on');
+  await drag(source.x, source.y, targetRow.x, targetRow.y);
+  // the landing row is read back from the plan, not assumed: auto-scroll may shift the drop target
+  const afterDrag = await wait(async () => { const s = await planNow();
+    if (s.id === beforeDrag.id) return null;
+    const holder = s.drivers.find(d => visitIds(d).includes(source.visitId));
+    return holder && holder.id !== source.driverId ? s : null; }, 'cross-car drag landed', 20000);
+  const landedDriver = afterDrag.drivers.find(d => visitIds(d).includes(source.visitId)).id;
+  const ad = partition(afterDrag);
+  assert.deepEqual(sortedNum(ad.all), universe, 'stop universe invariant across the drag');
+  assert.equal(ad.unserved.length, 0, 'drag must not unassign the stop');
+  assert(!visitIds(afterDrag.drivers.find(d => d.id === source.driverId)).includes(source.visitId), 'stop left the source route');
+  const touched = [source.driverId, landedDriver];
+  assert.deepEqual(otherRoutesUnchanged(beforeDrag, afterDrag, source.driverId).filter(id => id !== landedDriver), [], 'only the two involved routes changed');
+  const untouchedFull = beforeDrag.drivers.filter(d => !touched.includes(d.id)).every(d => {
+    const a = afterDrag.drivers.find(x => x.id === d.id);
+    return a && JSON.stringify(routeFields(a)) === JSON.stringify(routeFields(d));
+  });
+  assert(untouchedFull, 'untouched routes keep every step field');
+  await snapshot('03b-cross-car-drag');
+  await press('Undo');
+  const undone = await wait(async () => { const s = await planNow();
+    return visitIds(s.drivers.find(d => d.id === source.driverId)).includes(source.visitId) ? s : null; }, 'undo cross-car drag', 20000);
+  assert.deepEqual(undone.drivers.map(routeSig), beforeDrag.drivers.map(routeSig), 'undo restores every route order');
+  assert.deepEqual(partition(undone).assigned.sort((a, b) => a - b), sortedNum(fp.assigned), 'undo restores the assigned set');
+  currentSolutionId = undone.id;
+  await wait(() => browser("document.querySelectorAll('.map-stop:not(.unassigned-marker)').length===79"), 'map back to 79 assigned');
+  result.crossCar = {stopId: source.visitId, from: source.driverId, aimedAt: targetRow.driverId, landed: landedDriver,
+    moved: true, universeInvariant: true, untouchedRoutesFullFieldsEqual: untouchedFull,
+    undoRestoredRoutes: true, assignedAfterUndo: partition(undone).assigned.length};
+  console.log('cross-car drag OK:', JSON.stringify(result.crossCar));
 
   // ---- refresh persistence ----
   result.stage = 'refresh';

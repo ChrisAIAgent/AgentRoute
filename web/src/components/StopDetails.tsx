@@ -1,10 +1,13 @@
 import {useState} from 'react';
+import {Eye,EyeOff} from 'lucide-react';
 import type {PlannedDriver,Visit} from '../types';
 import {duration,hhmm} from '../lib/time';
+import {displayDistance} from '../lib/units';
 
-export default function StopDetails({visit,owner,sequence,drivers,busy,onClose,onEdit,onAssign}: {
+export default function StopDetails({visit,owner,sequence,drivers,busy,onClose,onEdit,onAssign,hidden=false,onToggleHidden,distanceKm,distanceUnit='km'}: {
   visit:Visit;owner?:PlannedDriver;sequence?:number;drivers:PlannedDriver[];busy:boolean;
   onClose:()=>void;onEdit:()=>void;onAssign:(driverId:number|null)=>void;
+  hidden?:boolean;onToggleHidden?:()=>void;distanceKm?:number|null;distanceUnit?:string;
 }){
   const [target,setTarget]=useState('');
   return <aside className="stop-details" aria-label="停点详情">
@@ -14,8 +17,10 @@ export default function StopDetails({visit,owner,sequence,drivers,busy,onClose,o
       <dt>时间窗</dt><dd>{visit.tw_start==null?'不限':hhmm(visit.tw_start)} – {visit.tw_end==null?'不限':hhmm(visit.tw_end)}</dd>
       <dt>货量</dt><dd>{visit.load}</dd>
       <dt>服务时长</dt><dd>{duration(visit.duration_min)}</dd>
+      <dt>行驶里程</dt><dd>{distanceKm==null?'—':displayDistance(distanceKm,distanceUnit)}</dd>
       <dt>备注</dt><dd>{[visit.notes,visit.notes2].filter(Boolean).join(' · ')||'—'}</dd>
       <dt>所属路线</dt><dd>{owner?`${owner.name} · 第 ${sequence} 站`:'未分配'}</dd>
+      <dt>地图可见</dt><dd>{hidden?'已隐藏（圈选不命中）':'可见'}</dd>
     </dl>
     <div className="stop-details-actions">
       <button disabled={busy} onClick={onEdit}>编辑</button>
@@ -24,6 +29,7 @@ export default function StopDetails({visit,owner,sequence,drivers,busy,onClose,o
       </select>
       <button disabled={busy||!target} onClick={()=>onAssign(Number(target))}>改派</button>
       <button disabled={busy||!owner} onClick={()=>onAssign(null)}>移出</button>
+      <button aria-pressed={hidden} title="隐藏只影响地图与圈选命中；搜索、详情与甘特不受影响（ADR-023）" onClick={()=>onToggleHidden?.()}>{hidden?<Eye size={13}/>:<EyeOff size={13}/>} {hidden?'显示停点':'隐藏停点'}</button>
     </div>
   </aside>;
 }

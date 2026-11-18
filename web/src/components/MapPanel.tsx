@@ -1,5 +1,6 @@
 import {memo, useEffect, useRef, useState, type ReactNode} from 'react';
 import {MapAdapter, type StopMarker, type RouteLine} from '../lib/map';
+import {isStopVisible, type Hidden} from '../lib/visibility';
 import type {Project, Solution} from '../types';
 import type {Move} from '../lib/drag';
 
@@ -14,17 +15,22 @@ interface Props {
   onRendered: (solutionId:number)=>void;
   details?: ReactNode;
   onDelete: (ids: number[]) => Promise<void>;
+  drawing: boolean;
+  onDrawingChange: (value:boolean)=>void;
+  hidden: Hidden;
 }
 
-export default memo(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, details}: Props) {
+export default memo(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, details, drawing, onDrawingChange, hidden}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const adapter = useRef<MapAdapter>();
   const callback = useRef(onSelect);
   callback.current = onSelect;
   const markerCallback = useRef(onStopClick);
   markerCallback.current = onStopClick;
+  const drawingCallback = useRef(onDrawingChange);
+  drawingCallback.current = onDrawingChange;
   const fitted = useRef(false);
-  const [drawing, setDrawing] = useState(false);
+  const [shape, setShape] = useState(0);
   const [driver, setDriver] = useState('');
   const [optimize, setOptimize] = useState(true);
   const [deleting, setDeleting] = useState(false);
@@ -36,7 +42,7 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
 
   useEffect(() => {
     const settings = JSON.parse(project.settings || '{}');
-    const map = new MapAdapter((ids, mode) => callback.current(ids, mode), {url:settings.map_provider === 'custom' ? settings.tile_url : undefined, attribution:settings.tile_attribution}, id=>markerCallback.current(id));
+    const map = new MapAdapter((ids, mode) => callback.current(ids, mode), {url:settings.map_provider === 'custom' ? settings.tile_url : undefined, attribution:settings.tile_attribution}, id=>markerCallback.current(id), {onDrawingEnd:()=>drawingCallback.current(false), onShape:setShape});
     fitted.current = false;
     adapter.current = map;
     map.mount(host.current!, {lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757}, 10);
@@ -54,18 +60,21 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
       document.body.append(probe);
       const color = getComputedStyle(probe).getPropertyValue('--driver').trim() || styles.getPropertyValue('--c-primary');
       probe.remove();
+      const routeHidden = hidden.drivers.has(d.id);
       const points = [{lat: d.start_lat ?? project.depot_lat ?? 45.40021, lng: d.start_lng ?? project.depot_lng ?? -73.51757}];
       for (const step of d.steps) {
         if (step.visit?.lat == null || step.visit.lng == null) continue;
         const v = step.visit;
-        stops.push({id: v.id, lat: v.lat!, lng: v.lng!, label: String(step.stop_number), color, name: v.name});
         points.push({lat: v.lat!, lng: v.lng!});
+        // ADR-023: hidden stops stay out of the marker layer, so the lasso cannot hit them.
+        if (!isStopVisible(v.id, d.id, hidden)) continue;
+        stops.push({id: v.id, lat: v.lat!, lng: v.lng!, label: String(step.stop_number), color, name: v.name});
       }
       points.push({lat:d.end_lat ?? points[0].lat,lng:d.end_lng ?? points[0].lng});
-      routes.push({points, color});
+      if (!routeHidden) routes.push({points, color});
     });
     for (const u of solution.unserved) {
-      if (u.visit?.lat != null && u.visit.lng != null) stops.push({id: u.visit.id, lat: u.visit.lat, lng: u.visit.lng, label: '–', color: '#888', name: u.visit.name});
+      if (u.visit?.lat != null && u.visit.lng != null && isStopVisible(u.visit.id, null, hidden)) stops.push({id: u.visit.id, lat: u.visit.lat, lng: u.visit.lng, label: '–', color: '#888', name: u.visit.name});
     }
     stops.push({id: -1, lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757, label: '', color: '#fff', name: 'Depot', depot: true});
     adapter.current?.setRoutes(routes);
@@ -74,14 +83,25 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
       onRendered(solution.id);
     });
     if (!fitted.current && stops.length > 1) {adapter.current?.fit();fitted.current = true;}
-  }, [solution.id, project.id, project.settings, onRendered]);
+  }, [solution.id, project.id, project.settings, onRendered, hidden.drivers, hidden.stops]);
 
   useEffect(() => adapter.current?.setSelection([...selected]), [selected, solution.id, project.id, project.settings]);
-  useEffect(() => adapter.current?.setDrawing(drawing), [drawing, project.id, project.settings]);
+  useEffect(() => {
+    adapter.current?.setDrawing(drawing);
+    if (!drawing) return;
+    // The lasso collapses the gantt, so the canvas grows after this commit; reframe once it has.
+    const frame = requestAnimationFrame(() => adapter.current?.fitIfPristine());
+    return () => cancelAnimationFrame(frame);
+  }, [drawing, project.id, project.settings]);
 
   return <div className={`map-panel${details?' has-stop-details':''}`}>
     <div ref={host} className="map-canvas" aria-label="配送地图"/>
-    <div className="map-tools"><button aria-pressed={drawing} onClick={() => setDrawing(!drawing)}>{drawing ? '停止圈选' : '圈选'}</button>{drawing && <small>逐点点击绘制，点击起点或双击闭合；Esc 取消</small>}</div>
+    <div className="map-tools">
+      <button aria-pressed={drawing} onClick={() => onDrawingChange(!drawing)}>{drawing ? '停止圈选' : '圈选'}</button>
+      {shape > 0 && <button onClick={() => adapter.current?.clearShape()} aria-label="清除已绘顶点">Clear</button>}
+      {drawing && <small>单击落顶点，按住左键拖动平移；点回起点或双击闭合，Esc 清空</small>}
+      {!drawing && shape > 0 && <small>已保留 {shape} 个顶点，切回圈选可继续编辑</small>}
+    </div>
     <div className="map-selection-panel">
       <strong>已选 {selected.size} 个停点</strong>
       <span>无坐标 {missing.length}</span>

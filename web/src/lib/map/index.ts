@@ -15,6 +15,14 @@ export interface RouteLine {
   color: string;
 }
 
+export interface MapHooks {
+  onDrawingEnd?: () => void;
+  onShape?: (vertices: number) => void;
+}
+
+const CLOSE_RADIUS = 10;
+const PAN_THRESHOLD = 3;
+
 export class MapAdapter {
   private map?: L.Map;
   private markers = new Map<number, L.Marker>();
@@ -26,11 +34,13 @@ export class MapAdapter {
   private resize?: ResizeObserver;
   private drawing?: L.Polygon;
   private vertices: L.CircleMarker[] = [];
-  private cancelDrawing?: () => void;
+  private points: GeoPoint[] = [];
+  private mode: 'replace' | 'union' | 'subtract' = 'replace';
   private enabled = false;
+  private pristine = true;
   private cleanup?: () => void;
 
-  constructor(private onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void, private tiles: {url?:string; attribution?:string} = {}, private onStopClick?: (id:number)=>void) {}
+  constructor(private onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void, private tiles: {url?:string; attribution?:string} = {}, private onStopClick?: (id:number)=>void, private hooks: MapHooks = {}) {}
 
   mount(el: HTMLElement, center: GeoPoint, zoom: number): void {
     this.map = L.map(el, {zoomControl: true}).setView([center.lat, center.lng], zoom);
@@ -41,122 +51,132 @@ export class MapAdapter {
     }).addTo(this.map);
     this.resize = new ResizeObserver(() => this.map?.invalidateSize({pan: false}));
     this.resize.observe(el);
-    let points: GeoPoint[] = [];
-    let last: {x: number; y: number} | null = null;
-    let held = false;
-    let freehand = false;
-    let mode: 'replace' | 'union' | 'subtract' = 'replace';
+    // docs/11 §8.1: in draw mode a left-button drag pans the map, a click drops one vertex.
+    // Leaflet dragging therefore stays enabled; only the click/drag discrimination lives here.
+    let pressing = false;
+    let moved = false;
+    let origin: {x: number; y: number} | null = null;
     const point = (event: PointerEvent) => {
       const r = el.getBoundingClientRect();
       return {x: event.clientX - r.left, y: event.clientY - r.top};
     };
-    const clearDrawing = () => {
-      points = [];
-      last = null;
-      held = false;
-      freehand = false;
-      this.drawing?.remove();
-      this.drawing = undefined;
-      this.vertices.forEach(vertex => vertex.remove());
-      this.vertices = [];
+    const geoAt = (p: {x: number; y: number}) => {
+      const geo = this.map!.containerPointToLatLng([p.x, p.y]);
+      return {lat: geo.lat, lng: geo.lng};
     };
-    this.cancelDrawing = clearDrawing;
     const paint = (preview?: GeoPoint) => {
-      if (!this.drawing) this.drawing = L.polygon([], {weight: 2, fillOpacity: 0.08, interactive: false}).addTo(this.map!);
-      this.drawing.setLatLngs([...points, ...(preview ? [preview] : [])].map(p => [p.lat, p.lng] as L.LatLngTuple));
-      if (preview || freehand) return;
+      if (!this.drawing) this.drawing = L.polygon([], {weight: 2, fillOpacity: 0.08, interactive: false, className: 'lasso-shape'}).addTo(this.map!);
+      this.drawing.setLatLngs([...this.points, ...(preview ? [preview] : [])].map(p => [p.lat, p.lng] as L.LatLngTuple));
+      if (preview) return;
       this.vertices.forEach(vertex => vertex.remove());
-      this.vertices = points.map(p => L.circleMarker([p.lat, p.lng], {radius: 4, weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false}).addTo(this.map!));
+      this.vertices = this.points.map(p => L.circleMarker([p.lat, p.lng], {radius: 4, weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false, className: 'lasso-vertex'}).addTo(this.map!));
+      this.hooks.onShape?.(this.points.length);
     };
     const finish = () => {
       const began = performance.now();
-      const selected = selectPolygon(this.stops.filter(s => !s.depot), points);
+      const selected = selectPolygon(this.stops.filter(s => !s.depot), this.points);
       console.debug('dispatch-lasso', JSON.stringify({
         points: this.stops.length,
         selected: selected.length,
         ids: [...selected].sort((a, b) => a - b),
-        vertices: points.length,
+        vertices: this.points.length,
         elapsed_ms: performance.now() - began,
       }));
-      this.onSelect(selected, points.length < 3 ? 'replace' : mode);
-      clearDrawing();
+      this.onSelect(selected, this.points.length < 3 ? 'replace' : this.mode);
+      this.clearShape();
+      this.hooks.onDrawingEnd?.();
     };
     const down = (event: PointerEvent) => {
-      if (!this.enabled || (event.target as Element).closest('.leaflet-control')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      last = point(event);
-      if (points.length >= 3) {
-        const first = this.map!.latLngToContainerPoint([points[0].lat, points[0].lng]);
-        if (Math.hypot(first.x - last.x, first.y - last.y) < 10) {
+      if (!this.enabled || event.button !== 0 || (event.target as Element).closest('.leaflet-control')) return;
+      pressing = true;
+      moved = false;
+      origin = point(event);
+      if (!this.points.length) this.mode = event.altKey ? 'subtract' : event.shiftKey ? 'union' : 'replace';
+    };
+    const move = (event: PointerEvent) => {
+      if (!this.enabled) return;
+      const p = point(event);
+      if (pressing) {
+        if (origin && Math.hypot(p.x - origin.x, p.y - origin.y) > PAN_THRESHOLD) moved = true;
+        return;
+      }
+      if (this.points.length) paint(geoAt(p));
+    };
+    const up = (event: PointerEvent) => {
+      if (!this.enabled || !pressing) return;
+      pressing = false;
+      const p = point(event);
+      if (moved || (origin && Math.hypot(p.x - origin.x, p.y - origin.y) > PAN_THRESHOLD)) return;
+      if (this.points.length >= 3) {
+        const first = this.map!.latLngToContainerPoint([this.points[0].lat, this.points[0].lng]);
+        if (Math.hypot(first.x - p.x, first.y - p.y) < CLOSE_RADIUS) {
           finish();
           return;
         }
       }
-      if (!points.length) mode = event.altKey ? 'subtract' : event.shiftKey ? 'union' : 'replace';
-      const geo = this.map!.containerPointToLatLng([last.x, last.y]);
-      points.push({lat: geo.lat, lng: geo.lng});
-      if (points.length > 200) points.shift();
-      held = true;
-      freehand = false;
-      paint();
-      el.setPointerCapture(event.pointerId);
-    };
-    const move = (event: PointerEvent) => {
-      if (!this.enabled || !points.length) return;
-      const p = point(event);
-      const geo = this.map!.containerPointToLatLng([p.x, p.y]);
-      if (!held) {
-        paint({lat: geo.lat, lng: geo.lng});
-        return;
-      }
-      if (last && Math.hypot(p.x - last.x, p.y - last.y) < 3) return;
-      last = p;
-      freehand = true;
-      points.push({lat: geo.lat, lng: geo.lng});
-      if (points.length > 200) points.shift();
+      this.points.push(geoAt(p));
+      if (this.points.length > 200) this.points.shift();
       paint();
     };
-    const up = () => {
-      held = false;
-      if (freehand) finish();
+    const cancel = () => {
+      pressing = false;
+      moved = false;
+      origin = null;
     };
     const doubleClick = (event: MouseEvent) => {
       if (!this.enabled) return;
       event.preventDefault();
       event.stopPropagation();
-      finish();
+      if (this.points.length >= 3) finish();
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') clearDrawing();
+      if (event.key === 'Escape' && this.points.length) this.clearShape();
     };
-    el.addEventListener('pointerdown', down, true);
+    el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', clearDrawing);
+    el.addEventListener('pointercancel', cancel);
+    el.addEventListener('pointerleave', cancel);
     el.addEventListener('dblclick', doubleClick, true);
     window.addEventListener('keydown', escape);
+    // Once the dispatcher steers the view themselves, automatic framing stops.
+    const adjusted = () => { this.pristine = false; };
+    const control = (event: PointerEvent) => { if ((event.target as Element).closest('.leaflet-control-zoom')) adjusted(); };
+    el.addEventListener('wheel', adjusted, {passive: true});
+    el.addEventListener('pointerdown', control);
+    this.map.on('dragstart', adjusted);
     this.cleanup = () => {
-      el.removeEventListener('pointerdown', down, true);
+      el.removeEventListener('pointerdown', down);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
-      el.removeEventListener('pointercancel', clearDrawing);
+      el.removeEventListener('pointercancel', cancel);
+      el.removeEventListener('pointerleave', cancel);
       el.removeEventListener('dblclick', doubleClick, true);
       window.removeEventListener('keydown', escape);
+      el.removeEventListener('wheel', adjusted);
+      el.removeEventListener('pointerdown', control);
+      this.map?.off('dragstart', adjusted);
     };
+  }
+
+  clearShape(): void {
+    this.points = [];
+    this.drawing?.remove();
+    this.drawing = undefined;
+    this.vertices.forEach(vertex => vertex.remove());
+    this.vertices = [];
+    this.hooks.onShape?.(0);
   }
 
   setDrawing(enabled: boolean): void {
     this.enabled = enabled;
     this.markers.forEach(marker => marker.getElement()?.classList.toggle('is-drawing', enabled));
-    if (enabled) {
-      this.map?.dragging.disable();
-      this.map?.doubleClickZoom.disable();
-    } else {
-      this.cancelDrawing?.();
-      this.map?.dragging.enable();
-      this.map?.doubleClickZoom.enable();
-    }
+    // §8.2 keeps the drawn shape when switching to the hand tool; ChrisDispatch also keeps it
+    // when switching back, so a mode round-trip never loses vertices.
+    if (enabled) this.map?.doubleClickZoom.disable();
+    else this.map?.doubleClickZoom.enable();
+    this.map?.getContainer().classList.toggle('draw-mode', enabled);
+    if (!enabled && this.drawing) this.drawing.setLatLngs(this.points.map(p => [p.lat, p.lng] as L.LatLngTuple));
   }
 
   setStops(stops: StopMarker[], rendered: () => void): void {
@@ -213,7 +233,14 @@ export class MapAdapter {
   }
 
   fit(): void {
-    if (this.stops.length) this.map?.fitBounds(L.latLngBounds(this.stops.map(s => [s.lat, s.lng] as L.LatLngTuple)), {padding: [30, 30], maxZoom: 13});
+    if (!this.stops.length) return;
+    this.map?.invalidateSize({pan: false});
+    this.map?.fitBounds(L.latLngBounds(this.stops.map(s => [s.lat, s.lng] as L.LatLngTuple)), {padding: [12, 12], maxZoom: 13});
+  }
+
+  /** Reframe only while the dispatcher has not steered the map themselves (e.g. the lasso expands the canvas). */
+  fitIfPristine(): void {
+    if (this.pristine) this.fit();
   }
 
   destroy(): void {

@@ -259,7 +259,7 @@ export async function exerciseMap({browser,cdp,sleep,wait}) {
 }
 
 export async function profileGate5({browser,cdp,once,wait,press,sleep,readApi,project,out,run}) {
-  await wait(()=>browser("document.querySelectorAll('.map-stop.unassigned-marker').length===300"),'300 draft markers');
+  await wait(()=>browser("document.querySelectorAll('.map-stop.unassigned-marker').length===300"),'300 draft markers',45000);
   await press('Reoptimize');
   await wait(()=>browser("!!document.querySelector('form[role=dialog] button.primary:enabled')"),'solver dialog');
   await sleep(250);

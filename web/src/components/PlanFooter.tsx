@@ -1,0 +1,56 @@
+import {useEffect,useRef,useState} from 'react';
+import {AlertTriangle} from 'lucide-react';
+import type {PlanWarning,Solution} from '../types';
+import {displayDistance,displayDuration} from '../lib/units';
+
+interface Props {
+  solution:Solution;distanceUnit?:string;timeUnit?:string;warningText:(w:PlanWarning)=>string;
+  hideEmpty:boolean;onHideEmpty:(value:boolean)=>void;
+  showOptimize:boolean;optimizeLabel:string;optimizeDisabled:boolean;optimizeHint?:string;onOptimize:()=>void;
+  busy:boolean;onReoptimize:()=>void;onDispatch:()=>void;onWarningSelect:(visitId:number)=>void;
+}
+
+/** M6-07: one 53px footer carries the plan metrics, the view toggles and the primary actions. */
+export default function PlanFooter({solution,distanceUnit,timeUnit,warningText,hideEmpty,onHideEmpty,showOptimize,optimizeLabel,optimizeDisabled,optimizeHint,onOptimize,busy,onReoptimize,onDispatch,onWarningSelect}:Props){
+  const [open,setOpen]=useState(false);
+  const pop=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(!open)return;
+    const down=(e:MouseEvent)=>{if(pop.current&&!pop.current.contains(e.target as Node))setOpen(false);};
+    const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.stopPropagation();setOpen(false);}};
+    document.addEventListener('mousedown',down);document.addEventListener('keydown',key,true);
+    return()=>{document.removeEventListener('mousedown',down);document.removeEventListener('keydown',key,true);};
+  },[open]);
+  useEffect(()=>{setOpen(false);},[solution.id]);
+  const assigned=solution.drivers.reduce((sum,d)=>sum+d.steps.filter(s=>s.visit_id!=null).length,0);
+  const total=assigned+solution.unserved.length;
+  const warnings=solution.warnings;
+  return <div className="plan-footer">
+    <div className="footer-metrics">
+      <span title="方案中的司机趟次数（含挂单号）">{solution.drivers.length} 辆车</span>
+      <span title="已排停点 / 全部停点">已排 {assigned}/{total}</span>
+      <span title="未分配停点数">未分配 {solution.unserved.length}</span>
+      <span title="方案总里程">{displayDistance(solution.metrics.total_distance_km,distanceUnit)}</span>
+      <span title="方案总时长">{displayDuration(solution.metrics.total_time_min,timeUnit)}</span>
+      <span title="迟到单数 / 迟到分钟">迟到 {solution.metrics.late_count} 单 · {solution.metrics.late_minutes} 分</span>
+      <span className="footer-warning-wrap" ref={pop}>
+        <button className={`footer-warnings${warnings.length?' has-warnings':''}`} aria-expanded={open} aria-label={`方案告警 ${warnings.length} 条`} onClick={()=>setOpen(!open)} title="点击查看告警明细"><AlertTriangle size={11} aria-hidden="true"/>告警 {warnings.length}</button>
+        {open&&<div className="warning-pop" role="dialog" aria-label="方案告警明细">
+          <header><span>方案告警 · {warnings.length} 条</span><button onClick={()=>setOpen(false)} aria-label="关闭告警明细">×</button></header>
+          {!warnings.length&&<p>当前方案没有告警。</p>}
+          {warnings.map((w,i)=>w.visit_id!=null
+            ?<button key={i} className="warning-item" onClick={()=>{setOpen(false);onWarningSelect(w.visit_id!);}} title="打开该停点详情">{warningText(w)}</button>
+            :<p key={i} className="warning-item">{warningText(w)}</p>)}
+        </div>}
+      </span>
+    </div>
+    <div className="footer-toggles">
+      <label title="只过滤视图：不改方案版本、司机归属、统计与导出"><input type="checkbox" checked={hideEmpty} onChange={e=>onHideEmpty(e.target.checked)}/>隐藏空车</label>
+    </div>
+    <div className="footer-actions">
+      {showOptimize&&<span title={optimizeHint}><button title={optimizeHint} disabled={optimizeDisabled} onClick={onOptimize}>{optimizeLabel}</button></span>}
+      <button className="reoptimize" disabled={busy} onClick={onReoptimize}>Reoptimize</button>
+      <button className="dispatch-action" onClick={onDispatch}>Dispatch to Drivers</button>
+    </div>
+  </div>;
+}

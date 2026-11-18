@@ -49,53 +49,64 @@ tbody tr:hover { background: var(--c-primary-soft); }
 .modal { background: var(--c-bg-surface); padding: var(--sp-5); width: 520px; max-width: 95vw; max-height: 90vh; overflow: auto; box-shadow: var(--shadow-2); border: 1px solid var(--c-border-strong); border-radius: var(--r-md); }
 .modal label { display: flex; justify-content: space-between; margin: var(--sp-2) 0; }
 progress { accent-color: var(--c-primary); }
-.timeline-toolbar { display:grid; grid-template-columns:3fr 6fr 3fr; align-items:center; gap:var(--sp-3); padding:var(--sp-3); background:var(--c-bg-surface); border:1px solid var(--c-border); }
-.timeline-toolbar>div { display:flex; align-items:center; gap:var(--sp-2); }
-.timeline-toolbar>div:nth-child(2) { justify-content:center; }
-.timeline-toolbar>div:last-child { justify-content:flex-end; }
-.solution-metrics { display:flex; flex-wrap:wrap; gap:var(--sp-4); padding:var(--sp-3); background:var(--c-bg-subtle); }
-.solution-metrics span+span::before { content:'·'; margin-right:var(--sp-4); }
+.timeline-toolbar { height:var(--h-toolbar); display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:var(--sp-3); padding:0 var(--sp-2); background:var(--c-bg-surface); border:1px solid var(--c-border); }
+.timeline-toolbar>div { display:flex; align-items:center; gap:var(--sp-2); min-width:0; }
+.timeline-toolbar .toolbar-center { justify-content:center; }
+.timeline-toolbar .toolbar-right { justify-content:flex-end; }
+.timeline-toolbar button { padding:4px 10px; }
+.toolbar-check { font-size:var(--fs-12); color:var(--c-text-secondary); white-space:nowrap; cursor:pointer; }
+.toolbar-check input { accent-color:var(--c-primary); margin:0; }
+.plan-tabs { display:inline-flex; gap:4px; }
+.plan-tabs button { padding:3px 10px; font-size:var(--fs-12); }
+.plan-tabs [aria-selected=true] { background:var(--c-text-secondary); color:var(--c-bg-surface); border-color:var(--c-text-secondary); }
 /* isolation:isolate contains the sticky-column z-index cascade so 300 map markers don't trigger superlinear Layerize against the accelerated scroller (ADR-020). */
 .gantt-scroll { overflow:auto; max-height:420px; border:1px solid var(--c-border); background:var(--c-bg-surface); isolation:isolate; }
 .gantt-scroll.expanded { max-height:70vh; }
-.gantt-axis { height:32px; display:flex; position:sticky; top:0; z-index:5; background:var(--c-bg-subtle); }
-.driver-heading { width:220px; flex-shrink:0; padding-left:12px; position:sticky; left:0; background:var(--c-bg-subtle); z-index:6; }
-.time-heading { position:relative; height:32px; }
-.time-heading span { position:absolute; top:6px; font-size:var(--fs-12); white-space:nowrap; }
+.gantt-axis { height:var(--h-gantt-header); display:flex; position:sticky; top:0; z-index:5; background:var(--c-bg-subtle); }
+.driver-heading { width:var(--w-driver-col); flex-shrink:0; display:flex; align-items:center; padding-left:8px; position:sticky; left:0; background:var(--c-bg-subtle); z-index:6; font-size:var(--fs-label); color:var(--c-text-secondary); white-space:nowrap; overflow:hidden; }
+.time-heading { position:relative; height:var(--h-gantt-header); }
+.time-heading span { position:absolute; top:5px; font-size:var(--fs-label); white-space:nowrap; }
 .time-heading .hour { font-weight:var(--fw-bold); }
 .gantt-row { display:flex; height:var(--h-gantt-row); border-top:1px solid var(--c-border); }
-.gantt-driver { width:220px; flex-shrink:0; position:sticky; left:0; z-index:4; background:var(--c-bg-surface); padding:4px 10px; border-right:1px solid var(--c-border); overflow:hidden; }
-.gantt-driver strong { display:block; font-size:13px; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.gantt-driver small { display:block; font-size:10px; line-height:1.3; color:var(--c-text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.gantt-row.row-hidden .gantt-track { opacity:.35; }
+/* M6-04: one line per driver — color dot, name, lock/hide, Capacity pill, Time pill. */
+.gantt-driver { width:var(--w-driver-col); flex-shrink:0; display:flex; align-items:center; gap:2px; position:sticky; left:0; z-index:4; background:var(--c-bg-surface); padding:0 6px; border-right:1px solid var(--c-border); overflow:hidden; }
+.driver-dot { flex:0 0 auto; width:7px; height:7px; border-radius:50%; background:var(--driver); }
+.driver-name { flex:1 1 auto; min-width:0; font-size:var(--fs-label); font-weight:var(--fw-bold); line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.driver-lock { flex:0 0 auto; color:var(--c-text-muted); }
+.driver-eye { flex:0 0 auto; padding:0; border:0; background:none; color:var(--c-text-muted); line-height:0; }
+.driver-eye:hover { background:none; color:var(--c-primary); }
+.driver-eye[aria-pressed=true] { color:var(--c-warning); }
+.pill { flex:0 0 auto; display:inline-flex; align-items:center; gap:2px; height:var(--h-pill); padding:0 var(--sp-pill); border:1px solid var(--c-border-strong); border-radius:var(--r-pill); background:var(--c-bg-subtle); color:var(--c-text-secondary); font-size:var(--fs-tiny); line-height:1; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.pill-capacity { border-color:var(--driver); color:var(--driver-strong); }
+.pill-empty { border-color:var(--c-border); color:var(--c-text-muted); }
+.pill-danger { border-color:var(--c-danger); background:var(--c-danger); color:var(--c-bg-surface); font-weight:var(--fw-bold); }
 .gantt-track { position:relative; isolation:isolate; }
 .tick-line { position:absolute; top:0; bottom:0; border-left:1px solid var(--c-border); }
-.gantt-block { position:absolute; min-width:5px; height:var(--h-gantt-block); background:var(--driver); color:var(--c-bg-surface); border-radius:var(--r-sm); z-index:2; overflow:hidden; padding:0 3px; font-size:11px; font-variant-numeric:tabular-nums; }
+.gantt-block { position:absolute; min-width:var(--w-block-min); height:var(--h-gantt-block); background:var(--driver); color:var(--c-bg-surface); border-radius:var(--r-sm); z-index:2; overflow:hidden; padding:0 3px; font-size:var(--fs-label); font-variant-numeric:tabular-nums; }
 .gantt-block.compact { display:flex; align-items:center; justify-content:center; padding:0; }
-.gantt-block strong { display:block; font-size:11px; line-height:1.25; overflow:hidden; white-space:nowrap; }
+.gantt-block.has-warning { padding-right:11px; }
+.gantt-block strong { display:block; font-size:var(--fs-label); line-height:1.25; overflow:hidden; white-space:nowrap; }
 .gantt-block small { display:block; font-size:9px; line-height:1.2; overflow:hidden; white-space:nowrap; opacity:.9; }
+.block-warning { position:absolute; right:1px; top:1px; pointer-events:none; color:var(--c-text); }
+/* ADR-022: late stops are amber-filled, not red-outlined. */
+.gantt-block.late { background:var(--c-late); color:var(--c-text); }
+.gantt-block.late:hover { background:var(--c-late-hover); }
+.gantt-block.late small { opacity:.75; }
+/* M6-05: distance labels are opt-in, sit in the driving gap and never intercept pointer events. */
 .distance-layer { position:absolute; inset:0; z-index:1; pointer-events:none; }
-.drive-segment { position:absolute; top:25px; border-top:2px solid var(--driver); min-width:1px; }
-.drive-segment small { position:absolute; bottom:3px; transform:translateX(-50%); font-size:10px; white-space:nowrap; color:var(--c-text-secondary); }
+.drive-segment { position:absolute; top:calc(var(--gantt-block-top) + var(--h-gantt-block)/2); border-top:2px solid var(--driver); min-width:1px; }
+.drive-segment small { position:absolute; bottom:11px; transform:translateX(-50%); padding:0 2px; border-radius:2px; background:var(--c-bg-surface); color:var(--c-text-secondary); font-size:var(--fs-tiny); line-height:1.1; white-space:nowrap; }
 .time-window-layer { position:absolute; inset:0; z-index:0; opacity:0.06; pointer-events:none; }
 .time-window { position:absolute; top:0; bottom:0; background:var(--driver); }
-.depot { position:absolute; bottom:2px; font-size:10px; color:var(--driver-strong); font-weight:var(--fw-bold); z-index:3; }
-.unserved { padding:var(--sp-3); background:var(--c-bg-surface); max-height:180px; overflow:auto; }
-.unserved strong { color:var(--c-danger); }
-.unserved div { padding:3px 0; border-bottom:1px solid var(--c-border); }
-.solve-actions { display:flex; justify-content:flex-end; padding:var(--sp-3) 0; }
-.capacity-bar { height:4px; background:var(--c-border); margin-top:2px; border-radius:3px; overflow:hidden; }
-.capacity-bar span { display:block; height:100%; background:var(--driver); }
-.over-capacity .capacity-bar span { background:var(--c-danger); }
+.depot { position:absolute; bottom:2px; font-size:var(--fs-tiny); color:var(--driver-strong); font-weight:var(--fw-bold); z-index:3; }
 .over-capacity { color:var(--c-danger); }
-.late { outline:2px solid var(--c-danger); outline-offset:-2px; }
-.gantt-block,.matrix-cell.assigned,.unassigned-chip { touch-action:none; cursor:grab; }
+.gantt-block,.matrix-cell.assigned,.rail-chip,.drawer-item { touch-action:none; cursor:grab; }
 .drag-source { opacity:.3; }
 .drop-over { box-shadow:inset 0 0 0 2px var(--c-primary); }
 .visit-selected { outline:2px solid var(--c-primary); outline-offset:-2px; }
 .drag-overlay { background:var(--c-bg-surface); color:var(--c-text); box-shadow:var(--shadow-2); border:2px solid var(--c-primary); padding:8px; min-width:100px; pointer-events:none; }
 .drag-overlay small { display:block; white-space:nowrap; }
-.unassigned-chips { display:flex; flex-wrap:wrap; gap:6px; }
-.unassigned-chip { padding:4px 8px; background:var(--c-bg-subtle); border:1px solid var(--c-border); border-radius:var(--r-sm); }
 .dispatch-matrix { margin-top:16px; background:var(--c-bg-surface); }
 .matrix-controls { display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:10px; }
 .matrix-controls input:not([type=checkbox]) { width:160px; }
@@ -109,36 +120,44 @@ progress { accent-color: var(--c-primary); }
 .matrix-cell { position:absolute; width:32px; height:35px; border-right:1px solid var(--c-border); display:grid; place-items:center; font-size:12px; }
 .matrix-cell span { width:100%; height:100%; }
 .matrix-cell.assigned { background:var(--driver); color:white; }
-.plan-warnings { max-height:180px; overflow:auto; }
 .map-split { flex:1; display:flex; flex-direction:column; min-height:0; }
 .map-half { flex:0 0 var(--map-ratio); min-height:0; }
-.timeline-half { flex:1; display:flex; flex-direction:column; overflow:hidden; min-height:0; }
-.timeline-half .unserved { flex:0 0 auto; }
+.timeline-half { position:relative; flex:1; display:flex; flex-direction:row; overflow:hidden; min-height:0; }
 .timeline-half .gantt-scroll { flex:1; max-height:none; height:auto; min-height:0; }
+/* M6-09: lasso mode hands the whole split to the map. The ratio state is untouched, so exiting
+   restores the exact previous split (including a manually dragged one). The gantt keeps its width
+   while collapsed, so the shared time scale never changes and no re-layout is triggered. */
+.map-split.lasso-mode .map-half { flex:1 1 auto; }
+.map-split.lasso-mode .timeline-half { flex:0 0 0; height:0; min-height:0; overflow:hidden; visibility:hidden; }
+.map-split.lasso-mode .map-divider { display:none; }
+/* Expand gives the gantt the whole content area; the ratio is untouched so Collapse restores it. */
+.map-split.expanded-mode:not(.lasso-mode) .map-half { flex:0 0 0; height:0; min-height:0; overflow:hidden; visibility:hidden; }
+.map-split.expanded-mode .map-divider { display:none; }
 .map-divider { flex:0 0 8px; background:var(--c-border-strong); cursor:row-resize; touch-action:none; }
+.map-divider:hover { background:var(--c-primary); }
 .map-panel { position:relative; height:100%; min-height:180px; }
 .map-canvas { height:100%; background:#edf0ec; }
-.map-tools { position:absolute; left:55px; top:10px; z-index:500; }
-.map-selection-panel { position:absolute; right:10px; top:10px; z-index:500; padding:10px; display:flex; gap:6px; flex-wrap:wrap; max-width:480px; background:white; box-shadow:var(--shadow-2); }
-.map-selection-panel small { flex-basis:100%; }
+.map-tools { position:absolute; left:55px; top:10px; z-index:500; pointer-events:none; }
+.map-selection-panel { position:absolute; left:10px; right:10px; bottom:22px; z-index:500; padding:4px 8px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; background:var(--c-bg-surface); border:1px solid var(--c-border); border-radius:var(--r-sm); box-shadow:var(--shadow-1); font-size:var(--fs-label); }
+.map-selection-panel strong { font-size:var(--fs-label); white-space:nowrap; }
+.map-selection-panel span { white-space:nowrap; color:var(--c-text-secondary); }
+.map-selection-panel select { height:22px; padding:0 4px; font-size:var(--fs-label); }
+.map-selection-panel button { padding:3px 8px; font-size:var(--fs-label); }
+.map-selection-panel label { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.map-selection-panel small { margin-left:auto; color:var(--c-text-secondary); }
 .map-stop,.map-depot { display:grid; place-items:center; width:28px; height:28px; color:white; border:2px solid white; border-radius:50%; box-shadow:0 1px 3px #444; font-size:11px; }
 .map-depot { color:#333; }
 .unassigned-marker { background:white!important; color:#666; border-color:#888; }
 .map-selected span { outline:2px solid #222; transform:scale(1.25); }
-@media(max-width:899px) { .map-half { flex-basis:50%; } .map-divider { display:none; } }
 .settings-form { max-width:1000px; }
 .settings-form fieldset { margin-bottom:16px; display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; padding:16px; background:white; border:1px solid var(--c-border); }
 .settings-form label { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; }
 .settings-form small { flex-basis:100%; color:var(--c-text-secondary); }
-.map-tools small { display:block; background:white; padding:4px; }
-/* Dispatch workflow and ADR-016 timeline controls. */
-.plan-tabs{display:flex;gap:4px;margin-bottom:4px}
-.plan-tabs [aria-selected=true]{background:#546971;color:white}
-.reoptimize{background:#ffca08;color:#263238;border:0;border-radius:24px;padding:12px 28px;font-weight:600}
-.dispatch-action{background:#00b99d;color:white;border:0;padding:12px 28px}
-.solve-actions{gap:16px;display:flex;justify-content:flex-end;padding:12px}
-.unserved{background:#ffbd75;padding:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.unserved button{background:transparent;border:1px solid #b77631}
+/* Dispatch workflow actions, now living in the 53px footer (M6-07). */
+.reoptimize{background:var(--c-reoptimize);color:var(--c-text);border:0;border-radius:var(--r-action);padding:7px 16px;font-weight:600}
+.reoptimize:hover:not(:disabled){background:var(--c-reoptimize-hover)}
+.dispatch-action{background:var(--c-dispatch);color:var(--c-bg-surface);border:0;border-radius:var(--r-sm);padding:7px 16px}
+.dispatch-action:hover:not(:disabled){background:var(--c-dispatch-hover)}
 .sequence-ruler{position:absolute;top:3px;height:18px;width:100%;pointer-events:none;color:#65747b;font-size:11px}
 .sequence-ruler span{position:absolute}
 .capacity-values{font-size:12px;margin:4px 0}
@@ -148,7 +167,7 @@ progress { accent-color: var(--c-primary); }
 
 .map-panel { isolation:isolate; }
 .map-panel>.modal-backdrop { z-index:550; }
-.map-panel.has-stop-details .map-selection-panel { right:auto; left:10px; top:auto; bottom:22px; max-width:min(480px,calc(100% - 340px)); }
+.map-panel.has-stop-details .map-selection-panel { right:330px; }
 .stop-details { position:absolute; inset:0 0 0 auto; width:min(320px,75%); z-index:510; box-sizing:border-box; display:flex; flex-direction:column; background:white; box-shadow:var(--shadow-2); overflow:auto; pointer-events:auto; }
 .stop-details header { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid #e0e4e9; }
 .stop-details header strong { overflow-wrap:anywhere; }
@@ -169,16 +188,11 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .app-shell--fixed .content>.dispatch-table, .app-shell--fixed .content>.dispatch-matrix { flex:1; min-height:0; overflow:auto; }
 .app-shell--fixed .content>[role=status], .app-shell--fixed .content>.inline-error, .app-shell--fixed .content>.view-state { flex:0 0 auto; }
 .app-shell--fixed .map-panel { min-height:120px; }
-/* 压缩顶部 chrome，把高度让给地图与甘特；指标与动作合并成 footer 留 M6-07。 */
-.app-shell--fixed .plan-tabs { flex:0 0 auto; margin-bottom:4px; }
-.app-shell--fixed .plan-tabs button { padding:3px 10px; font-size:var(--fs-12); }
-.app-shell--fixed .timeline-toolbar { flex:0 0 auto; padding:5px 8px; }
-.app-shell--fixed .timeline-toolbar button { padding:4px 10px; }
-.app-shell--fixed .solution-metrics { flex:0 0 auto; padding:5px 8px; font-size:var(--fs-12); gap:var(--sp-3); }
-.app-shell--fixed .plan-warnings { flex:0 0 auto; max-height:96px; }
-.app-shell--fixed .solve-actions { flex:0 0 auto; padding:6px 0 0; gap:12px; }
-.app-shell--fixed .reoptimize, .app-shell--fixed .dispatch-action { padding:7px 18px; }
-.app-shell--fixed .unserved { padding:6px 8px; max-height:120px; }
+/* 顶部 chrome 收敛到 token：toolbar 38 / footer 53，其余高度全部让给地图与甘特。 */
+.app-shell--fixed .timeline-toolbar { flex:0 0 auto; }
+.app-shell--fixed .plan-footer { flex:0 0 var(--h-footer); }
+.app-shell--fixed .map-split { flex:1 1 auto; min-height:0; }
+.app-shell--fixed .reoptimize, .app-shell--fixed .dispatch-action { padding:7px 14px; font-size:var(--fs-12); }
 
 /* 主滚动区滚动条沿用项目调色板（M6-01 甘特纵向滚动）。 */
 .gantt-scroll::-webkit-scrollbar { width:10px; height:10px; }
@@ -203,3 +217,66 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .cluster-popover::-webkit-scrollbar-track { background:var(--c-bg-subtle); }
 .cluster-popover::-webkit-scrollbar-thumb { background:var(--c-border-strong); border-radius:4px; }
 .cluster-popover::-webkit-scrollbar-thumb:hover { background:var(--c-text-muted); }
+
+/* ===== M6-06 未分配窄条：甘特左侧 25px，一页最多 13 个，编号倒序；完整列表进抽屉 ===== */
+.unserved-rail { flex:0 0 var(--w-unserved); display:flex; flex-direction:column; align-items:center; gap:2px; min-height:0; padding:2px 0; background:var(--c-bg-subtle); border:1px solid var(--c-border); border-right:0; }
+.rail-count { flex:0 0 auto; width:21px; height:18px; padding:0; border:0; border-radius:var(--r-sm); background:var(--c-unserved); color:var(--c-bg-surface); font-size:9px; font-weight:var(--fw-bold); font-variant-numeric:tabular-nums; }
+.rail-count:hover { background:var(--c-primary); }
+.rail-empty .rail-count { background:var(--c-success); }
+.rail-chips { flex:1 1 auto; min-height:0; width:100%; display:flex; flex-direction:column; align-items:center; gap:2px; overflow-y:auto; overflow-x:hidden; }
+.rail-chip { flex:0 0 auto; width:21px; height:var(--h-rail-chip); display:grid; place-items:center; padding:0; border:1px solid var(--c-border-strong); border-radius:var(--r-sm); background:var(--c-bg-surface); color:var(--c-unserved); font-size:8px; line-height:1; font-variant-numeric:tabular-nums; overflow:hidden; }
+.rail-chip:hover { border-color:var(--c-primary); color:var(--c-primary); }
+.rail-chip.visit-selected { outline:2px solid var(--c-primary); outline-offset:-2px; }
+.rail-more { flex:0 0 auto; width:21px; height:16px; padding:0; border:0; border-radius:var(--r-sm); background:var(--c-border); color:var(--c-text); font-size:8px; font-weight:var(--fw-bold); }
+.rail-more:hover { background:var(--c-primary); color:var(--c-bg-surface); }
+.rail-done { flex:0 0 auto; color:var(--c-success); font-size:var(--fs-12); }
+.unserved-drawer { position:absolute; inset:0 0 0 auto; z-index:20; width:min(var(--w-drawer),80%); display:flex; flex-direction:column; background:var(--c-bg-surface); border-left:1px solid var(--c-border-strong); box-shadow:var(--shadow-2); }
+.unserved-drawer header { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--c-border); }
+.unserved-drawer header strong { font-size:var(--fs-13); }
+.unserved-drawer header button { padding:0 4px; border:0; background:none; color:var(--c-text-secondary); font-size:16px; line-height:1; }
+.drawer-actions { display:flex; flex-direction:column; align-items:flex-start; gap:4px; padding:8px 12px; border-bottom:1px solid var(--c-border); background:var(--c-bg-subtle); }
+.drawer-actions button { padding:4px 10px; font-size:var(--fs-12); }
+.drawer-actions small { color:var(--c-text-secondary); font-size:var(--fs-tiny); }
+.drawer-groups { flex:1; min-height:0; overflow:auto; padding:4px 12px 12px; }
+.drawer-groups section+section { border-top:1px solid var(--c-border); }
+.drawer-groups h3 { margin:10px 0 4px; font-size:var(--fs-12); color:var(--c-text-secondary); }
+.drawer-item { display:flex; flex-direction:column; gap:2px; padding:5px 8px; margin-bottom:4px; border:1px solid var(--c-border); border-left:3px solid var(--c-unserved); border-radius:var(--r-sm); background:var(--c-bg-surface); }
+.drawer-item:hover { border-color:var(--c-primary); background:var(--c-primary-soft); }
+.drawer-item strong { font-size:var(--fs-12); overflow-wrap:anywhere; }
+.drawer-item small { font-size:var(--fs-tiny); color:var(--c-text-secondary); }
+.drawer-empty { color:var(--c-text-secondary); font-size:var(--fs-12); }
+
+/* ===== M6-07 底栏：汇总指标 + 视图开关 + 主动作，恒为 53px，不再单独占告警横条 ===== */
+.plan-footer { position:relative; flex:0 0 auto; height:var(--h-footer); display:flex; align-items:center; gap:var(--sp-3); padding:0 var(--sp-2); background:var(--c-bg-surface); border:1px solid var(--c-border); }
+.footer-metrics { flex:1 1 auto; min-width:0; align-self:stretch; display:flex; align-items:center; gap:var(--sp-2); font-size:var(--fs-12); color:var(--c-text-secondary); font-variant-numeric:tabular-nums; }
+.footer-metrics>span:not(.footer-warning-wrap) { flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.footer-metrics>span+span::before { content:'·'; margin-right:var(--sp-2); color:var(--c-border-strong); }
+.footer-warning-wrap { position:relative; flex:0 0 auto; align-self:stretch; display:inline-flex; align-items:center; overflow:visible; }
+.footer-warnings { padding:2px 8px; border-radius:var(--r-pill); font-size:var(--fs-12); color:var(--c-text-secondary); }
+.footer-warnings.has-warnings { border-color:var(--c-warning); background:var(--c-warning-soft); color:var(--c-text); }
+.footer-toggles { flex:0 0 auto; display:flex; align-items:center; gap:var(--sp-2); font-size:var(--fs-tiny); font-weight:var(--fw-bold); letter-spacing:.5px; color:var(--c-text-secondary); }
+.footer-toggles label { white-space:nowrap; cursor:pointer; }
+.footer-toggles input { accent-color:var(--c-primary); margin:0; }
+.footer-actions { flex:0 0 auto; display:flex; align-items:center; gap:var(--sp-2); }
+.footer-actions button { padding:7px 14px; font-size:var(--fs-12); }
+.warning-pop { position:absolute; bottom:calc(100% + 6px); left:0; z-index:60; width:320px; max-height:220px; overflow:auto; padding:4px; background:var(--c-bg-surface); border:1px solid var(--c-border-strong); border-radius:var(--r-md); box-shadow:var(--shadow-2); }
+.warning-pop header { position:sticky; top:0; display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 6px; background:var(--c-bg-surface); border-bottom:1px solid var(--c-border); font-size:var(--fs-12); color:var(--c-text-secondary); }
+.warning-pop header button { padding:0 4px; border:0; background:none; color:var(--c-text-secondary); font-size:15px; line-height:1; }
+.warning-pop p,.warning-pop .warning-item { display:block; width:100%; margin:0; padding:4px 6px; border:0; border-radius:var(--r-sm); background:none; text-align:left; font-size:var(--fs-12); color:var(--c-text); }
+.warning-pop button.warning-item:hover { background:var(--c-warning-soft); }
+
+/* ===== M6-09 圈选工具：绘制态光标、Clear、提示；地图撑满时不遮挡操作 ===== */
+.map-tools { display:flex; flex-direction:column; align-items:flex-start; gap:4px; }
+.map-tools button { pointer-events:auto; }
+.map-tools small { display:block; max-width:280px; padding:4px 6px; background:var(--c-bg-surface); border:1px solid var(--c-border); border-radius:var(--r-sm); box-shadow:var(--shadow-1); color:var(--c-text-secondary); font-size:var(--fs-tiny); }
+.map-canvas.draw-mode { cursor:crosshair; }
+.lasso-shape { stroke:var(--c-primary); fill:var(--c-primary); }
+.lasso-vertex { stroke:var(--c-primary-hover); fill:var(--c-bg-surface); }
+.dispatch-marker.is-drawing { cursor:crosshair; }
+
+/* 滚动条沿用项目调色板（窄条 / 抽屉 / 告警弹层）。 */
+.rail-chips::-webkit-scrollbar { width:4px; }
+.drawer-groups::-webkit-scrollbar,.warning-pop::-webkit-scrollbar { width:8px; }
+.rail-chips::-webkit-scrollbar-track,.drawer-groups::-webkit-scrollbar-track,.warning-pop::-webkit-scrollbar-track { background:var(--c-bg-subtle); }
+.rail-chips::-webkit-scrollbar-thumb,.drawer-groups::-webkit-scrollbar-thumb,.warning-pop::-webkit-scrollbar-thumb { background:var(--c-border-strong); border-radius:4px; }
+.rail-chips::-webkit-scrollbar-thumb:hover,.drawer-groups::-webkit-scrollbar-thumb:hover,.warning-pop::-webkit-scrollbar-thumb:hover { background:var(--c-text-muted); }

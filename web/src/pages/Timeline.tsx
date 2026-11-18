@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {DndContext,DragOverlay,PointerSensor,KeyboardSensor,useSensor,useSensors,pointerWithin,rectIntersection,MeasuringStrategy} from '@dnd-kit/core';
 import type {CollisionDetection,DragEndEvent,DragMoveEvent} from '@dnd-kit/core';
 import {api,ApiError} from '../api';
@@ -6,15 +6,16 @@ import type {Job,Project,Solution,PlanWarning} from '../types';
 import Gantt from '../components/Gantt';
 import TimelineToolbar from '../components/TimelineToolbar';
 import DispatchMatrix from '../components/DispatchMatrix';
-import {DragVisit,DropZone} from '../components/DragParts';
 import {hhmm,duration} from '../lib/time';
-import {displayDistance,displayDuration} from '../lib/units';
 import {resolveMove,changesOrder} from '../lib/drag';
 import type {Move,DropTarget} from '../lib/drag';
 import {useSolution} from '../hooks/useSolution';
 import MapPanel from '../components/MapPanel';
 import MapSplit from '../components/MapSplit';
+import PlanFooter from '../components/PlanFooter';
+import {UnservedRail,UnservedDrawer} from '../components/Unserved';
 import {mergeSelection} from '../lib/map/geometry';
+import {pruneSelection,visibleVisitIds,type Hidden} from '../lib/visibility';
 import OptimizeDialog from '../components/OptimizeDialog';
 import DispatchTable from '../components/DispatchTable';
 import StopDetails from '../components/StopDetails';
@@ -61,7 +62,11 @@ export default function Timeline({project,changed,onError,onExport}:{project:Pro
   const [renderingSolutionId, setRenderingSolutionId] = useState<number | null>(null);
   const [starting,setStarting]=useState(false),[expanded,setExpanded]=useState(false),[error,setError]=useState('');
   const [optimizeOpen,setOptimizeOpen]=useState(false);
-  const [view,setView]=useState('timeline'),[reasonsOpen,setReasonsOpen]=useState(false);
+  const [view,setView]=useState('timeline'),[drawerOpen,setDrawerOpen]=useState(false);
+  const [drawing,setDrawing]=useState(false),[showDistance,setShowDistance]=useState(false);
+  const [hideEmpty,setHideEmpty]=useState(()=>localStorage.getItem('chrisdispatch.hideEmpty')==='1');
+  const [hiddenDrivers,setHiddenDrivers]=useState<Set<number>>(new Set()),[hiddenStops,setHiddenStops]=useState<Set<number>>(new Set());
+  const hidden=useMemo<Hidden>(()=>({drivers:hiddenDrivers,stops:hiddenStops}),[hiddenDrivers,hiddenStops]);
   const [activeId,setActiveId]=useState<number|null>(null),[preview,setPreview]=useState<Move|null>(null),[selected,setSelected]=useState<Set<number>>(new Set());
   const [detailId,setDetailId]=useState<number|null>(null),[editing,setEditing]=useState(false);
   const [localTargets,setLocalTargets]=useState<Set<number>|null>(null);
@@ -94,6 +99,11 @@ export default function Timeline({project,changed,onError,onExport}:{project:Pro
   const mapSelect=useCallback((ids:number[],mode:'replace'|'union'|'subtract')=>{clearTimeout(highlightTimer.current);setSelected(previous=>mergeSelection(previous,ids,mode));},[]);
   const openStop=useCallback((id:number)=>{mapSelect([id],'replace');setDetailId(id);},[mapSelect]);
   const closeStop=()=>setDetailId(null);
+  const toggleDriver=useCallback((id:number)=>setHiddenDrivers(previous=>{const next=new Set(previous);if(next.has(id))next.delete(id);else next.add(id);return next;}),[]);
+  const toggleStop=useCallback((id:number)=>setHiddenStops(previous=>{const next=new Set(previous);if(next.has(id))next.delete(id);else next.add(id);return next;}),[]);
+  const changeHideEmpty=useCallback((value:boolean)=>{setHideEmpty(value);localStorage.setItem('chrisdispatch.hideEmpty',value?'1':'0');},[]);
+  // ADR-023: hiding a route or a stop drops it from the selection right away; the plan itself is untouched.
+  useEffect(()=>{if(!solution)return;const visible=visibleVisitIds(solution,hidden);setSelected(previous=>pruneSelection(previous,visible));},[solution,hidden]);
   const owners=new Map(solution?.drivers.flatMap(d=>d.steps.flatMap(s=>s.visit?[[s.visit.id,{driver:d,step:s}] as const]:[])));
   const detailOwner=detailId==null?undefined:owners.get(detailId);
   const detailVisit=detailOwner?.step.visit??solution?.unserved.find(u=>u.visit_id===detailId)?.visit;
@@ -110,9 +120,10 @@ export default function Timeline({project,changed,onError,onExport}:{project:Pro
     if(event.key!=='Escape')return;
     if(editing){setEditing(false);return;}
     if(localTargets){setLocalTargets(null);return;}
+    if(drawerOpen){setDrawerOpen(false);return;}
     if(detailId!=null){setDetailId(null);return;}
     mapSelect([],'replace');
-  };window.addEventListener('keydown',clear);return()=>window.removeEventListener('keydown',clear);},[mapSelect,detailId,editing,localTargets]);
+  };window.addEventListener('keydown',clear);return()=>window.removeEventListener('keydown',clear);},[mapSelect,detailId,editing,localTargets,drawerOpen]);
   async function deleteSelected(ids:number[]){
     try{
       let version=(await api<Project>(`/projects/${project.id}`)).version;
@@ -189,18 +200,25 @@ export default function Timeline({project,changed,onError,onExport}:{project:Pro
     onDragMove={e=>{const m=candidate(e);setPreview(old=>JSON.stringify(old)===JSON.stringify(m)?old:m);}}
     onDragOver={e=>{if(e.over){const m=candidate(e as DragMoveEvent);setPreview(m);}else setPreview(null);}}
     onDragCancel={()=>{stopFrames();clear();}} onDragEnd={e=>{stopFrames();const released=performance.now();const m=candidate(e);console.debug('dispatch-target',JSON.stringify({over:e.over?.id??null,move:m}));clear();if(solution&&m&&changesOrder(solution,m))void plan.write('steps',[m]).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>console.debug('dispatch-drop',JSON.stringify({stable_ms:performance.now()-released})))));}}>
-    <div className="plan-tabs" role="tablist">{[['timeline','TIMELINE'],['dispatch','DISPATCH'],['matrix','矩阵（增强）']].map(([key,label])=><button role="tab" aria-selected={view===key} key={key} onClick={()=>setView(key)}>{label}</button>)}</div>
-    <TimelineToolbar onExport={onExport} expanded={expanded} setExpanded={setExpanded} canUndo={solution?.can_undo} canRedo={solution?.can_redo} canRevert={solution?.can_revert} busy={busy} act={action=>void plan.write(action)}/>
+    <TimelineToolbar tabs={<div className="plan-tabs" role="tablist">{[['timeline','TIMELINE'],['dispatch','DISPATCH'],['matrix','矩阵（增强）']].map(([key,label])=><button role="tab" aria-selected={view===key} key={key} onClick={()=>setView(key)}>{label}</button>)}</div>}
+      onExport={onExport} expanded={expanded} setExpanded={setExpanded} canUndo={solution?.can_undo} canRedo={solution?.can_redo} canRevert={solution?.can_revert} busy={busy} act={action=>void plan.write(action)}
+      showDistance={showDistance} onShowDistance={setShowDistance}/>
     {(error||plan.error)&&<ViewState kind="error" hint="请检查当前方案，刷新后再试。">{plan.error||error}</ViewState>}
     {plan.busy&&<p role="status">正在保存方案…</p>}
     {renderingSolutionId!=null?<p role="status">方案渲染中…</p>:jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
-    {solution?<><div className="solution-metrics"><span>{solution.drivers.length} 辆车</span><span>{displayDistance(solution.metrics.total_distance_km,settings.distance_unit)}</span><span>{displayDuration(solution.metrics.total_time_min,settings.time_unit)}</span><span>迟到 {solution.metrics.late_count} 单 / {solution.metrics.late_minutes} 分钟</span><span>未分配 {solution.unserved.length}</span></div>
-      {view==='timeline'&&<MapSplit map={<MapPanel project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openStop} onRendered={rendered} details={detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onClose={closeStop} onEdit={()=>setEditing(true)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}/>}><><DropZone id="unassigned" target={{kind:'unassigned'}} className="unserved"><strong>未分配 ({solution.unserved.length})</strong><button onClick={()=>setReasonsOpen(!reasonsOpen)}>See Unscheduled Reasons</button><button disabled={busy||!solution.unserved.length} onClick={()=>void plan.write('force-schedule-all')}>Force Schedule All</button><div className="unassigned-chips">{solution.unserved.map(u=><DragVisit id={`unassigned-${u.visit_id}`} key={u.visit_id} visitId={u.visit_id} onSelect={openStop} disabled={busy} selected={selected.has(u.visit_id)} className="unassigned-chip" title={`${u.visit?.name??u.visit_id} · ${u.reason} · ${reasonDetail(u.detail,solution)}`}>{u.visit?.name??u.visit_id}</DragVisit>)}</div>{reasonsOpen&&solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {reasonDetail(u.detail,solution)}</div>)}</DropZone><Gantt distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={openStop} busy={busy}/></></MapSplit>}
+    {solution?<>
+      {view==='timeline'&&<MapSplit lasso={drawing} expanded={expanded} map={<MapPanel project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openStop} onRendered={rendered} drawing={drawing} onDrawingChange={setDrawing} hidden={hidden} details={detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onClose={closeStop} onEdit={()=>setEditing(true)} hidden={hiddenStops.has(detailVisit.id)} onToggleHidden={()=>toggleStop(detailVisit.id)} distanceKm={detailOwner?.step.distance_km} distanceUnit={settings.distance_unit} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}/>}>
+        <UnservedRail solution={solution} selected={selected} busy={busy} onSelect={openStop} onOpen={()=>setDrawerOpen(!drawerOpen)} drawerOpen={drawerOpen}/>
+        <Gantt distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={openStop} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} onToggleDriver={toggleDriver}/>
+        {drawerOpen&&<UnservedDrawer solution={solution} selected={selected} busy={busy} detail={item=>reasonDetail(item.detail,solution)} onSelect={openStop} onClose={()=>setDrawerOpen(false)} onForceAll={()=>void plan.write('force-schedule-all')}/>}
+      </MapSplit>}
       {view==='dispatch'&&<DispatchTable project={project} solution={solution} changed={changed} onError={onError} onSwap={async(a,b)=>{try{const result=await api<Solution>(`/solutions/${solution.id}/swap-route`,'POST',{driver_a:a,driver_b:b},solution.project_version);plan.accept(result);await changed();}catch(e){onError(e);await plan.reload();}}}/>}
       {view==='matrix'&&<DispatchMatrix solution={solution} selected={selected} onSelect={select} busy={busy}/>}
-      <div className="plan-warnings">{solution.warnings.map((w,i)=><p key={i} className="inline-error">{warningText(w)}</p>)}</div>
+      <PlanFooter solution={solution} distanceUnit={settings.distance_unit} timeUnit={settings.time_unit} warningText={warningText} hideEmpty={hideEmpty} onHideEmpty={changeHideEmpty}
+        showOptimize={view==='timeline'} optimizeLabel={optimizeLabel} optimizeDisabled={optimizeDisabled} optimizeHint={optimizeHint}
+        onOptimize={()=>{if(mixed)setLocalTargets(new Set(drivers.map(d=>d.id)));else void plan.write('optimize-routes',{driver_ids:selectedDrivers});}}
+        busy={busy} onReoptimize={()=>setOptimizeOpen(true)} onDispatch={()=>setView('dispatch')} onWarningSelect={openStop}/>
     </>:plan.loading?<ViewState kind="loading">加载路线…</ViewState>:<ViewState kind="empty" hint="导入停点与司机后，可圈选分配或者重新优化。">尚未生成路线</ViewState>}
-    <div className="solve-actions">{view==='timeline'&&<span title={optimizeHint}><button title={optimizeHint} disabled={optimizeDisabled} onClick={()=>{if(mixed)setLocalTargets(new Set(drivers.map(d=>d.id)));else void plan.write('optimize-routes',{driver_ids:selectedDrivers});}}>{optimizeLabel}</button></span>}<button className="reoptimize" disabled={busy} onClick={()=>setOptimizeOpen(true)}>Reoptimize</button><button className="dispatch-action" onClick={()=>setView('dispatch')}>Dispatch to Drivers</button></div>
     {localTargets&&<div className="modal-backdrop"><div className="modal local-optimize" role="dialog" aria-modal="true" aria-label="选择参与分配的司机">
       <h2>选择参与分配的司机</h2><p>{selectedIds.length} 个选中停点。已分配停点的原司机须保留，以便移动停点后重算该路线。</p>
       {drivers.map(d=><label key={d.id}><input type="checkbox" checked={localTargets.has(d.id)} disabled={requiredDrivers.has(d.id)} onChange={e=>{

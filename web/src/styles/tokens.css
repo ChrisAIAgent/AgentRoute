@@ -29,6 +29,17 @@
   --c-warning-soft:   rgba(255, 149, 0, .12);
   --c-success-soft:   rgba(76, 217, 100, .12);
 
+  /* 迟到块：琥珀填充（ADR-022），文字沿用 --c-text */
+  --c-late:           #FFBC00;
+  --c-late-hover:     #CC9600;
+  --c-late-soft:      rgba(255, 188, 0, .16);
+
+  /* 主操作按钮：沿用 ChrisDispatch 既有琥珀／青绿 */
+  --c-reoptimize:       #FFCA08;
+  --c-reoptimize-hover: #E8B600;
+  --c-dispatch:         #00B99D;
+  --c-dispatch-hover:   #00A189;
+
   /* ---------- 车辆配色（顺序即分配顺序） ---------- */
   --d1:  #5856D6;  --d1-strong: #312FC1;  --d1-soft: #9B9AE6;
   --d2:  #FF2D55;  --d2-strong: #F0002E;  --d2-soft: #FF8199;
@@ -57,6 +68,9 @@
   --fs-20: 20px;
   --fs-24: 24px;
   --fs-32: 32px;
+  --fs-tiny: 10px;
+  --fs-label: 11px;
+  --fs-body: 13px;
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-bold: 700;
@@ -74,6 +88,7 @@
   --r-sm: 4px;
   --r-md: 6px;
   --r-lg: 10px;
+  --r-action: 24px;
 
   --shadow-1: 0 1px 2px rgba(43, 54, 57, .08);
   --shadow-2: 0 4px 16px rgba(43, 54, 57, .12);
@@ -87,6 +102,20 @@
   --w-matrix-cell: 64px;
   --h-matrix-cell: 36px;
   --w-marker: 24px;
+
+  /* 分单工作台骨架（M6-04～10）：行高/块高/胶囊/底栏/窄条全部由此取值 */
+  --h-toolbar: 38px;
+  --h-gantt-header: 28px;
+  --h-footer: 53px;
+  --w-driver-col: 190px;
+  --w-unserved: 25px;
+  --gantt-block-top: 9px;
+  --w-block-min: 5px;
+  --h-pill: 16px;
+  --r-pill: 10px;
+  --sp-pill: 3px;
+  --h-rail-chip: 22px;
+  --w-drawer: 320px;
 
   /* ---------- 动效 ---------- */
   --t-fast: 120ms;

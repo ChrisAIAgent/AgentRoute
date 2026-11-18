@@ -98,6 +98,7 @@ const result = {passed: false, stage: 'init', layout: null, cluster: null, drag:
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 try {
   await cdp('Page.enable'); await cdp('Network.enable');
+  await cdp('Page.bringToFront');
   await cdp('Network.setBlockedURLs', {urls: ['https://*']});
   await cdp('Page.setDownloadBehavior', {behavior: 'allow', downloadPath: resolve(out)});
 
@@ -115,7 +116,13 @@ try {
     const axis=document.querySelector('.gantt-axis').getBoundingClientRect();
     const driver=document.querySelector('.gantt-driver').getBoundingClientRect();
     const map=document.querySelector('.map-canvas').getBoundingClientRect();
-    const footer=document.querySelector('.solve-actions').getBoundingClientRect();
+    const footer=document.querySelector('.plan-footer').getBoundingClientRect();
+    const rail=document.querySelector('.unserved-rail').getBoundingClientRect();
+    const driverLines=[...document.querySelectorAll('.gantt-driver')].map(e=>{
+      const r=e.getBoundingClientRect();const name=e.querySelector('.driver-name').getBoundingClientRect();
+      return {height:Math.round(r.height), nameFits:name.right<=r.right+0.5, pills:e.querySelectorAll('.pill').length,
+        capacity:!!e.querySelector('.pill-capacity'), time:!!e.querySelector('.pill-time'), overflow:e.scrollWidth>e.clientWidth+1};
+    });
     const blocks=[...document.querySelectorAll('.gantt-block[data-step-id]')];
     const track=document.querySelector('.gantt-track').getBoundingClientRect();
     const tl=${JSON.stringify({start: plan.timeline.start_min})};
@@ -129,7 +136,15 @@ try {
       axisTop:axis.top, driverLeft:driver.left, mapHeight:map.height, footerBottom:footer.bottom,
       blockCount:blocks.length, badgeCount:document.querySelectorAll('.cluster-badge').length,
       scaleMin:Math.min(...scales), scaleMax:Math.max(...scales),
-      mapVisible:map.height>40, footerVisible:footer.bottom<=de.clientHeight+1
+      mapVisible:map.height>40, footerVisible:footer.bottom<=de.clientHeight+1,
+      footerHeight:Math.round(footer.height), railWidth:Math.round(rail.width),
+      railLeftOfGantt:rail.right<=gs.getBoundingClientRect().left+1,
+      distanceLabels:document.querySelectorAll('.drive-segment small').length,
+      driverLines, driverOverflow:driverLines.filter(d=>d.overflow||!d.nameFits).length,
+      driverPillsOk:driverLines.every(d=>d.pills===2&&d.capacity&&d.time),
+      footerSingleRow:(()=>{const m=document.querySelector('.footer-metrics');
+        const centres=[...m.querySelectorAll(':scope>span')].map(s=>{const r=s.getBoundingClientRect();return r.top+r.height/2;});
+        return centres.length>0&&Math.max(...centres)-Math.min(...centres)<2&&m.scrollHeight<=m.clientHeight+1;})()
     };
   })()`);
   await saveJson('layout-before-scroll.json', layout);
@@ -140,6 +155,13 @@ try {
   assert.equal(layout.rowCount, 10, 'one row per driver');
   assert(layout.mapVisible && layout.footerVisible, 'map and footer both on screen');
   assert(Math.abs(layout.scaleMax - layout.scaleMin) < 0.05, `ticks/blocks share one scale: ${layout.scaleMin}..${layout.scaleMax}`);
+  // M6-04/05/06/07: single-line driver cell, no default mileage text, rail left of the gantt, one-row footer
+  assert.equal(layout.driverOverflow, 0, `driver cell must stay one line without clipping: ${JSON.stringify(layout.driverLines)}`);
+  assert(layout.driverPillsOk, `every driver row shows Capacity + Time pills: ${JSON.stringify(layout.driverLines)}`);
+  assert.equal(layout.distanceLabels, 0, 'mileage labels are off by default (M6-05)');
+  assert(layout.railWidth > 0 && layout.railWidth <= 40 && layout.railLeftOfGantt, `unserved rail is a narrow strip left of the gantt: ${layout.railWidth}`);
+  assert.equal(layout.footerHeight, 53, `footer is one 53px bar, got ${layout.footerHeight}`);
+  assert(layout.footerSingleRow, 'footer metrics stay on one row');
   // frozen header + sticky driver column under vertical scroll
   await browser("document.querySelector('.gantt-scroll').scrollBy(0,200)"); await sleep(200);
   const scrolled = await browser(`(()=>{const gs=document.querySelector('.gantt-scroll');

@@ -1,17 +1,20 @@
 import {type ReactNode, useEffect, useRef, useState} from 'react';
 
-export default function MapSplit({map, children}: {map: ReactNode; children: ReactNode}) {
+// docs/14 §7: at 1033x648 the gantt must show >=6 rows, which leaves the map ~30% of the split.
+const DEFAULT_RATIO = 30;
+
+export default function MapSplit({map, children, lasso=false, expanded=false}: {map: ReactNode; children: ReactNode; lasso?: boolean; expanded?: boolean}) {
   const host = useRef<HTMLDivElement>(null);
-  const initial = Number(localStorage.getItem('chrisdispatch.split') ?? 40);
-  const [ratio, setRatio] = useState(Math.min(80, Math.max(20, Number.isFinite(initial) ? initial : 40)));
+  const initial = Number(localStorage.getItem('chrisdispatch.split') ?? DEFAULT_RATIO);
+  const [ratio, setRatio] = useState(Math.min(80, Math.max(20, Number.isFinite(initial) ? initial : DEFAULT_RATIO)));
   const current = useRef(ratio);
   const dragging = useRef(false);
   const frame = useRef(0);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  return <div ref={host} className="map-split" style={{'--map-ratio': `${ratio}%`} as React.CSSProperties}>
+  return <div ref={host} className={`map-split${lasso?' lasso-mode':''}${expanded?' expanded-mode':''}`} style={{'--map-ratio': `${ratio}%`} as React.CSSProperties}>
     <div className="map-half">{map}</div>
     <div className="map-divider" role="separator" aria-orientation="horizontal" aria-valuenow={ratio} tabIndex={0}
-      onDoubleClick={() => {setRatio(40); current.current = 40; localStorage.setItem('chrisdispatch.split', '40');}}
+      onDoubleClick={() => {setRatio(DEFAULT_RATIO); current.current = DEFAULT_RATIO; localStorage.setItem('chrisdispatch.split', String(DEFAULT_RATIO));}}
       onKeyDown={e => {
         if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return;
         const next = Math.min(80, Math.max(20, ratio + (e.key === 'ArrowDown' ? 5 : -5)));
