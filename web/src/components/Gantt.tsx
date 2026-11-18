@@ -7,6 +7,7 @@ import {displayDistance} from '../lib/units';
 import {cssPx} from '../lib/tokens';
 import {placeLabels,type Leg} from '../lib/labels';
 import {isEmptyDriver,visibleDriverRows} from '../lib/visibility';
+import type {Landing} from '../lib/drag';
 import {readScene,saveScene} from '../lib/scene';
 import {useHorizontalViewport} from '../hooks/useHorizontalViewport';
 import {DragVisit,DropZone} from './DragParts';
@@ -23,34 +24,45 @@ export interface GanttHandle {
 type ClusterState={x:number;y:number;items:Step[];driverId:number;driverName:string;colorClass:string};
 
 /** Every stop in an overlap cluster keeps an independent select / details / drag path,
- *  even when later blocks fully occlude earlier ones (hover z-index alone is not enough). */
-function ClusterPopover({state,busy,onSelect,onClose}:{state:ClusterState;busy:boolean;onSelect:(id:number)=>void;onClose:()=>void}){
+ *  even when later blocks fully occlude earlier ones (hover z-index alone is not enough).
+ *  Overlapping blocks are only a few pixels wide, so the popover also names the edge explicitly. */
+function ClusterPopover({state,busy,onSelect,onClose}:{state:ClusterState;busy:boolean;onSelect:(id:number,shift?:boolean)=>void;onClose:()=>void}){
   const ref=useRef<HTMLDivElement>(null);
   useEffect(()=>{
-    const down=(e:globalThis.MouseEvent)=>{if(ref.current&&!ref.current.contains(e.target as Node))onClose();};
+    // Pressing a drag source must not dismiss the popover: it is the drop target for that drag.
+    const down=(e:globalThis.MouseEvent)=>{const el=e.target as Element;
+      if(el.closest?.('[data-visit-id]'))return;
+      if(ref.current&&!ref.current.contains(el))onClose();};
     const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.stopPropagation();onClose();}};
     document.addEventListener('mousedown',down);
     document.addEventListener('keydown',key,true);
     return()=>{document.removeEventListener('mousedown',down);document.removeEventListener('keydown',key,true);};
   },[onClose]);
-  const width=236, height=Math.min(264,state.items.length*34+34);
+  const width=272, height=Math.min(264,state.items.length*38+34);
   const left=Math.max(8,Math.min(state.x,window.innerWidth-width-8));
   const top=Math.max(8,Math.min(state.y,window.innerHeight-height-8));
   return createPortal(<div ref={ref} className={`cluster-popover ${state.colorClass}`} style={{left,top}} role="dialog" aria-label={`${state.driverName} 重叠停点`}>
     <header><span>{state.driverName} · {state.items.length} 个重叠停点</span><button onClick={onClose} aria-label="关闭">×</button></header>
-    {state.items.map(s=><DragVisit key={s.visit_id} id={`cluster-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:state.driverId,visitId:s.visit_id!}} className="cluster-item" disabled={busy} onSelect={id=>{onSelect(id);onClose();}} attributes={{'data-visit-id':s.visit_id}} title={`${s.visit?.name??s.visit_id} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 货量 ${s.load}`}>
-      <span className="seq">{s.stop_number}</span>
-      <span className="meta"><strong>{s.visit?.name??s.visit_id}</strong><small>{hhmm(s.start_min)}–{hhmm(s.finish_min)} · {s.load}</small></span>
-    </DragVisit>)}
+    {state.items.map(s=><div key={s.visit_id} className="cluster-row">
+      <DragVisit id={`cluster-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:state.driverId,visitId:s.visit_id!,axis:'y',float:true}} className="cluster-item" disabled={busy} onSelect={(id,shift)=>{onSelect(id,shift);onClose();}} attributes={{'data-visit-id':s.visit_id}} title={`${s.visit?.name??s.visit_id} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 货量 ${s.load}`}>
+        <span className="seq">{s.stop_number}</span>
+        <span className="meta"><strong>{s.visit?.name??s.visit_id}</strong><small>{hhmm(s.start_min)}–{hhmm(s.finish_min)} · {s.load}</small></span>
+      </DragVisit>
+      <div className="cluster-edges">
+        <DropZone id={`cluster-before-${s.visit_id}`} target={{kind:'block',driverId:state.driverId,visitId:s.visit_id!,after:false,float:true}} className="cluster-edge">前</DropZone>
+        <DropZone id={`cluster-after-${s.visit_id}`} target={{kind:'block',driverId:state.driverId,visitId:s.visit_id!,after:true,float:true}} className="cluster-edge">后</DropZone>
+      </div>
+    </div>)}
   </div>,document.body);
 }
 
 interface Props {
-  projectId:number;solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number)=>void;busy:boolean;distanceUnit?:string;
+  projectId:number;solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number,shift?:boolean)=>void;busy:boolean;distanceUnit?:string;
   showDistance?:boolean;hideEmpty?:boolean;hiddenDrivers?:Set<number>;onToggleDriver?:(id:number)=>void;suspended?:boolean;
+  insertion?:Landing|null;group?:number[];
 }
 
-export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,suspended=false}:Props,ref) {
+export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,suspended=false,insertion=null,group=[]}:Props,ref) {
   const {start_min,end_min,ticks}=solution.timeline;
   const span=Math.max(1,end_min-start_min);
   const viewport=useHorizontalViewport();
@@ -93,6 +105,19 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
     return map;
   },[solution.warnings]);
   const visible=(left:number,length=1)=>left+length>=lower&&left<=upper;
+  const groupSet=useMemo(()=>new Set(group),[group]);
+  // The line sits in the gap the moves will use, so what the dispatcher sees is what the server gets.
+  const insertX=(d:PlannedDriver,landing:Landing)=>{
+    const step=(id:number)=>d.steps.find(s=>s.visit_id===id);
+    const before=landing.gap>0?step(landing.base[landing.gap-1]):undefined;
+    const after=landing.gap<landing.base.length?step(landing.base[landing.gap]):undefined;
+    const x=(minute:number)=>(minute-start_min)*scale;
+    const place=before&&after?(x(before.finish_min??before.arrival_min)+x(after.start_min??after.arrival_min))/2
+      :after?x(after.start_min??after.arrival_min)-5
+      :before?x(before.finish_min??before.arrival_min)+5
+      :x(d.steps[0]?.arrival_min??start_min)+8;
+    return Math.max(0,Math.min(width,place));
+  };
   const openCluster=(e:MouseEvent<HTMLButtonElement>,items:Step[],d:PlannedDriver,colorClass:string)=>{
     e.stopPropagation();
     const r=e.currentTarget.getBoundingClientRect();
@@ -143,8 +168,11 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
       const timePercent=d.steps.length?(d.steps.at(-1)!.arrival_min-d.steps[0].arrival_min)/Math.max(1,end-d.shift_start)*100:0;
       const capacityTitle=`货量 ${d.total_load}/${d.capacity||'不限'}（${loadPercent.toFixed(1)}%）${over?' · OVER_CAPACITY':''}`;
       const timeTitle=`班次占用 ${timePercent.toFixed(1)}% · ${hhmm(d.shift_start)}–${hhmm(d.shift_end)}${overtime?' · OVERTIME':''}`;
+      const landing=insertion?.driverId===d.id?insertion:null;
+      const edgeBefore=landing&&landing.gap>0?landing.base[landing.gap-1]:undefined;
+      const edgeAfter=landing&&landing.gap<landing.base.length?landing.base[landing.gap]:undefined;
       return <div key={d.id} className={`gantt-row ${colorClass}${hidden?' row-hidden':''}`} data-driver-id={d.id} data-empty={empty?'1':'0'}>
-        <div className={`gantt-driver ${over?'over-capacity':''}`} title={`${d.name} · ${d.number_of_stops} 停 · ${capacityTitle} · ${timeTitle}`}>
+        <div className={`gantt-driver ${over?'over-capacity':''}${landing?' drop-target':''}`} title={`${d.name} · ${d.number_of_stops} 停 · ${capacityTitle} · ${timeTitle}`}>
           <span className="driver-dot" aria-hidden="true"/>
           <strong className="driver-name">{d.name}</strong>
           {d.locked?<Lock size={11} className="driver-lock" aria-label="司机已锁定"/>:null}
@@ -177,13 +205,15 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
             const late=visitWarnings.some(w=>w.code==='LATE');
             const warning=visitWarnings.length>1?'multi':late?'late':visitWarnings.length?'other':null;
             const showWarning=warning!=null&&blockWidth>=24;
-            return <DragVisit key={s.id} id={`gantt-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:d.id,visitId:s.visit_id!}} className={`gantt-block${compact?' compact':''}${late?' late':''}${showWarning?' has-warning':''}`} selected={selected.has(s.visit_id!)} disabled={busy} onSelect={onSelect} attributes={{'data-step-id':s.id,'data-visit-id':s.visit_id,'data-arrival-min':s.arrival_min,'data-start-min':s.start_min,'data-finish-min':s.finish_min,'data-warning':warning??''}} style={{left,width:blockWidth,top:BLOCK_TOP,zIndex:z.get(s.id)}} title={`${s.visit?.name} · 到达 ${hhmm(s.arrival_min)} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 时间窗 ${s.visit?.tw_start==null?'不限':hhmm(s.visit.tw_start)}–${s.visit?.tw_end==null?'不限':hhmm(s.visit.tw_end)} · 货量 ${s.load} · 里程 ${displayDistance(s.distance_km??0,distanceUnit)}`}>
+            return <DragVisit key={s.id} id={`gantt-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:d.id,visitId:s.visit_id!}} className={`gantt-block${compact?' compact':''}${late?' late':''}${showWarning?' has-warning':''}${s.visit_id===edgeBefore?' edge-before':''}${s.visit_id===edgeAfter?' edge-after':''}`} selected={selected.has(s.visit_id!)} inGroup={groupSet.has(s.visit_id!)} disabled={busy} onSelect={onSelect} attributes={{'data-step-id':s.id,'data-visit-id':s.visit_id,'data-arrival-min':s.arrival_min,'data-start-min':s.start_min,'data-finish-min':s.finish_min,'data-warning':warning??''}} style={{left,width:blockWidth,top:BLOCK_TOP,zIndex:z.get(s.id)}} title={`${s.visit?.name} · 到达 ${hhmm(s.arrival_min)} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 时间窗 ${s.visit?.tw_start==null?'不限':hhmm(s.visit.tw_start)}–${s.visit?.tw_end==null?'不限':hhmm(s.visit.tw_end)} · 货量 ${s.load} · 里程 ${displayDistance(s.distance_km??0,distanceUnit)}`}>
               {showNumber&&<strong>{s.stop_number}{showName?` ${s.visit?.name}`:''}</strong>}
               {showName&&<small>{hhmm(s.finish_min)} · {s.load}</small>}
               {showWarning&&(warning==='late'?<Clock size={9} className="block-warning" aria-label="迟到"/>:<AlertTriangle size={9} className="block-warning" aria-label="告警"/>)}
             </DragVisit>;
           })}
           {clusters.filter(c=>c.items.length>1&&visible(c.left,c.end-c.left)).map(c=><button key={`badge-${c.items[0].s.id}`} className="cluster-badge" style={{left:c.left}} title={`${c.items.length} 个停点在此重叠，点击查看全部`} onClick={e=>openCluster(e,c.items.map(b=>b.s),d,colorClass)}>{c.items.length}</button>)}
+          {group.length>0&&empty&&<span className="row-drop-hint">整行落点 · 放到此车</span>}
+          {landing&&<div className="insert-line" style={{left:insertX(d,landing)}} data-gap={landing.gap} data-count={landing.group.length} aria-hidden="true">{landing.group.length>1&&<span>{landing.group.length}</span>}</div>}
         </DropZone>
       </div>;
     })}
