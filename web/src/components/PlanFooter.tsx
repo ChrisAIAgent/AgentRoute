@@ -27,7 +27,7 @@ export default function PlanFooter({solution,distanceUnit,timeUnit,warningText,h
   const warnings=solution.warnings;
   return <div className="plan-footer">
     <div className="footer-metrics">
-      <span title="方案中的司机趟次数（含挂单号）">{solution.drivers.length} 辆车</span>
+      <span title="方案中的司机趟次数（ADR-021：挂单号按普通车辆计入）">{solution.drivers.length} 辆车</span>
       <span title="已排停点 / 全部停点">已排 {assigned}/{total}</span>
       <span title="未分配停点数">未分配 {solution.unserved.length}</span>
       <span title="方案总里程">{displayDistance(solution.metrics.total_distance_km,distanceUnit)}</span>

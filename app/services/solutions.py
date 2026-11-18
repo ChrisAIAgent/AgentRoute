@@ -3,6 +3,7 @@ import json
 from sqlalchemy import select, func
 
 from app.errors import AppError
+from app.config import retired_placeholder_name
 from app.models import Driver, Project, Solution, Step, Visit
 from app.schemas import SolveOptions
 from app.services.projects import claim_version, get_project, serialize
@@ -66,10 +67,17 @@ def read_solution(db,sid):
     metadata=summary(solution)
     warnings=options.get('_warnings',[])
     legacy_ids=[did for did,d in grouped.items() if 'is_placeholder' not in d]
+    placeholders=set()
     if legacy_ids:
         placeholders=set(db.scalars(select(Driver.id).where(Driver.id.in_(legacy_ids), Driver.is_placeholder==1)))
         for did in placeholders:
             grouped[did]['is_placeholder']=1
+    # ADR-021: both snapshot paths (saved flag and legacy driver-table lookup) retire the name rule,
+    # so historical 挂单号 routes keep their stops, times and metrics instead of being parked.
+    for driver in grouped.values():
+        if retired_placeholder_name(driver.get('name')):
+            driver['is_placeholder']=0
+    parked_any=False
     for row in db.scalars(select(Step).where(Step.solution_id==sid).order_by(Step.driver_id,Step.seq)):
         step=serialize(row)
         step['visit']=visits.get(row.visit_id)
@@ -79,6 +87,7 @@ def read_solution(db,sid):
     for driver in grouped.values():
         steps=driver['steps']
         if driver.get('is_placeholder') and len(steps)>2:
+            parked_any=True
             for step in steps[1:-1]:
                 unserved.append({'visit_id':step['visit_id'],'reason':'not_assigned','detail':{'message':'旧方案占位车的停点已恢复为未分配'}})
             metrics=metadata['metrics']
@@ -100,7 +109,7 @@ def read_solution(db,sid):
         item['visit']=visits.get(item['visit_id'])
     history = list(db.execute(select(Solution.id, Solution.version_no, Solution.status).where(Solution.project_id==solution.project_id)))
     first_solved = next((r.id for r in sorted(history,key=lambda r:r.version_no) if r.status=='solved'),None)
-    if legacy_ids and placeholders:
+    if legacy_ids and parked_any:
         metadata['fingerprint']=fingerprint(grouped.values())
     return {'solution_id':solution.id,'project_version':get_project(db,solution.project_id).version,
             'version_total':len(history),

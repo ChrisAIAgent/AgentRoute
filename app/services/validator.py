@@ -4,7 +4,7 @@ import re
 from datetime import datetime, time
 from decimal import Decimal, ROUND_HALF_UP
 
-from app.config import COLUMN_ALIASES, DEFAULT_PLACEHOLDER_PATTERN
+from app.config import COLUMN_ALIASES, DEFAULT_PLACEHOLDER_PATTERN, retired_placeholder_name
 
 
 def text(value):
@@ -114,7 +114,8 @@ def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), plac
                 issue('warning', 'end_address', '终点不同于起点，请在司机编辑中补终点坐标后求解')
             name = row.get("name", "")
             row["person_key"] = name
-            row["is_placeholder"] = int(bool(placeholder_pattern and re.search(placeholder_pattern, name)))
+            row["is_placeholder"] = int(bool(placeholder_pattern and re.search(placeholder_pattern, name)
+                                             and not retired_placeholder_name(name)))
             if row["is_placeholder"]:
                 issue('info', 'name', f'{name}：占位，不参与求解')
         rows.append(row)

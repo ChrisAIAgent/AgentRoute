@@ -46,7 +46,7 @@ CDP `LayerTree` 逐层 `compositingReasons` 显示：完整界面 335 层 = 301 
 
 用第三车 79 停点、11 行司机样本，从新草稿直接走「圈选 → Assign → 单车重排 → 刷新 → 导出」，全程未点 Reoptimize、未调用 `/solve`。脚本 `tests/acceptance_daily.mjs`，证据 `data/acceptance/gate5-daily/run/`。
 
-- 实际已分配 79 点，unserved = 0，分到 10 辆真实车。11 行司机中 `MTL-挂单号1` 命中占位模式「挂单号」→ 占位车不可分配，仍出 2 场站行。
+- 实际已分配 79 点，unserved = 0，分到 10 辆真实车。11 行司机中 `MTL-挂单号1` 命中占位模式「挂单号」→ 占位车不可分配，仍出 2 场站行。（**2026-11-19 注**：此为旧版本占位车排除口径的当时行为，已被 ADR-021 取代；修复后该车按普通空车参与日常分单并可被拖入停点，复验结果见本文末「ADR-021 修复后复验」节并注明受测提交。）
 - 主 CSV 101 数据行（= 79 已分配 + 22 场站行 = 11 车 × 2）、31 列；summary 4 列、11 行；与 `/export/preview` total 一致。
 - 单车重排前后其他路线不变：10 批改派每批断言停点全集不变、被选点归属目标车、其他司机 visit_id 序列及全部路线字段（arrival / stop_number / distance 等）完全不变；目标车内部顺序经 optimize 重排。勾选「分配后优化该车路线」已校验。
 - 刷新持久化：reload 重进项目后 79 点仍分配、unserved = 0、solution id 稳定、所有路线不变。

@@ -2,6 +2,7 @@
 import json
 from contextlib import contextmanager
 from sqlalchemy import select, delete, func
+from app.config import retired_placeholder_name
 from app.errors import AppError
 from app.models import Driver, Solution, Step, Visit
 from app.services.projects import claim_version, get_project, serialize
@@ -60,7 +61,8 @@ def insert_steps(db, solution_id, plan):
 
 
 def persist(db, snapshot, options, plan, number, status, identity):
-    placeholders={d['id'] for d in snapshot['drivers'] if d.get('is_placeholder')}
+    placeholders={d['id'] for d in snapshot['drivers']
+                  if d.get('is_placeholder') and not retired_placeholder_name(d.get('name'))}
     if any(d['id'] in placeholders and d['number_of_stops'] for d in plan['drivers']):
         raise AppError(422, 'E_VALIDATION', '占位司机不能分配停点')
     row = Solution(id=identity, project_id=snapshot['project']['id'], version_no=number, status=status, solver='ortools',

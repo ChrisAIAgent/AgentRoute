@@ -301,20 +301,22 @@ try {
   assert.equal(draft.status, 'draft', 'fresh project must be a draft (no /solve)');
   assert.equal(draft.drivers.length, 11);
   assert.equal(draft.unserved.length, 79);
-  const realDrivers = draft.drivers.filter(d => !d.is_placeholder);
+  // ADR-021: 挂单号 is a regular vehicle; the draft fleet is 11 regular drivers, none flagged.
+  const realDrivers = draft.drivers;
   const placeholders = draft.drivers.filter(d => d.is_placeholder);
   result.drivers = {total: draft.drivers.length, real: realDrivers.length, placeholder: placeholders.length,
     placeholderNames: placeholders.map(d => d.name)};
-  assert.equal(realDrivers.length, 10, 'expected 10 real drivers + 1 placeholder');
+  assert.equal(placeholders.length, 0, 'no driver may be auto-flagged placeholder by name');
+  assert.equal(realDrivers.length, 11, 'expected 11 regular drivers including MTL-挂单号1');
   assert.equal(partition(draft).assigned.length, 0, 'draft must have zero assigned stops');
   await saveJson('draft-solution.json', draft);
   await wait(() => browser("document.querySelectorAll('.map-stop.unassigned-marker').length===79"), '79 draft markers', 45000);
   // hide leaflet controls so lasso corners are not intercepted (test-only DOM tweak)
   await browser("document.querySelectorAll('.leaflet-control-zoom,.leaflet-control-attribution').forEach(e=>e.style.display='none')");
   await snapshot('01-draft');
-  console.log('draft ready: 79 unserved, 10 real drivers, placeholder=', placeholders.map(d => d.name));
+  console.log('draft ready: 79 unserved, 11 regular drivers, placeholder=', placeholders.map(d => d.name));
 
-  // distribute 79 stops across the 10 real drivers via adaptive lasso chunks.
+  // distribute 79 stops across the 11 regular drivers via adaptive lasso chunks.
   let prevPlan = draft;
   const universe = sortedNum(partition(draft).all);
   let driverCursor = 0, batchNo = 0;

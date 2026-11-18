@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from app.services.exporter import rows_for, encode, CUSTOM_COLUMNS
 from app.services.manual_plan import recompute
-from app.config import DEFAULT_PLACEHOLDER_PATTERN, DEFAULT_ROAD_FACTOR
+from app.config import DEFAULT_ROAD_FACTOR
 
 BUSINESS = [0,1,3,4,5,6,7,8,9,10,11,12,16,19,20,21,22,23,24,25,26,27,28,29,30]
 
@@ -95,7 +95,8 @@ def measure(path, project, plan, visits):
         return {'solution_only':True}
     with summary_path.open(encoding='utf-8-sig', newline='') as source:
         summary = {row['Driver Name']:row for row in csv.DictReader(source)}
-    drivers = [d for d in plan['drivers'] if DEFAULT_PLACEHOLDER_PATTERN not in d['name']]
+    # ADR-021: 挂单号 is a regular vehicle; every baseline driver counts toward the business metrics.
+    drivers = list(plan['drivers'])
     orders = {d['id']:[s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in drivers}
     assigned = {vid for order in orders.values() for vid in order}
     departures = {d['id']:d['steps'][0]['arrival_min'] for d in drivers}
@@ -154,18 +155,46 @@ def measure(path, project, plan, visits):
             'distance_unavailable_drivers':len(detail)-len(comparable), 'drivers':detail}
 
 
+def collect_pairs(baseline_dir):
+    if baseline_dir.is_dir():
+        paths = sorted(baseline_dir.glob('Routific solution*.csv'))
+        scope = 'full'
+    else:
+        seen = {}
+        directories = [ROOT / 'tests/fixtures/golden', *sorted((ROOT / 'Daily Data/Routific Result').glob('*'))]
+        for directory in directories:
+            for path in sorted(directory.glob('Routific solution*.csv')):
+                seen.setdefault(path.name, path)
+        paths = sorted(seen.values())
+        scope = 'available'
+    pairs = [path for path in paths if path.with_name(path.name.replace('Routific solution', 'Routific summary', 1)).is_file()]
+    return pairs, scope
+
+
+HISTORY = '## 历史实测（修复前占位口径）'
+RERUN = '## 修复后重跑（普通车辆口径）'
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline-dir', type=Path, default=ROOT/'Routific导出结果')
+    parser.add_argument('--commit', default=None, help='受测提交 hash，写入修复后重跑节')
     args = parser.parse_args()
-    paths = sorted(args.baseline_dir.glob('Routific solution*.csv'))
-    pairs = [path for path in paths if path.with_name(path.name.replace('Routific solution','Routific summary',1)).is_file()]
+    pairs, scope = collect_pairs(args.baseline_dir)
+    if not pairs:
+        parser.exit(1, 'No baseline solution/summary pairs found\n')
     results = [compare(path) for path in pairs]
-    lines = ['# Gate 4 历史基线回归','',
-             '逐车固定历史停点和顺序重算。占位车从指标中排除。业务字段按原历史行重放后经 exporter 核对。'
+    anomaly = next((row for row in results if '11.07蒙特利尔第一车近线' in row['baseline']), None)
+    if scope == 'full' and (anomaly is None or len(results) < 14):
+        parser.exit(1, f'Expected all 14 historical pairs including 11.07, found {len(results)}\n')
+    label = args.commit or '未注明提交（修复后工作树）'
+    lines = ['# Gate 4 历史基线回归', '',
+             '逐车固定历史停点和顺序重算。ADR-021：挂单号按普通车辆计入停点、里程、时长与汇总；'
+             '仅用户显式配置的其他占位司机才排除。业务字段按原历史行重放后经 exporter 核对。'
              '若 solution 的路线里程未计算或整车为零，用配对 summary 的非零小计。两个文件都缺值时，从两侧里程排除该车。'
-             '距离是几何模型估计值，非路网距离。','',
+             '距离是几何模型估计值，非路网距离。', '',
+             f'{RERUN}（受测提交 {label}；基线范围 {"全量 14 对" if scope == "full" else f"本地可用 {len(results)} 对"}）', '',
              '|基线|范围|停点|点数偏差|业务差异|里程 1.3|里程 1.50|时长 1.50|缺距离车辆|判定|',
              '|---|---|---:|---:|---:|---:|---:|---:|---:|---|']
     for row in results:
@@ -175,26 +204,34 @@ def main():
         lines.append(f"|{name}|{'主基线' if main_pair else '扩展'}|{row['stops']}|{row['served_pct']:.2f}%|"
                      f"{len(row['business_differences'])}|{row['distance_before_pct']:.2f}%|{row['distance_model_pct']:.2f}%|"
                      f"{row['duration_model_pct']:.2f}%|{row['distance_unavailable_drivers']}|{status}|")
-    anomaly = next((row for row in results if '11.07蒙特利尔第一车近线' in row['baseline']), None)
-    if anomaly is None or len(results) < 14:
-        parser.exit(1, f'Expected all 14 historical pairs including 11.07, found {len(results)}\n')
-    lines.extend(['','## 11.07 第一车近线逐车核对','',
-                  '5 条已分配路线在 solution 的 Distance 各段均为 0，summary 有可信的非零路线小计。'
-                  '旧脚本把这些 0 当成已计算值，导致分母漏掉里程。对照原文件首末 depot 地址与坐标相同，编号连续，'
-                  '重放按原顺序且只计一次返仓。挂单号1的23点属于余单，从业务指标排除。','',
-                  '|司机|点数|solution km|summary km|模型 1.3 km|模型 1.50 km|比较来源|',
-                  '|---|---:|---:|---:|---:|---:|---|'])
-    for driver in anomaly['drivers']:
-        lines.append(f"|{driver['driver']}|{driver['stops']}|{driver['solution_km']:.4f}|{driver['summary_km']}|"
-                     f"{driver['before_km']:.4f}|{driver['after_km']:.4f}|{driver['reference_source']}|")
-    lines.append('|MTL-挂单号1|23|63.1743|63.1743|—|—|占位，排除|')
-    (ROOT/'docs/Gate-4-基线偏差.md').write_text('\n'.join(lines)+'\n',encoding='utf-8')
+    lines.extend(['', '### 11.07 第一车近线逐车核对', ''])
+    if anomaly is None:
+        lines.extend(['11.07 基线文件不在本地，逐车数字保留于下方历史节。历史节中「挂单号1 的 23 点属于余单、从业务指标排除」'
+                      '是修复前口径，已被 ADR-021 取代：该 23 站按普通车辆计入。', ''])
+    else:
+        lines.extend(['5 条已分配路线在 solution 的 Distance 各段均为 0，summary 有可信的非零路线小计。'
+                      '旧脚本把这些 0 当成已计算值，导致分母漏掉里程。对照原文件首末 depot 地址与坐标相同，编号连续，'
+                      '重放按原顺序且只计一次返仓。挂单号1 的 23 站按普通车辆计入（ADR-021）。', '',
+                      '|司机|点数|solution km|summary km|模型 1.3 km|模型 1.50 km|比较来源|',
+                      '|---|---:|---:|---:|---:|---:|---|'])
+        for driver in anomaly['drivers']:
+            lines.append(f"|{driver['driver']}|{driver['stops']}|{driver['solution_km']:.4f}|{driver['summary_km']}|"
+                         f"{driver['before_km']:.4f}|{driver['after_km']:.4f}|{driver['reference_source']}|")
+    target = ROOT/'docs/Gate-4-基线偏差.md'
+    old = target.read_text(encoding='utf-8') if target.exists() else ''
+    if HISTORY in old:
+        history = old[old.index(HISTORY):].rstrip()
+    else:
+        history = (HISTORY + '\n\n本节保留修复前原始实测数字与当时口径，不改写；其中「挂单号／余单排除」的结论'
+                   '已被 ADR-021 与本次修正取代。\n\n' + old.strip())
+    lines.extend(['', history, ''])
+    target.write_text('\n'.join(lines), encoding='utf-8')
     local = ROOT/'data/acceptance'
-    local.mkdir(parents=True,exist_ok=True)
-    (local/'gate4-regression.json').write_text(json.dumps(results,ensure_ascii=False,indent=2),encoding='utf-8')
+    local.mkdir(parents=True, exist_ok=True)
+    (local/'gate4-regression.json').write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding='utf-8')
     failed = [r['baseline'] for r in results if not r['model_within_tolerance'] or r['business_differences']]
-    print(json.dumps({'pairs':len(results),'failed':failed},ensure_ascii=False))
-    return 0 if len(results)>=14 and not failed else 1
+    print(json.dumps({'pairs': len(results), 'scope': scope, 'failed': failed}, ensure_ascii=False))
+    return 0 if not failed else 1
 
 
 if __name__ == '__main__':

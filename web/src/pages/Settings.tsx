@@ -68,7 +68,7 @@ export default function Settings({project, changed, onError}: {project:Project; 
           <input type={key === 'map_key' ? 'password' : typeof values[key] === 'number' ? 'number' : 'text'} step="any" value={String(values[key])} onChange={e => setValues({...values,[key]:typeof values[key] === 'number' ? Number(e.target.value) : e.target.value})}/>}
         {['avoid_tolls','use_traffic'].includes(key) && <small>当前数据源不支持，暂不生效</small>}
         {key === 'road_factor' && <small>几何模型估计值，非路网距离。修改后需重新优化。</small>}
-        {key === 'placeholder_driver_pattern' && <small>导入时按正则匹配，留空关闭。</small>}
+        {key === 'placeholder_driver_pattern' && <small>导入时按正则匹配，留空关闭。ADR-021：「挂单号」一律按普通车辆，不受此匹配影响。</small>}
         {key === 'include_custom_columns' && <small>导出契约冻结，固定包含 31 列</small>}
       </label>)}
     </fieldset>)}
