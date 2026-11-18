@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {api} from '../api';
 import type {Project} from '../types';
+import ViewState from '../components/ViewState';
 
 type Format = {filename:string;columns:string[];rows:string[][];total:number};
 type Preview = {unit:string;formats:Record<string,Format>};
@@ -19,6 +20,6 @@ export default function Export({project,onError}:{project:Project;onError:(e:unk
     {table?<><p>{table.filename} · {table.total} 行 · 前 5 行预览</p>
       <details><summary>冻结列配置（{table.columns.length} 列）</summary><ol>{table.columns.map(column=><li key={column}>{column}</li>)}</ol></details>
       <div className="table-scroll"><table><thead><tr>{table.columns.map(column=><th key={column}>{column}</th>)}</tr></thead><tbody>{table.rows.map((row,index)=><tr key={index}>{row.map((cell,column)=><td key={column}>{cell}</td>)}</tr>)}</tbody></table></div>
-    </>:<p role="status">正在校验并载入导出预览…</p>}
+    </>:<ViewState kind="loading">正在校验并载入导出预览…</ViewState>}
   </section>;
 }

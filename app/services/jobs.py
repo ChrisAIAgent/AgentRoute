@@ -15,13 +15,15 @@ from app.models import Job, Solution, timestamp
 from app.services.solutions import capture_inputs
 from app.services.solution_edits import save_plan
 from app.services.solver import solve
+from app.services.maintenance import log
 
 PHASES=('starting','reading_inputs','matrix_ready','first_solution','search_finished','saved')
 
 
 class JobStore:
-    def __init__(self,sessions):
+    def __init__(self,sessions,maintenance=None):
         self.sessions=sessions
+        self.maintenance=maintenance
         self.lock=threading.RLock()
         self.processes={}
         self.pool=ThreadPoolExecutor(max_workers=2,thread_name_prefix='solve')
@@ -49,6 +51,8 @@ class JobStore:
                 snapshot,options=capture_inputs(db,pid,overrides)
             except ValidationError as exc:
                 raise AppError(422,'E_VALIDATION','项目求解参数不合法',{'errors':str(exc)})
+            if self.maintenance:
+                self.maintenance.snapshot()
             key=uuid.uuid4().hex
             db.add(Job(id=key,project_id=pid,kind='solve',state='running',phase='starting',done=0,total=5,input_version=snapshot['project']['version']))
             from app.services.idempotency import persist_response
@@ -61,6 +65,7 @@ class JobStore:
                 if existing:
                     raise AppError(409,'E_SOLVE_IN_PROGRESS','该项目已有求解作业',{'job_id':existing.id})
                 raise
+            log.info('solve started job=%s visits=%d drivers=%d',key,len(snapshot['visits']),len(snapshot['drivers']))
             self.pool.submit(self._run,key,snapshot,options)
             return {'job_id':key}
 
@@ -120,7 +125,9 @@ class JobStore:
                 job.done=5
                 job.updated_at=timestamp()
                 db.commit()
+                log.info('solve succeeded job=%s',key)
         except Exception as exc:
+            log.warning('solve failed job=%s type=%s',key,type(exc).__name__)
             error={'status':exc.status,'code':exc.code,'message':exc.message,'detail':exc.detail} if isinstance(exc,AppError) else {'status':500,'code':'E_SOLVER','message':'求解器异常','detail':{'type':type(exc).__name__}}
             with self.lock,self.sessions() as db:
                 job=db.get(Job,key)
@@ -145,6 +152,7 @@ class JobStore:
                 except subprocess.TimeoutExpired:
                     raise AppError(503,'E_CANCEL_TIMEOUT','子进程尚未退出，请重试取消',{'job_id':key})
             job.state='cancelled';job.phase='cancelled';job.updated_at=timestamp();db.commit()
+            log.info('solve cancelled job=%s',key)
         return self.get(key)
 
     def get(self,key):

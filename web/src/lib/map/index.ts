@@ -18,6 +18,9 @@ export interface RouteLine {
 export class MapAdapter {
   private map?: L.Map;
   private markers = new Map<number, L.Marker>();
+  private selected = new Set<number>();
+  private markerFrame = 0;
+  private routeRenderer = L.canvas();
   private routes: L.Polyline[] = [];
   private stops: StopMarker[] = [];
   private resize?: ResizeObserver;
@@ -156,39 +159,57 @@ export class MapAdapter {
     }
   }
 
-  setStops(stops: StopMarker[]): void {
+  setStops(stops: StopMarker[], rendered: () => void): void {
+    cancelAnimationFrame(this.markerFrame);
     this.stops = stops;
     this.markers.forEach(marker => marker.remove());
     this.markers.clear();
-    for (const stop of stops) {
-      const html = document.createElement('span');
-      html.className = stop.depot ? 'map-depot' : `map-stop${stop.label === '–' ? ' unassigned-marker' : ''}`;
-      html.textContent = stop.depot ? '⌂' : stop.label;
-      html.style.backgroundColor = stop.color;
-      const marker = L.marker([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker', iconSize: [28, 28]})});
-      marker.bindTooltip(stop.name);
-      marker.on('click', event => {
-        if (this.enabled || stop.depot) return;
-        const multi = (event.originalEvent as MouseEvent).shiftKey;
-        this.onSelect([stop.id], multi ? 'union' : 'replace');
-        if (!multi) this.onStopClick?.(stop.id);
-      });
-      marker.addTo(this.map!);
-      const element = marker.getElement();
-      element?.setAttribute('data-visit-id', String(stop.id));
-      element?.classList.toggle('is-drawing', this.enabled);
-      this.markers.set(stop.id, marker);
-    }
+    let offset = 0;
+    const addBatch = () => {
+      for (const stop of stops.slice(offset,offset+40)) this.addStop(stop);
+      offset += 40;
+      if (offset < stops.length) {
+        this.markerFrame = requestAnimationFrame(addBatch);
+      } else {
+        this.markerFrame = requestAnimationFrame(() => {
+          this.markerFrame = requestAnimationFrame(rendered);
+        });
+      }
+    };
+    this.markerFrame = requestAnimationFrame(addBatch);
+  }
+
+  private addStop(stop: StopMarker): void {
+    const html = document.createElement('span');
+    html.className = stop.depot ? 'map-depot' : `map-stop${stop.label === '–' ? ' unassigned-marker' : ''}`;
+    html.textContent = stop.depot ? '⌂' : stop.label;
+    html.style.backgroundColor = stop.color;
+    const marker = L.marker([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker', iconSize: [28, 28]})});
+    marker.bindTooltip(stop.name);
+    marker.on('click', event => {
+      if (this.enabled || stop.depot) return;
+      const multi = (event.originalEvent as MouseEvent).shiftKey;
+      this.onSelect([stop.id], multi ? 'union' : 'replace');
+      if (!multi) this.onStopClick?.(stop.id);
+    });
+    marker.addTo(this.map!);
+    const element = marker.getElement();
+    element?.setAttribute('data-visit-id', String(stop.id));
+    element?.classList.toggle('is-drawing', this.enabled);
+    element?.classList.toggle('map-selected', this.selected.has(stop.id));
+    this.markers.set(stop.id, marker);
   }
 
   setRoutes(routes: RouteLine[]): void {
     this.routes.forEach(route => route.remove());
-    this.routes = routes.map(route => L.polyline(route.points.map(p => [p.lat, p.lng] as L.LatLngTuple), {color: route.color, weight: 1.5, interactive: false}).addTo(this.map!));
+    this.routes = routes.map(route => L.polyline(route.points.map(p => [p.lat, p.lng] as L.LatLngTuple), {
+      color: route.color, weight: 1.5, interactive: false, renderer: this.routeRenderer,
+    }).addTo(this.map!));
   }
 
   setSelection(ids: number[]): void {
-    const selected = new Set(ids);
-    this.markers.forEach((marker, id) => marker.getElement()?.classList.toggle('map-selected', selected.has(id)));
+    this.selected = new Set(ids);
+    this.markers.forEach((marker, id) => marker.getElement()?.classList.toggle('map-selected', this.selected.has(id)));
   }
 
   fit(): void {
@@ -196,6 +217,7 @@ export class MapAdapter {
   }
 
   destroy(): void {
+    cancelAnimationFrame(this.markerFrame);
     this.cleanup?.();
     this.resize?.disconnect();
     this.map?.remove();

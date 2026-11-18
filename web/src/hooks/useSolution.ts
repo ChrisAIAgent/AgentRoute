@@ -8,6 +8,7 @@ type EditPayload = Move[] | {driver_ids:number[];visit_ids?:number[]};
 
 export function useSolution(project:Project,onError:(e:unknown)=>void){
   const [solution,setSolution]=useState<Solution|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const [loading,setLoading]=useState(true);
   const current=useRef(solution);current.current=solution;
   const mounted=useRef(true),onErrorRef=useRef(onError);onErrorRef.current=onError;
   const writing=useRef(false);
@@ -15,8 +16,9 @@ export function useSolution(project:Project,onError:(e:unknown)=>void){
   const reload=useCallback(async()=>{
     const p=await api<Project>(`/projects/${project.id}`);
     if(p.current_solution){const s=await api<Solution>(`/solutions/${p.current_solution}`);if(mounted.current)accept(s);}
+    else if(mounted.current){current.current=null;setSolution(null);}
   },[project.id,accept]);
-  useEffect(()=>{mounted.current=true;void reload().catch(onErrorRef.current);return()=>{mounted.current=false;};},[reload]);
+  useEffect(()=>{mounted.current=true;void reload().catch(onErrorRef.current).finally(()=>{if(mounted.current)setLoading(false);});return()=>{mounted.current=false;};},[reload]);
   async function write(action:EditAction,payload?:EditPayload,optimize=false){
     const s=current.current;if(!s||writing.current)return;
     writing.current=true;
@@ -30,5 +32,5 @@ export function useSolution(project:Project,onError:(e:unknown)=>void){
       }else{setError(e instanceof Error?e.message:String(e));onErrorRef.current(e);}
     }finally{writing.current=false;if(mounted.current)setBusy(false);}
   }
-  return {solution,accept,busy,error,write,reload};
+  return {solution,accept,busy,error,loading,write,reload};
 }

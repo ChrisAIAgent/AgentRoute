@@ -11,11 +11,12 @@ interface Props {
   busy: boolean;
   write: (action: 'steps', moves: Move[], optimize?:boolean) => Promise<void>;
   onStopClick: (id:number)=>void;
+  onRendered: (solutionId:number)=>void;
   details?: ReactNode;
   onDelete: (ids: number[]) => Promise<void>;
 }
 
-export default memo(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, details}: Props) {
+export default memo(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, details}: Props) {
   const host = useRef<HTMLDivElement>(null);
   const adapter = useRef<MapAdapter>();
   const callback = useRef(onSelect);
@@ -67,14 +68,16 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
       if (u.visit?.lat != null && u.visit.lng != null) stops.push({id: u.visit.id, lat: u.visit.lat, lng: u.visit.lng, label: '–', color: '#888', name: u.visit.name});
     }
     stops.push({id: -1, lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757, label: '', color: '#fff', name: 'Depot', depot: true});
-    adapter.current?.setStops(stops);
     adapter.current?.setRoutes(routes);
+    adapter.current?.setStops(stops, () => {
+      console.debug('dispatch-map-render', JSON.stringify({markers: stops.length - 1, routes: routes.length, elapsed_ms: performance.now() - began}));
+      onRendered(solution.id);
+    });
     if (!fitted.current && stops.length > 1) {adapter.current?.fit();fitted.current = true;}
-    console.debug('dispatch-map-render', JSON.stringify({markers: stops.length - 1, routes: routes.length, elapsed_ms: performance.now() - began}));
-  }, [solution.id, project.id, project.settings]);
+  }, [solution.id, project.id, project.settings, onRendered]);
 
-  useEffect(() => adapter.current?.setSelection([...selected]), [selected, solution.id]);
-  useEffect(() => adapter.current?.setDrawing(drawing), [drawing]);
+  useEffect(() => adapter.current?.setSelection([...selected]), [selected, solution.id, project.id, project.settings]);
+  useEffect(() => adapter.current?.setDrawing(drawing), [drawing, project.id, project.settings]);
 
   return <div className={`map-panel${details?' has-stop-details':''}`}>
     <div ref={host} className="map-canvas" aria-label="配送地图"/>

@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, ExitStack
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -9,26 +9,35 @@ from sqlalchemy.orm import sessionmaker
 from app.config import DATABASE_URL, WEB_DIST
 from app.db import make_engine, migrate
 from app.errors import AppError
-from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports
+from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance
 from app.services.importer import ImportStore
 from app.services.jobs import JobStore
 from app.services.idempotency import IdempotencyStore
+from app.services.maintenance import Maintenance, database_lease, database_path, log
 
 
 def create_app(database_url=DATABASE_URL):
     @asynccontextmanager
     async def lifespan(application):
         engine = make_engine(database_url)
-        migrate(engine)
-        application.state.engine = engine
-        application.state.sessions = sessionmaker(engine, expire_on_commit=False)
-        application.state.imports = ImportStore()
-        application.state.idempotency = IdempotencyStore(application.state.sessions)
-        application.state.jobs = JobStore(application.state.sessions)
-        yield
-        application.state.jobs.close()
-        application.state.imports.close()
-        engine.dispose()
+        with ExitStack() as shutdown:
+            path = database_path(engine)
+            storage = Maintenance(path) if path else None
+            application.state.maintenance = storage
+            if storage:
+                shutdown.enter_context(database_lease(path))
+                shutdown.enter_context(storage.logging())
+            shutdown.callback(engine.dispose)
+            migrate(engine)
+            application.state.engine = engine
+            application.state.sessions = sessionmaker(engine, expire_on_commit=False)
+            application.state.imports = ImportStore()
+            shutdown.callback(application.state.imports.close)
+            application.state.idempotency = IdempotencyStore(application.state.sessions)
+            application.state.jobs = JobStore(application.state.sessions, storage)
+            shutdown.callback(application.state.jobs.close)
+            log.info('service ready version=%s', application.version)
+            yield
 
     application = FastAPI(title="ChrisDispatch", version="0.2.5", lifespan=lifespan)
 
@@ -58,7 +67,7 @@ def create_app(database_url=DATABASE_URL):
         return JSONResponse(status_code=422, content={"code": "E_VALIDATION", "message": "输入不合法，请检查字段",
                             "detail": {"errors": [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]}})
 
-    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports):
+    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance):
         application.include_router(module.router)
 
     @application.api_route("/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"], include_in_schema=False)

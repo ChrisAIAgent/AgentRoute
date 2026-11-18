@@ -1,6 +1,7 @@
 import {useEffect, useState, type FormEvent} from 'react';
 import {api} from '../api';
 import type {Project} from '../types';
+import ViewState from '../components/ViewState';
 
 type Values = Record<string, string | number | boolean>;
 const groups: [string, string[]][] = [
@@ -57,7 +58,7 @@ export default function Settings({project, changed, onError}: {project:Project; 
       setBusy(false);
     }
   }
-  if (!values) return <p role="status">加载设置…</p>;
+  if (!values) return <ViewState kind="loading">加载设置…</ViewState>;
   return <form onSubmit={save} className="settings-form">
     {disabled && <p role="status">SETTINGS_CANNOT_BE_CHANGED：求解中或方案已派单，设置不可更改</p>}
     {groups.map(([title, fields]) => <fieldset key={title} disabled={busy || Boolean(disabled)}><legend>{title}</legend>
@@ -73,5 +74,10 @@ export default function Settings({project, changed, onError}: {project:Project; 
     </fieldset>)}
     <button className="primary" disabled={busy || Boolean(disabled)}>{values.language === 'en' ? 'Save' : '保存设置'}</button>
     {message && <p role="status">{message}</p>}
+    <fieldset>
+      <legend>数据与备份</legend>
+      <p>每次求解前自动备份，保留最近 10 份。恢复前请关闭服务，按便携包内《快速上手》操作。</p>
+      <a className="download-link" href="/api/maintenance/diagnostics" download>下载诊断包</a>
+    </fieldset>
   </form>;
 }

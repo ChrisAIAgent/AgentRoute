@@ -33,6 +33,9 @@ tbody tr:hover { background: var(--c-primary-soft); }
 .table-scroll td { min-width: 100px; max-width: 320px; }
 .table-scroll td:nth-child(2) { min-width: 280px; }
 .inline-error { background: var(--c-danger-soft); color: var(--c-text); padding: var(--sp-3); border-left: 3px solid var(--c-danger); }
+.view-state { padding: var(--sp-3); }
+.view-state p { margin: 0; }
+.view-state small { display: block; margin-top: var(--sp-2); }
 .danger { color: var(--c-danger); }
 .dropzone { border: 1px dashed var(--c-border-strong); padding: var(--sp-6); background: var(--c-bg-surface); }
 .dropzone label { flex-wrap: wrap; }
@@ -52,7 +55,8 @@ progress { accent-color: var(--c-primary); }
 .timeline-toolbar>div:last-child { justify-content:flex-end; }
 .solution-metrics { display:flex; flex-wrap:wrap; gap:var(--sp-4); padding:var(--sp-3); background:var(--c-bg-subtle); }
 .solution-metrics span+span::before { content:'·'; margin-right:var(--sp-4); }
-.gantt-scroll { overflow:auto; max-height:420px; border:1px solid var(--c-border); background:var(--c-bg-surface); }
+/* isolation:isolate contains the sticky-column z-index cascade so 300 map markers don't trigger superlinear Layerize against the accelerated scroller (ADR-020). */
+.gantt-scroll { overflow:auto; max-height:420px; border:1px solid var(--c-border); background:var(--c-bg-surface); isolation:isolate; }
 .gantt-scroll.expanded { max-height:70vh; }
 .gantt-axis { height:32px; display:flex; position:sticky; top:0; z-index:5; background:var(--c-bg-subtle); }
 .driver-heading { width:220px; flex-shrink:0; padding-left:12px; position:sticky; left:0; background:var(--c-bg-subtle); z-index:6; }
@@ -152,3 +156,6 @@ progress { accent-color: var(--c-primary); }
 .stop-details dd { margin:0; overflow-wrap:anywhere; }
 .stop-details-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:auto; padding:10px 14px; }
 .local-optimize>label { display:flex; align-items:center; gap:6px; margin:6px 0; }
+/* Gate 5 diagnostic isolation; inert unless the body class is set (CDP/?diag). Formal runs keep full UI. */
+body.diag-hide-gantt .timeline-half { visibility:hidden; }
+body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }

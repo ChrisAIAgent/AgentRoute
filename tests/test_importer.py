@@ -25,7 +25,7 @@ def test_csv_encodings_and_custom_fields(client,project,encoding):
 
 
 def test_real_samples(client,project):
-    for kind,path,expected in [('drivers','Daily Data/司机Excel表/11.17/二车sample-drivers.xlsx',6),('visits','Daily Data/停点/11.17/11.17蒙特全部停点（23点）.xlsx',150)]:
+    for kind,path,expected in [('drivers','Daily Data/司机上传Excel表/11.17/二车sample-drivers.xlsx',6),('visits','Daily Data/停点Excel表/11.17/11.17蒙特全部停点（23点）.xlsx',150)]:
         report=preview(client,project,ROOT.joinpath(path).name,ROOT.joinpath(path).read_bytes(),kind)
         assert report['done']==expected and report['blockers']==0, report
         current=client.get(f"/api/projects/{project['id']}").json()
