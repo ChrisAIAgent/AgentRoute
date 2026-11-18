@@ -27,11 +27,32 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
       setAdding(false);await changed();
     }catch(e){onError(e);}finally{setBusy(false);}
   }
-  async function remove(d:Driver){
-    if(!confirm(`删除司机 ${d.name}？当前路线上的停点将转入未分配。`))return;
+  const [selected,setSelected]=useState<number[]>([]);
+  const locked=busy||Boolean(project.read_only);
+  function toggle(id:number){
+    setSelected(ids=>ids.includes(id)?ids.filter(value=>value!==id):[...ids,id]);
+  }
+  async function selectAll(){
+    if(locked)return;
+    setSelected(items.map(item=>item.id));
+  }
+  async function remove(ids:number[]){
+    if(locked||!ids.length||!confirm(`删除所选 ${ids.length} 个司机？当前路线上的停点将转入未分配。`))return;
     setBusy(true);
-    try{await api(`/drivers/${d.id}`,'DELETE',undefined,version);await changed();}
-    catch(e){onError(e);}finally{setBusy(false);}
+    let version=project.version;
+    let deleted=0;
+    try{
+      for(const id of ids){
+        const result=await api<{version:number}>(`/drivers/${id}`,'DELETE',undefined,version);
+        version=result.version;
+        deleted++;
+        setSelected(previous=>previous.filter(value=>value!==id));
+      }
+    }catch(error){
+      onError(new Error(`已删除 ${deleted} / ${ids.length} 个司机：${error instanceof Error?error.message:String(error)}`));
+    }finally{
+      try{await changed();}catch(error){onError(error);}finally{setBusy(false);}
+    }
   }
   async function lock(locked:boolean, ids:number[] = []) {
     try {
@@ -68,7 +89,7 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
     }
   }
   return <>
-    <div className="actions"><button disabled={busy} onClick={()=>setAdding(true)}>添加司机</button><button onClick={() => void lock(true)}>全部锁定</button><button onClick={() => void lock(false)}>全部解锁</button></div>
+    <div className="actions"><button disabled={locked} onClick={()=>void selectAll()}>全选</button><button disabled={busy||!selected.length} onClick={()=>setSelected([])}>取消选择</button><button disabled={locked||!selected.length} onClick={()=>void remove(selected)}>删除所选（{selected.length}）</button><button disabled={busy} onClick={()=>setAdding(true)}>添加司机</button><button disabled={locked} onClick={() => void lock(true)}>全部锁定</button><button disabled={locked} onClick={() => void lock(false)}>全部解锁</button></div>
     {adding&&<div className="modal-backdrop"><form className="modal" role="dialog" aria-label="添加司机" onSubmit={create}>
       <h2>添加司机</h2><label>司机姓名<input name="name" required autoFocus/></label>
       <label>发车地址<input name="address" required/></label>
@@ -78,11 +99,11 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
       <label>容量（0 为不限）<input name="capacity" type="number" min="0" required defaultValue={0}/></label>
       <button disabled={busy}>保存</button><button type="button" onClick={()=>setAdding(false)}>取消</button>
     </form></div>}
-    <div className="table-scroll"><table className="roster"><thead><tr>{['司机','发车地址','班次','容量','操作'].map(label=><th key={label}>{label}</th>)}</tr></thead>
-      <tbody>{items.map(d=><tr key={d.id}><td>{d.name}</td><td>{d.start_address}</td>
+    <div className="table-scroll"><table className="roster"><thead><tr><th scope="col">选择</th>{['司机','发车地址','班次','容量','操作'].map(label=><th key={label}>{label}</th>)}</tr></thead>
+      <tbody>{items.map(d=><tr key={d.id}><td><input type="checkbox" aria-label={`选择 ${d.name}`} checked={selected.includes(d.id)} disabled={busy} onChange={()=>toggle(d.id)}/></td><td>{d.name}</td><td>{d.start_address}</td>
         <td>{hhmm(d.shift_start)}–{hhmm(d.shift_end)}</td><td>{d.capacity||'不限'}</td>
         <td><button onClick={()=>{setEditing(d);setRests(typeof d.breaks==='string'?JSON.parse(d.breaks):d.breaks??[]);}}>编辑</button>
-        <button disabled={busy} onClick={()=>void remove(d)}>删除</button></td></tr>)}</tbody></table></div>
+        <button disabled={busy} onClick={()=>void remove([d.id])}>删除</button></td></tr>)}</tbody></table></div>
     <p>{items.length} 趟次</p>
     {editing && <div className="modal-backdrop"><form role="dialog" aria-label="司机约束" className="modal" onSubmit={save}>
       <h2>{editing.name}</h2><p>{editing.person_key} · 第 {editing.trip_seq} 趟 · 车牌 {editing.plate||"—"} · 电话 {editing.phone||"—"}</p>
