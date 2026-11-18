@@ -408,3 +408,4 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .manage-body .roster th { position:sticky; top:0; background:var(--c-bg-subtle); }
 .manage-body .roster td:last-child button { margin:2px; }
 @media(max-width:850px){ .map-split:has(.roster){grid-template-columns:1fr;} .map-split:has(.roster) > .map-half{display:none;} }
+.gantt-driver .route-lock { flex:0 0 18px; } .gantt-driver .route-lock[aria-pressed="true"] { color:var(--c-primary); }

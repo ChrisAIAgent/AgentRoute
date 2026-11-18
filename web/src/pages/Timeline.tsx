@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {DndContext,DragOverlay,PointerSensor,KeyboardSensor,useSensor,useSensors,pointerWithin,rectIntersection,MeasuringStrategy} from '@dnd-kit/core';
 import type {CollisionDetection,DragEndEvent,DragMoveEvent} from '@dnd-kit/core';
-import {api,ApiError} from '../api';
+import {api,ApiError,listAll} from '../api';
 import type {Job,Project,Solution,PlanWarning} from '../types';
 import Gantt from '../components/Gantt';
 import type {RouteAction} from '../components/Gantt';
@@ -97,6 +97,24 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   const changedRef=useRef(changed);changedRef.current=changed;
   const select=useCallback((id:number)=>{anchor.current=id;setSelected(new Set([id]));clearTimeout(highlightTimer.current);highlightTimer.current=setTimeout(()=>setSelected(new Set()),2000);},[]);
   useEffect(()=>()=>clearTimeout(highlightTimer.current),[]);
+  const [locks,setLocks]=useState<Map<number,boolean>>(new Map());
+  const [savingLock,setSavingLock]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    listAll<{id:number;locked:number}>(`/projects/${project.id}/drivers`).then(rows=>{
+      if(active)setLocks(new Map(rows.map(d=>[d.id,Boolean(d.locked)])));
+    }).catch(error=>{if(active)onError(error);});
+    return ()=>{active=false;};
+  },[project.id,project.version]);
+  async function toggleLock(id:number){
+    if(!locks.has(id)||savingLock)return;
+    setSavingLock(true);
+    try{
+      const result=await api<{items:{id:number;locked:number}[]}>(`/projects/${project.id}/drivers/lock`,'POST',{driver_ids:[id],locked:!locks.get(id)},project.version);
+      setLocks(new Map(result.items.map(d=>[d.id,Boolean(d.locked)])));
+      await changed();await plan.reload();
+    }catch(error){onError(error);}finally{setSavingLock(false);}
+  }
   const busy=plan.busy||starting||!!jobId||renderingSolutionId!=null||!!project.read_only;
   const rendered = useCallback((id: number) => {
     setRenderingSolutionId(pending => pending === id ? null : pending);
@@ -270,7 +288,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
         const prev=before.get(el.dataset.visitId);
         if(!prev)continue;
         const next=el.getBoundingClientRect(), dx=prev.left-next.left, dy=prev.top-next.top;
-        if(Math.abs(dx)+Math.abs(dy)>1)el.animate([{translate:`${dx}px ${dy}px`},{translate:'0 0'}],{duration:280,easing:'ease-out'});
+        if(Math.abs(dx)+Math.abs(dy)>1)el.animate([{translate:`${dx}px ${dy}px`},{translate:'0 0'}],{duration:440,easing:'ease-out'});
       }
       for(const id of m.group){
         const block=document.querySelector('.gantt-block[data-visit-id="'+id+'"],.rail-chip[data-visit-id="'+id+'"]');
@@ -288,7 +306,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
         details={!manage&&detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onDelete={()=>{if(confirm('从项目删除停点 '+detailVisit.name+'？'))void deleteSelected([detailVisit.id]);}} onClose={closeStop} onEdit={()=>setEditing(true)} hidden={hiddenStops.has(detailVisit.id)} onToggleHidden={()=>toggleStop(detailVisit.id)} distanceKm={detailOwner?.step.distance_km} distanceUnit={settings.distance_unit} onLocate={()=>locateStop(detailVisit.id)} onLocateRoute={()=>detailOwner&&locateRoute(detailOwner.driver.id)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}
         map={<MapPanel ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver}/>}>
         <UnservedRail solution={solution} selected={selected} busy={busy} onSelect={openStop} onOpen={()=>setDrawerOpen(!drawerOpen)} drawerOpen={drawerOpen} group={group}/>
-        <Gantt ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={(id,shift)=>{openStop(id,shift);if(!shift)requestAnimationFrame(()=>mapRef.current?.locateStop(id));}} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} onToggleDriver={toggleDriver} suspended={!!manage} insertion={landing} group={group} onRouteAction={routeAction}/>
+        <Gantt ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={(id,shift)=>{openStop(id,shift);if(!shift)requestAnimationFrame(()=>mapRef.current?.locateStop(id));}} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} locks={locks} onToggleLock={toggleLock} savingLock={savingLock} onToggleDriver={toggleDriver} suspended={!!manage} insertion={landing} group={group} onRouteAction={routeAction}/>
         {drawerOpen&&<UnservedDrawer solution={solution} selected={selected} busy={busy} detail={item=>reasonDetail(item.detail,solution)} onSelect={openStop} onClose={()=>setDrawerOpen(false)} onForceAll={()=>void plan.write('force-schedule-all')} group={group}/>}
         {managePanel}
       </MapSplit>}

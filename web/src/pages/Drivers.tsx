@@ -78,10 +78,9 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
       <label>容量（0 为不限）<input name="capacity" type="number" min="0" required defaultValue={0}/></label>
       <button disabled={busy}>保存</button><button type="button" onClick={()=>setAdding(false)}>取消</button>
     </form></div>}
-    <div className="table-scroll"><table className="roster"><thead><tr>{['司机','发车地址','班次','容量','锁定','操作'].map(label=><th key={label}>{label}</th>)}</tr></thead>
+    <div className="table-scroll"><table className="roster"><thead><tr>{['司机','发车地址','班次','容量','操作'].map(label=><th key={label}>{label}</th>)}</tr></thead>
       <tbody>{items.map(d=><tr key={d.id}><td>{d.name}</td><td>{d.start_address}</td>
         <td>{hhmm(d.shift_start)}–{hhmm(d.shift_end)}</td><td>{d.capacity||'不限'}</td>
-        <td><input aria-label={`锁定 ${d.name}`} type="checkbox" checked={Boolean(d.locked)} onChange={e=>void lock(e.target.checked,[d.id])}/></td>
         <td><button onClick={()=>{setEditing(d);setRests(typeof d.breaks==='string'?JSON.parse(d.breaks):d.breaks??[]);}}>编辑</button>
         <button disabled={busy} onClick={()=>void remove(d)}>删除</button></td></tr>)}</tbody></table></div>
     <p>{items.length} 趟次</p>

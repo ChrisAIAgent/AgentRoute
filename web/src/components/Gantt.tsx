@@ -1,6 +1,6 @@
 import {forwardRef,memo,useCallback,useImperativeHandle,useMemo,useState,useEffect,useLayoutEffect,useRef,type MouseEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {AlertTriangle,Clock,Eye,EyeOff,Lock,MoreHorizontal} from 'lucide-react';
+import {AlertTriangle,Clock,Eye,EyeOff,Lock,Unlock,MoreHorizontal} from 'lucide-react';
 import type {Solution,Step,PlannedDriver} from '../types';
 import {hhmm} from '../lib/time';
 import {displayDistance} from '../lib/units';
@@ -84,11 +84,12 @@ function RouteMenu({state,busy,onAction,onClose}:{state:MenuState;busy:boolean;o
 
 interface Props {
   projectId:number;solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number,shift?:boolean)=>void;busy:boolean;distanceUnit?:string;
+  locks:Map<number,boolean>;onToggleLock:(id:number)=>void;savingLock:boolean;
   showDistance?:boolean;hideEmpty?:boolean;hiddenDrivers?:Set<number>;onToggleDriver?:(id:number)=>void;suspended?:boolean;
   insertion?:Landing|null;group?:number[];onRouteAction?:(driverId:number,action:RouteAction)=>void;
 }
 
-export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,suspended=false,insertion=null,group=[],onRouteAction}:Props,ref) {
+export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,locks,onToggleLock,savingLock,suspended=false,insertion=null,group=[],onRouteAction}:Props,ref) {
   const [fullShift,setFullShift]=useState(false);
   const bounds=useMemo(()=>{
     const times=solution.drivers.filter(d=>d.steps.some(s=>s.visit_id!=null)).flatMap(d=>[d.steps[0].arrival_min,d.steps[d.steps.length-1].arrival_min]);
@@ -211,7 +212,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
         <div className={`gantt-driver ${over?'over-capacity':''}${landing?' drop-target':''}`} title={`${d.name} · ${d.number_of_stops} 停 · ${capacityTitle} · ${timeTitle}`}>
           <span className="driver-dot" aria-hidden="true"/>
           <strong className="driver-name">{d.name}</strong>
-          {d.locked?<Lock size={11} className="driver-lock" aria-label="司机已锁定"/>:null}
+          <button className="driver-eye route-lock" disabled={busy||savingLock||!locks.has(d.id)} aria-pressed={locks.get(d.id)??false} aria-label={`${locks.get(d.id)?'解锁':'锁定'} ${d.name}`} title={locks.get(d.id)?'解锁路线':'锁定路线'} onClick={()=>onToggleLock(d.id)}>{locks.get(d.id)?<Lock size={13}/>:<Unlock size={13}/>}</button>
           <button className="driver-eye" aria-pressed={hidden} aria-label={hidden?`显示 ${d.name} 路线`:`隐藏 ${d.name} 路线`} title={hidden?'显示路线（圈选重新命中）':'隐藏路线（圈选不再命中）'} onClick={()=>onToggleDriver?.(d.id)}>{hidden?<EyeOff size={12}/>:<Eye size={12}/>}</button>
           {onRouteAction&&!d.is_placeholder&&<button className="driver-menu" aria-label={`${d.name} 路线操作`} aria-haspopup="menu" aria-expanded={menu?.driverId===d.id} onClick={event=>{const r=event.currentTarget.getBoundingClientRect();setMenu(previous=>previous?.driverId===d.id?null:{x:r.right-184,y:r.bottom+4,driverId:d.id,driverName:d.name,stops:stopCount});}}><MoreHorizontal size={10}/></button>}
           <span className={`pill pill-capacity${over?' pill-danger':''}${empty?' pill-empty':''}`} title={capacityTitle}>{over&&<AlertTriangle size={9} aria-hidden="true"/>}{empty?'—':`${loadPercent.toFixed(0)}%`}</span>
