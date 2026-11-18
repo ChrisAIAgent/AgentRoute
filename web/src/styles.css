@@ -386,14 +386,20 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .map-split > .stop-details { height:var(--map-ratio); bottom:auto; }
 .map-split.lasso-mode > .stop-details { height:100%; }
 .unserved-drawer,.manage-panel { right:0; }
-.gantt-block { background:white; color:color-mix(in srgb,var(--driver) 60%,#13212a); border:1px solid color-mix(in srgb,var(--driver) 65%,#878787); }
+.gantt-block { display:grid; place-items:center; padding:0; border-radius:3px; background:white; color:color-mix(in srgb,var(--driver) 77%,#26343a); border:1px solid #c8cbce; }
+.gantt-row:nth-child(even) .gantt-track { background:#f8f9fa; }
+.gantt-track .time-window-layer { opacity:.018; }
+.route-ribbon,.route-terminal { position:absolute; top:calc(var(--gantt-block-top) + var(--h-gantt-block)/2); transform:translateY(-50%); pointer-events:none; background:color-mix(in srgb,var(--driver) 75%,white); }
+.route-ribbon { height:8px; z-index:0; }
+.route-terminal { display:grid; place-items:center; width:var(--h-gantt-block); height:var(--h-gantt-block); border-radius:5px; color:white; box-shadow:inset 0 0 0 1px #0001; z-index:1; }
+.route-terminal.departure { transform:translate(-100%,-50%); }
 .gantt-block.late { border-color:#aa4900; background:#fff3dc; }
 .gantt-block.visit-selected,.gantt-block.drag-group { background:var(--driver); color:#131b20; }
 .driver-heading button { padding:0 3px; background:transparent; border:0; color:inherit; }
 @media(min-width:1500px) {
  .app-shell--fixed { font-size:18px; }
  .app-shell--fixed :is(.gantt-driver,.time-heading,.plan-tabs button,.map-search-box input,.rail-chip,.stop-details,.plan-footer) { font-size:16px; }
- .gantt-block strong { font-size:14px; }
+ .gantt-block strong { font-size:12px; }
 }
 .time-window-layer,.time-heading { overflow:hidden; }
 
@@ -409,3 +415,5 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .manage-body .roster td:last-child button { margin:2px; }
 @media(max-width:850px){ .map-split:has(.roster){grid-template-columns:1fr;} .map-split:has(.roster) > .map-half{display:none;} }
 .gantt-driver .route-lock { flex:0 0 18px; } .gantt-driver .route-lock[aria-pressed="true"] { color:var(--c-primary); }
+
+.gantt-block strong { font-weight:500; }

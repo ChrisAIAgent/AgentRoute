@@ -1,6 +1,6 @@
 import {forwardRef,memo,useCallback,useImperativeHandle,useMemo,useState,useEffect,useLayoutEffect,useRef,type MouseEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {AlertTriangle,Clock,Eye,EyeOff,Lock,Unlock,MoreHorizontal} from 'lucide-react';
+import {CarFront,Flag,AlertTriangle,Clock,Eye,EyeOff,Lock,Unlock,MoreHorizontal} from 'lucide-react';
 import type {Solution,Step,PlannedDriver} from '../types';
 import {hhmm} from '../lib/time';
 import {displayDistance} from '../lib/units';
@@ -234,18 +234,24 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
             const labels=placeLabels(legs,width);
             return legs.map(leg=><div key={leg.id} className="drive-segment" style={{left:leg.left,width:leg.length}}>{labels.has(leg.id)&&<small style={{left:labels.get(leg.id)!-leg.left}}>{leg.text}</small>}</div>);
           })()}</div>}
-          {d.steps.filter(s=>s.visit_id==null&&visible(((s.start_min??s.arrival_min)-start_min)*scale)).map(s=><span key={s.id} className="depot" style={{left:((s.start_min??s.arrival_min)-start_min)*scale}} title={`${s.stop_number}: ${hhmm(s.arrival_min)}`}>{s.stop_number}</span>)}
+          {d.steps.length>0&&(()=>{
+            const first=d.steps[0],last=d.steps[d.steps.length-1];
+            const departure=(first.arrival_min-start_min)*scale,arrival=(last.arrival_min-start_min)*scale;
+            return <>
+              <span className="route-ribbon" aria-hidden="true" style={{left:departure,width:Math.max(0,arrival-departure)}}/>
+              <span className="route-terminal departure" style={{left:departure}} title={`出发仓 · ${hhmm(first.arrival_min)}`}><CarFront size={17}/></span>
+              <span className="route-terminal arrival" style={{left:arrival}} title={`返回仓 · ${hhmm(last.arrival_min)}`}><Flag size={16} fill="currentColor"/></span>
+            </>;
+          })()}
           {blocks.filter(b=>visible(b.left,b.blockWidth)).map(({s,left,blockWidth,compact})=>{
             const digits=String(s.stop_number).length;
             const showNumber=blockWidth>=digits*7;
-            const showName=!compact&&blockWidth>=64;
             const visitWarnings=warningsByVisit.get(s.visit_id!)??[];
             const late=visitWarnings.some(w=>w.code==='LATE');
             const warning=visitWarnings.length>1?'multi':late?'late':visitWarnings.length?'other':null;
             const showWarning=warning!=null&&blockWidth>=24;
             return <DragVisit key={s.id} id={`gantt-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:d.id,visitId:s.visit_id!}} className={`gantt-block${compact?' compact':''}${late?' late':''}${showWarning?' has-warning':''}${s.visit_id===edgeBefore?' edge-before':''}${s.visit_id===edgeAfter?' edge-after':''}`} selected={selected.has(s.visit_id!)} inGroup={groupSet.has(s.visit_id!)} disabled={busy} onSelect={onSelect} attributes={{'data-step-id':s.id,'data-visit-id':s.visit_id,'data-arrival-min':s.arrival_min,'data-start-min':s.start_min,'data-finish-min':s.finish_min,'data-warning':warning??''}} style={{left,width:blockWidth,top:BLOCK_TOP,zIndex:z.get(s.id)}} title={`${s.visit?.name} · 到达 ${hhmm(s.arrival_min)} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 时间窗 ${s.visit?.tw_start==null?'不限':hhmm(s.visit.tw_start)}–${s.visit?.tw_end==null?'不限':hhmm(s.visit.tw_end)} · 货量 ${s.load} · 里程 ${displayDistance(s.distance_km??0,distanceUnit)}`}>
-              {showNumber&&<strong>{s.stop_number}{showName?` ${s.visit?.name}`:''}</strong>}
-              {showName&&<small>{hhmm(s.finish_min)} · {s.load}</small>}
+              {showNumber&&<strong>{s.stop_number}</strong>}
               {showWarning&&(warning==='late'?<Clock size={9} className="block-warning" aria-label="迟到"/>:<AlertTriangle size={9} className="block-warning" aria-label="告警"/>)}
             </DragVisit>;
           })}
