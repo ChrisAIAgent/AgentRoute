@@ -262,7 +262,13 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     onDragStart={e=>{startFrames();const id=Number(e.active.data.current?.visitId);setActiveId(id);setGroup(solution?dragGroup(solution,selected,id):[id]);setLanding(null);}}
     onDragMove={e=>{const m=candidate(e);setLanding(old=>JSON.stringify(old)===JSON.stringify(m)?old:m);}}
     onDragOver={e=>{if(e.over){const m=candidate(e as DragMoveEvent);setLanding(m);}else setLanding(null);}}
-    onDragCancel={()=>{stopFrames();clear();}} onDragEnd={e=>{stopFrames();const released=performance.now();const m=candidate(e);console.debug('dispatch-target',JSON.stringify({over:e.over?.id??null,group:m?.group??[],moves:m?.moves??[],changed:m?.changed??false}));clear();if(solution&&m?.changed)void plan.write('steps',m.moves).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>console.debug('dispatch-drop',JSON.stringify({stable_ms:performance.now()-released})))));}}>
+    onDragCancel={()=>{stopFrames();clear();}} onDragEnd={e=>{stopFrames();const released=performance.now();const m=candidate(e);console.debug('dispatch-target',JSON.stringify({over:e.over?.id??null,group:m?.group??[],moves:m?.moves??[],changed:m?.changed??false}));clear();if(solution&&m?.changed)void plan.write('steps',m.moves,false,()=>requestAnimationFrame(()=>{
+      if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+      for(const id of m.group){
+        const block=document.querySelector('.gantt-block[data-visit-id="'+id+'"],.rail-chip[data-visit-id="'+id+'"]');
+        block?.animate([{outline:'3px solid #176ad8',outlineOffset:'1px'},{outline:'0px solid transparent',outlineOffset:'0px'}],{duration:650});
+      }
+    })).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>console.debug('dispatch-drop',JSON.stringify({stable_ms:performance.now()-released})))));}}>
     <TimelineToolbar tabs={<div className="plan-tabs" role="tablist">{[['timeline','TIMELINE'],['dispatch','DISPATCH'],['matrix','矩阵（增强）']].map(([key,label])=><button role="tab" aria-selected={view===key} key={key} onClick={()=>setView(key)}>{label}</button>)}</div>}
       onExport={onExport} expanded={expanded} setExpanded={setExpanded} canUndo={solution?.can_undo} canRedo={solution?.can_redo} canRevert={solution?.can_revert} busy={busy} act={action=>void plan.write(action)}
       showDistance={showDistance} onShowDistance={setShowDistance}/>

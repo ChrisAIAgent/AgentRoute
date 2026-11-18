@@ -19,13 +19,13 @@ export function useSolution(project:Project,onError:(e:unknown)=>void){
     else if(mounted.current){current.current=null;setSolution(null);}
   },[project.id,accept]);
   useEffect(()=>{mounted.current=true;void reload().catch(onErrorRef.current).finally(()=>{if(mounted.current)setLoading(false);});return()=>{mounted.current=false;};},[reload]);
-  async function write(action:EditAction,payload?:EditPayload,optimize=false){
+  async function write(action:EditAction,payload?:EditPayload,optimize=false,onSaved?:()=>void){
     const s=current.current;if(!s||writing.current)return;
     writing.current=true;
     setBusy(true);setError('');
     try{
       const next=await api<Solution>(`/solutions/${s.id}/${action}`,action==='steps'?'PATCH':'POST',Array.isArray(payload)?{moves:payload,optimize}:payload,s.project_version);
-      if(mounted.current)accept(next); // Complete response; no second GET.
+      if(mounted.current){accept(next);onSaved?.();} // Complete response; no second GET.
     }catch(e){
       if(e instanceof ApiError&&e.status===409){
         setError('方案已被其他窗口修改');await reload();
