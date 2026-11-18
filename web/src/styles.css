@@ -395,3 +395,4 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
  .app-shell--fixed :is(.gantt-driver,.time-heading,.plan-tabs button,.map-search-box input,.rail-chip,.stop-details,.plan-footer) { font-size:16px; }
  .gantt-block strong { font-size:14px; }
 }
+.time-window-layer,.time-heading { overflow:hidden; }

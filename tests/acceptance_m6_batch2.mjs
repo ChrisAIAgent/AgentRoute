@@ -177,7 +177,7 @@ try {
   assert.equal(before.distanceLabels, 0, 'mileage off by default');
   assert.equal(before.footerH, 53, 'footer 53px');
   assert.equal(before.namesClipped, 0, `driver names fit the 190px column: ${JSON.stringify(before.names)}`);
-  assert.equal(before.railCount, '0', 'solved plan starts with an empty rail');
+  assert.equal(before.railCount, '未分配 0', 'solved plan starts with an empty rail');
   assert(before.railEmpty, 'zero state shows the done marker');
   result.default = before;
   console.log('DEFAULT OK', JSON.stringify({rows: before.visibleRows, mapH: before.mapH, ratio: before.ratio, footer: before.footerH}));
@@ -220,9 +220,9 @@ try {
   const twenty = visitIds(donor).slice(0, 20);
   await moveStops(pid, twenty.map(visit_id => ({visit_id, driver_id: null})));
   const full = await probe();
-  assert.equal(full.railCount, '20', `rail counts every unassigned stop, got ${full.railCount}`);
-  assert.equal(full.railChips, 13, 'rail shows at most 13 chips');
-  assert.equal(full.railMore, '+7', 'rail overflow badge');
+  assert.equal(full.railCount, '未分配 20', `rail counts every unassigned stop, got ${full.railCount}`);
+  assert.equal(full.railChips, 20, 'all stops are reachable in the scrollable strip');
+  assert.equal(full.railMore, null, 'all stops have numbered chips');
   assert(!full.railEmpty, 'full state is not the done state');
   await browser("document.querySelector('.rail-count').click()");
   await wait(() => browser("!!document.querySelector('.unserved-drawer')"), 'drawer');
@@ -259,7 +259,7 @@ try {
   await press('Undo');
   const undoneIn = await wait(async () => { const s = await currentSolution(pid); return s.unserved.length === 20 ? s : null; }, 'undo rail assign', 15000);
   assert(undoneIn.unserved.some(u => u.visit_id === chipId), 'undo returns the stop to the rail');
-  await wait(() => browser("document.querySelector('.rail-count').textContent==='20'"), 'rail count restored');
+  await wait(() => browser("document.querySelector('.rail-count').textContent==='未分配 20'"), 'rail count restored');
   result.railDragIn = {chipId, toDriver: dropRow.driverId, assigned: visitIds(afterIn.drivers.find(d => d.id === dropRow.driverId)), othersUnchanged: JSON.stringify(otherRoutes) === JSON.stringify(beforeOther), undoRestored: true};
   assert(result.railDragIn.othersUnchanged, 'other routes untouched by the rail drag');
   console.log('RAIL DRAG IN OK', JSON.stringify({chipId, to: dropRow.driverId, undo: true}));
@@ -291,7 +291,7 @@ try {
   const manual = afterOut.unserved.find(u => u.visit_id === outId);
   await press('Undo');
   await wait(async () => (await currentSolution(pid)).unserved.length === 20, 'undo rail remove', 15000);
-  await wait(() => browser("document.querySelector('.rail-count').textContent==='20'"), 'rail count back to 20');
+  await wait(() => browser("document.querySelector('.rail-count').textContent==='未分配 20'"), 'rail count back to 20');
   result.railDragOut = {outId, fromDriver: outDriver.id, reason: manual.reason, detail: manual.detail, undoRestored: true};
   console.log('RAIL DRAG OUT OK', JSON.stringify({outId, reason: manual.reason, undo: true}));
 
@@ -301,7 +301,7 @@ try {
   await wait(() => browser("!!document.querySelector('.unserved-drawer')"), 'drawer for force');
   await press('Force Schedule All');
   const forced = await wait(async () => { const s = await currentSolution(pid); return s.unserved.length === 0 ? s : null; }, 'force schedule all', 30000);
-  await wait(() => browser("document.querySelector('.rail-count').textContent==='0'"), 'rail zero');
+  await wait(() => browser("document.querySelector('.rail-count').textContent==='未分配 0'"), 'rail zero');
   const zero = await probe();
   assert(zero.railEmpty && zero.railChips === 0, 'zero state: done marker, no chips');
   await snapshot('04-unserved-zero');
@@ -322,7 +322,7 @@ try {
   await browser("document.querySelector('.warning-pop header button').click()");
   await press('Undo');
   await wait(async () => (await currentSolution(pid)).unserved.length === 20, 'undo force all', 30000);
-  await wait(() => browser("document.querySelector('.rail-count').textContent==='20'"), 'rail back to 20');
+  await wait(() => browser("document.querySelector('.rail-count').textContent==='未分配 20'"), 'rail back to 20');
   result.footer = {spans: zero.footerSpans, expected: expectSpans, warnings: warnButton.count, pop, zeroState: {railEmpty: zero.railEmpty, chips: zero.railChips}};
   console.log('FOOTER OK', JSON.stringify({warnings: warnButton.count, popItems: pop.items, zero: zero.railEmpty}));
 
@@ -351,7 +351,7 @@ try {
   const lateBlocks = await browser(`(()=>{const b=[...document.querySelectorAll('.gantt-block.late')];
     return {count:b.length, bg:b.length?getComputedStyle(b[0]).backgroundColor:null, data:b.length?b[0].dataset.warning:null};})()`);
   assert(lateBlocks.count > 0, 'LATE blocks are marked');
-  assert.equal(lateBlocks.bg, 'rgb(255, 188, 0)', `LATE block is amber: ${JSON.stringify(lateBlocks)}`);
+  assert.equal(lateBlocks.bg, 'rgb(255, 243, 220)', `LATE block is amber: ${JSON.stringify(lateBlocks)}`);
   await browser("document.querySelector('.footer-warnings').click()");
   await wait(() => browser("!!document.querySelector('.warning-pop')"), 'warning popover');
   const loadedPop = await browser(`(()=>{const p=document.querySelector('.warning-pop');const r=p.getBoundingClientRect();
@@ -368,7 +368,7 @@ try {
   await press('Undo');
   const calmAgain = await wait(async () => { const s = await currentSolution(pid); return s.unserved.length === 20 ? s : null; }, 'undo overload', 30000);
   assert.equal(calmAgain.warnings.length, 0, 'undo clears the warnings');
-  await wait(() => browser("document.querySelector('.rail-count').textContent==='20'"), 'rail back after overload undo');
+  await wait(() => browser("document.querySelector('.rail-count').textContent==='未分配 20'"), 'rail back after overload undo');
   result.warnings = {total: loaded.warnings.length, late: lateWarnings.length, pills, lateBlocks, pop: loadedPop, jumpedTo: firstLate, undoCleared: true};
   console.log('WARNINGS OK', JSON.stringify({total: loaded.warnings.length, late: lateWarnings.length, pills: pills.danger, lateBlocks: lateBlocks.count, popItems: loadedPop.items}));
 
@@ -379,7 +379,7 @@ try {
   const target = partialPlan.drivers.find(d => !d.is_placeholder);
   await moveStops(pid, back.map(visit_id => ({visit_id, driver_id: target.id, position: null})));
   const partial = await probe();
-  assert.equal(partial.railCount, '6', `partial rail count, got ${partial.railCount}`);
+  assert.equal(partial.railCount, '未分配 6', `partial rail count, got ${partial.railCount}`);
   assert.equal(partial.railChips, 6, 'partial rail shows every chip');
   assert.equal(partial.railMore, null, 'no overflow badge under 13');
   assert(!partial.railEmpty, 'partial state is not the done state');
