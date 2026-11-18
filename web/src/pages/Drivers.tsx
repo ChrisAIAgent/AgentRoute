@@ -2,7 +2,7 @@ import {useEffect, useState, type FormEvent} from 'react';
 import {api, listAll} from '../api';
 import {type Driver, type Project, hhmm} from '../types';
 
-export default function Drivers({project,onError}: {project:Project;onError:(error:unknown)=>void}) {
+export default function Drivers({project,onError,changed}: {project:Project;onError:(error:unknown)=>void;changed:()=>Promise<void>}) {
   const [items,setItems] = useState<Driver[]>([]);
   const [version,setVersion] = useState(project.version);
   const [editing,setEditing] = useState<Driver | null>(null);
@@ -17,6 +17,7 @@ export default function Drivers({project,onError}: {project:Project;onError:(err
       const result = await api<{items:Driver[];version:number}>(`/projects/${project.id}/drivers/lock`, 'POST', {locked,driver_ids:ids}, version);
       setItems(result.items);
       setVersion(result.version);
+      await changed();
     } catch(error) {
       onError(error);
     }
@@ -38,6 +39,7 @@ export default function Drivers({project,onError}: {project:Project;onError:(err
       setItems(items.map(item => item.id === editing.id ? result.item : item));
       setVersion(result.version);
       setEditing(null);
+      await changed();
     } catch(error) {
       onError(error);
     } finally {
@@ -46,12 +48,13 @@ export default function Drivers({project,onError}: {project:Project;onError:(err
   }
   return <>
     <div className="actions"><button onClick={() => void lock(true)}>全部锁定</button><button onClick={() => void lock(false)}>全部解锁</button></div>
-    <div className="table-scroll"><table><thead><tr>{['Driver','Person','Trip','Plate','Phone','Capacity','Shift Start','Shift End','Start Address','End Address','Speed km/h','Breaks','Locked',''].map(label => <th key={label}>{label}</th>)}</tr></thead>
+    <div className="table-scroll"><table><thead><tr>{['Driver','Shift Start','Shift End','Capacity','Locked','Person','Trip','Plate','Phone','Start Address','End Address','Speed km/h','Breaks',''].map(label => <th key={label}>{label}</th>)}</tr></thead>
       <tbody>{items.map(d => <tr key={d.id}>
-        <td>{d.name}</td><td>{d.person_key}</td><td>{d.trip_seq}</td><td>{d.plate}</td><td>{d.phone}</td><td>{d.capacity || '不限'}</td>
-        <td>{hhmm(d.shift_start)}</td><td>{hhmm(d.shift_end)}</td><td>{d.start_address}</td><td>{d.end_address || d.start_address}</td><td>{d.speed_kmh ?? 40}</td>
-        <td>{(typeof d.breaks === 'string' ? JSON.parse(d.breaks) : d.breaks ?? []).map((b:{start:number;end:number}) => `${hhmm(b.start)}–${hhmm(b.end)}`).join(', ')}</td>
+        <td>{d.name}</td><td>{hhmm(d.shift_start)}</td><td>{hhmm(d.shift_end)}</td><td>{d.capacity || '不限'}</td>
         <td><input aria-label={`锁定 ${d.name}`} type="checkbox" checked={Boolean(d.locked)} onChange={event => void lock(event.target.checked,[d.id])}/></td>
+        <td>{d.person_key}</td><td>{d.trip_seq}</td><td>{d.plate}</td><td>{d.phone}</td>
+        <td>{d.start_address}</td><td>{d.end_address || d.start_address}</td><td>{d.speed_kmh ?? 40}</td>
+        <td>{(typeof d.breaks === 'string' ? JSON.parse(d.breaks) : d.breaks ?? []).map((b:{start:number;end:number}) => `${hhmm(b.start)}–${hhmm(b.end)}`).join(', ')}</td>
         <td><button onClick={() => {setEditing(d);setRests(typeof d.breaks === 'string' ? JSON.parse(d.breaks) : d.breaks ?? []);}}>编辑</button></td>
       </tr>)}</tbody></table></div>
     <p>{items.length} 趟次</p>

@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { Upload as UploadIcon } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { Project } from './types';
 import PageLayout from './components/PageLayout';
@@ -10,24 +9,73 @@ import Upload from './pages/Upload';
 import Timeline from './pages/Timeline';
 import Settings from './pages/Settings';
 import Export from './pages/Export';
-import {useLanguage} from './hooks/useLanguage';
 import ViewState from './components/ViewState';
+import { hrefFor, isManagement, parseHash, projectList, sameRoute, type ProjectView, type Route } from './lib/route';
+
+const MANAGE_TITLE: Record<string, string> = {drivers: '司机班次', stops: '停点清单', upload: '导入数据'};
 
 export default function App(){
-  const [page,setPage]=useState('projects'),[project,setProject]=useState<Project|null>(null),[error,setError]=useState(''),[refreshKey,setRefreshKey]=useState(0);
-  async function refresh(){if(project)setProject(await api<Project>(`/projects/${project.id}`));}
+  const [route,setRoute]=useState<Route>(()=>parseHash(location.hash));
+  const routeRef=useRef(route);routeRef.current=route;
+  const [project,setProject]=useState<Project|null>(null),[error,setError]=useState(''),[refreshKey,setRefreshKey]=useState(0);
+  const [loadedId,setLoadedId]=useState<number|null>(null);
+  const [inputKey,setInputKey]=useState(0);
+
+  useEffect(()=>{
+    const sync=()=>setRoute(previous=>{const next=parseHash(location.hash);return sameRoute(previous,next)?previous:next;});
+    window.addEventListener('popstate',sync);window.addEventListener('hashchange',sync);
+    return()=>{window.removeEventListener('popstate',sync);window.removeEventListener('hashchange',sync);};
+  },[]);
+
+  const navigate=useCallback((view:ProjectView|'projects',replace=false)=>{
+    setError('');
+    const previous=routeRef.current;
+    const next:Route=view==='projects'?projectList:{project:previous.project!,view};
+    if(sameRoute(previous,next))return;
+    history[replace?'replaceState':'pushState'](null,'',hrefFor(next));
+    setRoute(next);
+  },[]);
+
+  useEffect(()=>{
+    if(route.project==null){setProject(null);setLoadedId(null);return;}
+    if(loadedId===route.project)return;
+    let active=true;
+    api<Project>(`/projects/${route.project}`).then(value=>{if(active){setProject(value);setLoadedId(value.id);}})
+      .catch(e=>{if(!active)return;setError(e instanceof Error?e.message:String(e));setProject(null);setLoadedId(null);history.replaceState(null,'',hrefFor(projectList));setRoute(projectList);});
+    return()=>{active=false;};
+  },[route.project,loadedId]);
+
+  const refresh=useCallback(async()=>{
+    if(route.project==null)return;
+    setProject(await api<Project>(`/projects/${route.project}`));
+  },[route.project]);
+
+  // The workbench stays mounted across management views, so an input edit has to push the plan
+  // to re-read: its If-Match version would otherwise be stale on the next drag.
+  const inputsChanged=useCallback(async()=>{await refresh();setInputKey(k=>k+1);},[refresh]);
+
   function onError(value:unknown){setError(value instanceof Error?value.message:String(value));if(value instanceof ApiError&&value.status===409&&['E_VERSION_CONFLICT','E_INPUT_CHANGED'].includes(value.code)){void refresh().catch(()=>{});setRefreshKey(k=>k+1);}}
-  function navigate(next:string){setError('');setPage(next);}
-  const translate=useLanguage();
-  const title=page==='export'?'Export':page==='settings'?'Settings':page==='projects'?'Projects':page==='upload'?'Upload':page==='drivers'?'Drivers':page==='timeline'?'Timeline':'Stops';
-  return <PageLayout page={page} project={page==='projects'?null:project} navigate={navigate} toolbar={<><h1>{translate(title)}</h1>{project&&page!=='projects'&&page!=='upload'&&<button onClick={()=>navigate('upload')}><UploadIcon size={16}/> Upload</button>}</>} subbar={page==='timeline'?null:page==='stops'?`Manage stops (${project?.visit_count??0})`:page==='drivers'?`Drivers (${project?.driver_count??0})`:title}>
+
+  const open=(p:Project,upload?:boolean)=>{
+    setProject(p);setLoadedId(p.id);setError('');
+    const next:Route={project:p.id,view:upload?'upload':'plan'};
+    history.pushState(null,'',hrefFor(next));setRoute(next);
+  };
+
+  const management=project&&isManagement(route.view as ProjectView)?route.view as ProjectView:null;
+  const manageNode=management==='drivers'?<Drivers project={project!} onError={onError} changed={inputsChanged}/>
+    :management==='stops'?<Stops key={project!.id} project={project!} changed={inputsChanged} onError={onError} onOptimize={()=>navigate('plan')}/>
+    :management==='upload'?<Upload key={project!.id} project={project!} onError={onError} complete={async kind=>{await inputsChanged();navigate(kind==='visits'?'stops':'drivers');}}/>
+    :null;
+
+  return <PageLayout view={route.view} project={project} navigate={navigate}>
     {error&&<ViewState kind="error" hint="请按提示检查数据或刷新后重试。若仍失败，可在设置下载诊断包。">{error}</ViewState>}
-    {page==='projects'&&<Projects refreshKey={refreshKey} onError={onError} open={(p,upload)=>{setProject(p);navigate(upload?'upload':'stops');}}/>}
-    {project&&page==='stops'&&<Stops key={project.id} project={project} changed={refresh} onError={onError} onOptimize={()=>navigate('timeline')}/>}
-    {project&&page==='drivers'&&<Drivers project={project} onError={onError}/>}
-    {project&&page==='upload'&&<Upload key={project.id} project={project} onError={onError} complete={async kind=>{await refresh();navigate(kind==='visits'?'stops':'drivers');}}/>}
-    {project&&page==='timeline'&&<Timeline key={project.id} project={project} changed={refresh} onError={onError} onExport={()=>navigate('export')}/>}
-    {project&&page==='settings'&&<Settings project={project} changed={refresh} onError={onError}/>}
-    {project&&page==='export'&&<Export project={project} onError={onError}/>}
+    {route.project==null&&<Projects refreshKey={refreshKey} onError={onError} open={open}/>}
+    {project&&route.project!=null&&route.view!=='export'&&route.view!=='settings'&&
+      <Timeline key={project.id} project={project} changed={refresh} inputKey={inputKey} onError={onError} onExport={()=>navigate('export')}
+        manage={manageNode} manageTitle={MANAGE_TITLE[management??'']??''} onBack={()=>navigate('plan')}/>}
+    {project&&route.view==='settings'&&<Settings project={project} changed={refresh} onError={onError}/>}
+    {project&&route.view==='export'&&<Export project={project} onError={onError}/>}
+    {route.project!=null&&!project&&!error&&<ViewState kind="loading">加载项目…</ViewState>}
   </PageLayout>;
 }

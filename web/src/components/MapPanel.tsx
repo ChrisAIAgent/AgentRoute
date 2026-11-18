@@ -1,8 +1,14 @@
-import {memo, useEffect, useRef, useState, type ReactNode} from 'react';
+import {forwardRef, memo, useEffect, useImperativeHandle, useRef, useState} from 'react';
 import {MapAdapter, type StopMarker, type RouteLine} from '../lib/map';
 import {isStopVisible, type Hidden} from '../lib/visibility';
+import {readScene, saveScene} from '../lib/scene';
 import type {Project, Solution} from '../types';
 import type {Move} from '../lib/drag';
+
+export interface MapHandle {
+  locateStop: (visitId: number) => void;
+  locateRoute: (driverId: number) => void;
+}
 
 interface Props {
   project: Project;
@@ -13,14 +19,13 @@ interface Props {
   write: (action: 'steps', moves: Move[], optimize?:boolean) => Promise<void>;
   onStopClick: (id:number)=>void;
   onRendered: (solutionId:number)=>void;
-  details?: ReactNode;
   onDelete: (ids: number[]) => Promise<void>;
   drawing: boolean;
   onDrawingChange: (value:boolean)=>void;
   hidden: Hidden;
 }
 
-export default memo(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, details, drawing, onDrawingChange, hidden}: Props) {
+export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden}: Props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const adapter = useRef<MapAdapter>();
   const callback = useRef(onSelect);
@@ -29,6 +34,8 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
   markerCallback.current = onStopClick;
   const drawingCallback = useRef(onDrawingChange);
   drawingCallback.current = onDrawingChange;
+  const solutionRef = useRef(solution);
+  solutionRef.current = solution;
   const fitted = useRef(false);
   const [shape, setShape] = useState(0);
   const [driver, setDriver] = useState('');
@@ -40,12 +47,28 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
   const missing = visits.filter(v => v.lat == null || v.lng == null);
   const missingSelected = missing.filter(v => selected.has(v.id)).length;
 
+  useImperativeHandle(ref, () => ({
+    locateStop(visitId) {
+      const visit = [...solutionRef.current.drivers.flatMap(d => d.steps.map(s => s.visit)), ...solutionRef.current.unserved.map(u => u.visit)].find(v => v?.id === visitId);
+      if (visit?.lat != null && visit.lng != null) adapter.current?.panTo({lat: visit.lat, lng: visit.lng});
+    },
+    locateRoute(driverId) {
+      const driver = solutionRef.current.drivers.find(d => d.id === driverId);
+      if (!driver) return;
+      const points = driver.steps.flatMap(s => s.visit?.lat != null && s.visit.lng != null ? [{lat: s.visit.lat, lng: s.visit.lng}] : []);
+      const depot = {lat: driver.start_lat ?? project.depot_lat ?? 45.40021, lng: driver.start_lng ?? project.depot_lng ?? -73.51757};
+      adapter.current?.fitPoints([depot, ...points]);
+    },
+  }), [project.depot_lat, project.depot_lng]);
+
   useEffect(() => {
     const settings = JSON.parse(project.settings || '{}');
-    const map = new MapAdapter((ids, mode) => callback.current(ids, mode), {url:settings.map_provider === 'custom' ? settings.tile_url : undefined, attribution:settings.tile_attribution}, id=>markerCallback.current(id), {onDrawingEnd:()=>drawingCallback.current(false), onShape:setShape});
-    fitted.current = false;
+    const map = new MapAdapter((ids, mode) => callback.current(ids, mode), {url:settings.map_provider === 'custom' ? settings.tile_url : undefined, attribution:settings.tile_attribution}, id=>markerCallback.current(id), {onDrawingEnd:()=>drawingCallback.current(false), onShape:setShape, onView:view=>saveScene(project.id, {view:{lat:view.center.lat, lng:view.center.lng, zoom:view.zoom}})});
+    const saved = readScene(project.id).view;
+    fitted.current = saved != null;
     adapter.current = map;
-    map.mount(host.current!, {lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757}, 10);
+    map.mount(host.current!, saved ? {lat: saved.lat, lng: saved.lng} : {lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757}, saved?.zoom ?? 10);
+    if (saved) map.restoreView({center: {lat: saved.lat, lng: saved.lng}, zoom: saved.zoom});
     return () => map.destroy();
   }, [project.id, project.settings]);
 
@@ -94,7 +117,7 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
     return () => cancelAnimationFrame(frame);
   }, [drawing, project.id, project.settings]);
 
-  return <div className={`map-panel${details?' has-stop-details':''}`}>
+  return <div className="map-panel">
     <div ref={host} className="map-canvas" aria-label="配送地图"/>
     <div className="map-tools">
       <button aria-pressed={drawing} onClick={() => onDrawingChange(!drawing)}>{drawing ? '停止圈选' : '圈选'}</button>
@@ -117,11 +140,10 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
       <button onClick={() => onSelect([], 'replace')}>清空选择</button>
       <small>{reason || (!driver ? '选择改派司机' : '')}</small>
     </div>
-    {details}
     {deleting && <div className="modal-backdrop"><div className="modal" role="dialog" aria-label="删除停点确认">
       <p>删除 {selected.size} 个停点，不可撤销。</p>
       <button onClick={() => {setDeleting(false); void onDelete([...selected]);}}>确认删除</button>
       <button onClick={() => setDeleting(false)}>取消</button>
     </div></div>}
   </div>;
-});
+}));

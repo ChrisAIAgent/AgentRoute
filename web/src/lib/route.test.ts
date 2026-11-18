@@ -1,0 +1,29 @@
+import {describe, it, expect} from 'vitest';
+import {parseHash, hrefFor, sameRoute, isManagement, projectList} from './route';
+
+describe('project routes are deep-linkable', () => {
+  it('opens a project on the plan by default', () => {
+    expect(parseHash('#/p/12')).toEqual({project: 12, view: 'plan'});
+    expect(parseHash('#/p/12/plan')).toEqual({project: 12, view: 'plan'});
+    expect(parseHash('#/p/12/drivers')).toEqual({project: 12, view: 'drivers'});
+  });
+  it('falls back to the project list for unknown or malformed hashes', () => {
+    for (const hash of ['', '#', '#/projects', '#/p/0/plan', '#/p/abc/plan', '#/p/12/unknown']) {
+      const route = parseHash(hash);
+      if (hash === '#/p/12/unknown') expect(route).toEqual({project: 12, view: 'plan'});
+      else expect(route).toEqual(projectList);
+    }
+  });
+  it('round-trips every view', () => {
+    for (const view of ['plan', 'drivers', 'stops', 'upload', 'export', 'settings'] as const) {
+      expect(parseHash(hrefFor({project: 7, view}))).toEqual({project: 7, view});
+    }
+    expect(hrefFor(projectList)).toBe('#/projects');
+  });
+  it('separates projects and identifies management views', () => {
+    expect(sameRoute({project: 1, view: 'plan'}, {project: 2, view: 'plan'})).toBe(false);
+    expect(sameRoute({project: 1, view: 'plan'}, {project: 1, view: 'plan'})).toBe(true);
+    expect(['drivers', 'stops', 'upload'].every(v => isManagement(v as never))).toBe(true);
+    expect(['plan', 'export', 'settings'].some(v => isManagement(v as never))).toBe(false);
+  });
+});

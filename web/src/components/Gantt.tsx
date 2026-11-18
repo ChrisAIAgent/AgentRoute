@@ -1,4 +1,4 @@
-import {memo,useMemo,useState,useEffect,useRef,type MouseEvent} from 'react';
+import {forwardRef,memo,useCallback,useImperativeHandle,useMemo,useState,useEffect,useLayoutEffect,useRef,type MouseEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {AlertTriangle,Clock,Eye,EyeOff,Lock} from 'lucide-react';
 import type {Solution,Step,PlannedDriver} from '../types';
@@ -7,11 +7,18 @@ import {displayDistance} from '../lib/units';
 import {cssPx} from '../lib/tokens';
 import {placeLabels,type Leg} from '../lib/labels';
 import {isEmptyDriver,visibleDriverRows} from '../lib/visibility';
+import {readScene,saveScene} from '../lib/scene';
 import {useHorizontalViewport} from '../hooks/useHorizontalViewport';
 import {DragVisit,DropZone} from './DragParts';
 
 const DRIVER_COL=cssPx('--w-driver-col',190), MIN_WIDTH=cssPx('--w-block-min',5), BLOCK_TOP=cssPx('--gantt-block-top',9);
+const HEADER_H=cssPx('--h-gantt-header',28), ROW_H=cssPx('--h-gantt-row',45);
 const MIN_SCALE=0.8, MAX_SCALE=4;
+
+export interface GanttHandle {
+  scrollToVisit: (visitId:number)=>void;
+  scrollToDriver: (driverId:number)=>void;
+}
 
 type ClusterState={x:number;y:number;items:Step[];driverId:number;driverName:string;colorClass:string};
 
@@ -39,11 +46,11 @@ function ClusterPopover({state,busy,onSelect,onClose}:{state:ClusterState;busy:b
 }
 
 interface Props {
-  solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number)=>void;busy:boolean;distanceUnit?:string;
-  showDistance?:boolean;hideEmpty?:boolean;hiddenDrivers?:Set<number>;onToggleDriver?:(id:number)=>void;
+  projectId:number;solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number)=>void;busy:boolean;distanceUnit?:string;
+  showDistance?:boolean;hideEmpty?:boolean;hiddenDrivers?:Set<number>;onToggleDriver?:(id:number)=>void;suspended?:boolean;
 }
 
-export default memo(function Gantt({solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver}:Props) {
+export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,suspended=false}:Props,ref) {
   const {start_min,end_min,ticks}=solution.timeline;
   const span=Math.max(1,end_min-start_min);
   const viewport=useHorizontalViewport();
@@ -55,7 +62,7 @@ export default memo(function Gantt({solution,expanded,selected,onSelect,busy,dis
   const labelStep=[30,60,120,180,240,360].find(s=>s*scale>=38)??360;
   const lower=Math.max(0,viewport.left-viewport.width*1.2),upper=viewport.left+viewport.width*2.2;
   const [cluster,setCluster]=useState<ClusterState|null>(null);
-  useEffect(()=>{setCluster(null);},[solution]);
+  useEffect(()=>{setCluster(null);},[solution,suspended]);
   const layouts=useMemo(()=>solution.drivers.map((d,i)=>{
     const blocks=d.steps.filter(s=>s.visit_id!=null).map(s=>{
       const left=((s.start_min??s.arrival_min)-start_min)*scale;
@@ -91,7 +98,40 @@ export default memo(function Gantt({solution,expanded,selected,onSelect,busy,dis
     const r=e.currentTarget.getBoundingClientRect();
     setCluster({x:r.left,y:r.bottom+2,items,driverId:d.id,driverName:d.name,colorClass});
   };
-  return <div ref={viewport.ref} className={`gantt-scroll ${expanded?'expanded':''}`}><div className="gantt" style={{width:DRIVER_COL+width}}>
+  const host=useRef<HTMLDivElement|null>(null);
+  const attach=useCallback((node:HTMLDivElement|null)=>{host.current=node;(viewport.ref as {current:HTMLDivElement|null}).current=node;},[viewport.ref]);
+  // The scene owns the scroll position: a plain return from a management view must not reframe the gantt.
+  useLayoutEffect(()=>{
+    const el=host.current;if(!el)return;
+    const saved=readScene(projectId).gantt;
+    el.scrollTop=saved.top;el.scrollLeft=saved.left;
+  },[projectId]);
+  useEffect(()=>{
+    const el=host.current;if(!el)return;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    let last={top:el.scrollTop,left:el.scrollLeft};
+    const record=()=>{last={top:el.scrollTop,left:el.scrollLeft};clearTimeout(timer);timer=setTimeout(()=>saveScene(projectId,{gantt:last}),150);};
+    el.addEventListener('scroll',record,{passive:true});
+    // Unmounting (export / settings) must not drop the last scroll frame still waiting on the debounce.
+    return()=>{clearTimeout(timer);el.removeEventListener('scroll',record);saveScene(projectId,{gantt:last});};
+  },[projectId]);
+  const rowIndex=useCallback((driverId:number)=>rows.findIndex(r=>r.d.id===driverId),[rows]);
+  useImperativeHandle(ref,()=>({
+    scrollToVisit(visitId){
+      const el=host.current;if(!el)return;
+      const layout=rows.find(r=>r.d.steps.some(s=>s.visit_id===visitId));
+      if(!layout)return;
+      const step=layout.d.steps.find(s=>s.visit_id===visitId)!;
+      const left=((step.start_min??step.arrival_min)-start_min)*scale;
+      el.scrollLeft=Math.max(0,left-(el.clientWidth-DRIVER_COL)/2);
+      el.scrollTop=Math.max(0,HEADER_H+rowIndex(layout.d.id)*ROW_H-(el.clientHeight-ROW_H)/2);
+    },
+    scrollToDriver(driverId){
+      const el=host.current,index=rowIndex(driverId);if(!el||index<0)return;
+      el.scrollTop=Math.max(0,HEADER_H+index*ROW_H-(el.clientHeight-ROW_H)/2);
+    },
+  }),[rows,rowIndex,scale,start_min]);
+  return <div ref={attach} className={`gantt-scroll ${expanded?'expanded':''}`}><div className="gantt" style={{width:DRIVER_COL+width}}>
     <div className="gantt-axis"><div className="driver-heading">Driver · Capacity · Time</div><div className="time-heading" style={{width}}>{ticks.filter(t=>t%labelStep===0&&visible((t-start_min)*scale)).map(t=><span key={t} className={t%60===0?'hour':''} style={{left:(t-start_min)*scale}}>{hhmm(t)}</span>)}</div></div>
     {rows.map(({d,blocks,clusters,z,colorClass})=>{
       const over=solution.warnings.some(w=>w.code==='OVER_CAPACITY'&&w.driver_id===d.id);
@@ -150,4 +190,4 @@ export default memo(function Gantt({solution,expanded,selected,onSelect,busy,dis
   </div>
   {cluster&&<ClusterPopover state={cluster} busy={busy} onSelect={onSelect} onClose={()=>setCluster(null)}/>}
   </div>;
-});
+}));

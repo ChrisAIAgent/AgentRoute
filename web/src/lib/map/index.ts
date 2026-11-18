@@ -15,9 +15,15 @@ export interface RouteLine {
   color: string;
 }
 
+export interface MapView {
+  center: GeoPoint;
+  zoom: number;
+}
+
 export interface MapHooks {
   onDrawingEnd?: () => void;
   onShape?: (vertices: number) => void;
+  onView?: (view: MapView) => void;
 }
 
 const CLOSE_RADIUS = 10;
@@ -49,8 +55,14 @@ export class MapAdapter {
       attribution: this.tiles.attribution || env.VITE_TILE_ATTRIBUTION || '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(this.map);
-    this.resize = new ResizeObserver(() => this.map?.invalidateSize({pan: false}));
+    // pan:true keeps the geographic centre; the default top-left anchor would drift the saved
+    // scene every time the split, the lasso or the window changes the canvas height.
+    this.resize = new ResizeObserver(() => this.map?.invalidateSize({pan: true}));
     this.resize.observe(el);
+    this.map.on('moveend', () => {
+      const centre = this.map!.getCenter();
+      this.hooks.onView?.({center: {lat: centre.lat, lng: centre.lng}, zoom: this.map!.getZoom()});
+    });
     // docs/11 §8.1: in draw mode a left-button drag pans the map, a click drops one vertex.
     // Leaflet dragging therefore stays enabled; only the click/drag discrimination lives here.
     let pressing = false;
@@ -241,6 +253,32 @@ export class MapAdapter {
   /** Reframe only while the dispatcher has not steered the map themselves (e.g. the lasso expands the canvas). */
   fitIfPristine(): void {
     if (this.pristine) this.fit();
+  }
+
+  getView(): MapView | null {
+    if (!this.map) return null;
+    const centre = this.map.getCenter();
+    return {center: {lat: centre.lat, lng: centre.lng}, zoom: this.map.getZoom()};
+  }
+
+  /** Restoring a saved scene counts as the dispatcher's own framing: automatic fit stays off. */
+  restoreView(view: MapView): void {
+    this.map?.setView([view.center.lat, view.center.lng], view.zoom, {animate: false});
+    this.pristine = false;
+  }
+
+  /** Explicit "locate stop" / "view route" only — never called by selection alone. */
+  panTo(point: GeoPoint): void {
+    if (!this.map) return;
+    this.pristine = false;
+    this.map.setView([point.lat, point.lng], Math.max(this.map.getZoom(), 15), {animate: false});
+  }
+
+  fitPoints(points: GeoPoint[]): void {
+    if (!this.map || !points.length) return;
+    this.pristine = false;
+    this.map.invalidateSize({pan: false});
+    this.map.fitBounds(L.latLngBounds(points.map(p => [p.lat, p.lng] as L.LatLngTuple)), {padding: [24, 24], maxZoom: 15});
   }
 
   destroy(): void {

@@ -1,13 +1,14 @@
 import {useState} from 'react';
-import {Eye,EyeOff} from 'lucide-react';
+import {Crosshair,Eye,EyeOff,Route} from 'lucide-react';
 import type {PlannedDriver,Visit} from '../types';
 import {duration,hhmm} from '../lib/time';
 import {displayDistance} from '../lib/units';
 
-export default function StopDetails({visit,owner,sequence,drivers,busy,onClose,onEdit,onAssign,hidden=false,onToggleHidden,distanceKm,distanceUnit='km'}: {
+export default function StopDetails({visit,owner,sequence,drivers,busy,onClose,onEdit,onAssign,hidden=false,onToggleHidden,distanceKm,distanceUnit='km',onLocate,onLocateRoute}: {
   visit:Visit;owner?:PlannedDriver;sequence?:number;drivers:PlannedDriver[];busy:boolean;
   onClose:()=>void;onEdit:()=>void;onAssign:(driverId:number|null)=>void;
   hidden?:boolean;onToggleHidden?:()=>void;distanceKm?:number|null;distanceUnit?:string;
+  onLocate?:()=>void;onLocateRoute?:()=>void;
 }){
   const [target,setTarget]=useState('');
   return <aside className="stop-details" aria-label="停点详情">
@@ -24,6 +25,8 @@ export default function StopDetails({visit,owner,sequence,drivers,busy,onClose,o
     </dl>
     <div className="stop-details-actions">
       <button disabled={busy} onClick={onEdit}>编辑</button>
+      <button title="仅在点击时移动地图与甘特；普通选中不会改变视野" onClick={()=>onLocate?.()}><Crosshair size={13}/> 定位停点</button>
+      <button disabled={!owner} title="把地图框到该司机的整条路线" onClick={()=>onLocateRoute?.()}><Route size={13}/> 查看路线</button>
       <select aria-label="详情改派司机" value={target} disabled={busy} onChange={e=>setTarget(e.target.value)}>
         <option value="">选择司机</option>{drivers.filter(d=>d.id!==owner?.id).map(d=><option value={d.id} key={d.id}>{d.name}</option>)}
       </select>

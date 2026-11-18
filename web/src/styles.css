@@ -13,14 +13,17 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--c-pri
 label { display: inline-flex; align-items: center; gap: var(--sp-2); }
 h1 { margin: 0; font-size: var(--fs-20); }
 h2 { font-size: var(--fs-16); }
-.navigation { height: var(--h-topbar); display: flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-5); color: var(--c-bg-surface); background: var(--c-text); }
-.navigation strong { margin-right: var(--sp-5); }
-.navigation button { border: none; background: none; color: var(--c-bg-surface); }
+.navigation { height: var(--h-topbar); display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-4); color: var(--c-bg-surface); background: var(--c-text); overflow: hidden; }
+.navigation>strong { flex: 0 0 auto; margin-right: var(--sp-3); }
+.navigation button { flex: 0 0 auto; border: none; background: none; color: var(--c-bg-surface); padding: 6px 10px; }
 .navigation button.active { background: var(--c-text-secondary); }
 .navigation button:disabled { color: var(--c-text-muted); }
-.top-bar { height: 48px; display: flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-5); background: var(--c-bg-surface); border-bottom: 1px solid var(--c-border); }
-.project-label { margin-left: auto; color: var(--c-text-secondary); }
-.sub-bar { height: 32px; display: flex; align-items: center; padding: 0 var(--sp-5); color: var(--c-text-secondary); border-bottom: 1px solid var(--c-border); background: var(--c-bg-subtle); }
+/* One bar carries nav + project identity; the old duplicate title row is gone. */
+.project-meta { margin-left: auto; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-12); white-space: nowrap; overflow: hidden; }
+.project-meta strong { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.project-meta span { flex: 0 0 auto; color: var(--c-unserved-soft); font-variant-numeric: tabular-nums; }
+.nav-upload { margin-left: var(--sp-2); }
+@media (max-width: 1000px) { .navigation .nav-label { display: none; } .navigation button { padding: 6px 8px; } }
 .content { padding: var(--sp-5); }
 .actions, .pagination { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-4); }
 .pagination { margin-top: var(--sp-4); }
@@ -120,7 +123,9 @@ progress { accent-color: var(--c-primary); }
 .matrix-cell { position:absolute; width:32px; height:35px; border-right:1px solid var(--c-border); display:grid; place-items:center; font-size:12px; }
 .matrix-cell span { width:100%; height:100%; }
 .matrix-cell.assigned { background:var(--driver); color:white; }
-.map-split { flex:1; display:flex; flex-direction:column; min-height:0; }
+.map-split { flex:1; display:flex; flex-direction:column; min-height:0; position:relative; --details-w:0px; }
+/* The stop card spans the whole workbench, so a 147px map still shows notes and every action. */
+.map-split.has-details { --details-w:min(320px,42%); }
 .map-half { flex:0 0 var(--map-ratio); min-height:0; }
 .timeline-half { position:relative; flex:1; display:flex; flex-direction:row; overflow:hidden; min-height:0; }
 .timeline-half .gantt-scroll { flex:1; max-height:none; height:auto; min-height:0; }
@@ -138,7 +143,7 @@ progress { accent-color: var(--c-primary); }
 .map-panel { position:relative; height:100%; min-height:180px; }
 .map-canvas { height:100%; background:#edf0ec; }
 .map-tools { position:absolute; left:55px; top:10px; z-index:500; pointer-events:none; }
-.map-selection-panel { position:absolute; left:10px; right:10px; bottom:22px; z-index:500; padding:4px 8px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; background:var(--c-bg-surface); border:1px solid var(--c-border); border-radius:var(--r-sm); box-shadow:var(--shadow-1); font-size:var(--fs-label); }
+.map-selection-panel { position:absolute; left:10px; right:calc(var(--details-w) + 10px); bottom:22px; z-index:500; padding:4px 8px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; background:var(--c-bg-surface); border:1px solid var(--c-border); border-radius:var(--r-sm); box-shadow:var(--shadow-1); font-size:var(--fs-label); }
 .map-selection-panel strong { font-size:var(--fs-label); white-space:nowrap; }
 .map-selection-panel span { white-space:nowrap; color:var(--c-text-secondary); }
 .map-selection-panel select { height:22px; padding:0 4px; font-size:var(--fs-label); }
@@ -163,29 +168,58 @@ progress { accent-color: var(--c-primary); }
 .capacity-values{font-size:12px;margin:4px 0}
 .dispatch-table{padding:16px;overflow:auto;background:white}
 .export-page{padding:24px;background:white}
+.export-version{margin:0 0 var(--sp-3);font-size:var(--fs-12);color:var(--c-text-secondary);font-variant-numeric:tabular-nums}
 .download-link{padding:9px 16px;border:1px solid #b7c2c6;border-radius:4px;color:#26383e;text-decoration:none}
 
 .map-panel { isolation:isolate; }
 .map-panel>.modal-backdrop { z-index:550; }
-.map-panel.has-stop-details .map-selection-panel { right:330px; }
-.stop-details { position:absolute; inset:0 0 0 auto; width:min(320px,75%); z-index:510; box-sizing:border-box; display:flex; flex-direction:column; background:white; box-shadow:var(--shadow-2); overflow:auto; pointer-events:auto; }
-.stop-details header { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid #e0e4e9; }
+.stop-details { position:absolute; inset:0 0 0 auto; width:var(--details-w); z-index:40; box-sizing:border-box; display:flex; flex-direction:column; background:white; border-left:1px solid var(--c-border-strong); box-shadow:var(--shadow-2); overflow:auto; pointer-events:auto; }
+.stop-details header { position:sticky; top:0; z-index:1; background:white; display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 14px; border-bottom:1px solid #e0e4e9; }
 .stop-details header strong { overflow-wrap:anywhere; }
-.stop-details dl { display:grid; grid-template-columns:max-content 1fr; gap:10px 12px; padding:6px 14px; }
+.stop-details dl { display:grid; grid-template-columns:max-content 1fr; gap:8px 12px; padding:6px 14px; }
 .stop-details dt { color:#54616c; }
 .stop-details dd { margin:0; overflow-wrap:anywhere; }
-.stop-details-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:auto; padding:10px 14px; }
+/* Name and every action stay pinned while the fields scroll, so a short workbench never hides a control. */
+.stop-details-actions { position:sticky; bottom:0; background:white; display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:auto; padding:8px 14px; border-top:1px solid var(--c-border); }
+.stop-details::-webkit-scrollbar { width:10px; }
+.stop-details::-webkit-scrollbar-track { background:var(--c-bg-subtle); }
+.stop-details::-webkit-scrollbar-thumb { background:var(--c-border-strong); border-radius:5px; border:2px solid var(--c-bg-subtle); }
+.stop-details::-webkit-scrollbar-thumb:hover { background:var(--c-text-muted); }
 .local-optimize>label { display:flex; align-items:center; gap:6px; margin:6px 0; }
 /* Gate 5 diagnostic isolation; inert unless the body class is set (CDP/?diag). Formal runs keep full UI. */
 body.diag-hide-gantt .timeline-half { visibility:hidden; }
 body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 
+/* ===== 统一工作台：管理视图占用工作区下半部，地图与甘特保持挂载 ===== */
+/* Before the first solve there is no map to keep, so the management view takes the whole content area. */
+.manage-solo { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; }
+.manage-solo .manage-panel { --details-w:0px; }
+.manage-panel { position:absolute; inset:0 var(--details-w) 0 0; z-index:30; display:flex; flex-direction:column; min-height:0; background:var(--c-bg-surface); border:1px solid var(--c-border); }
+.manage-panel>header { flex:0 0 auto; height:32px; display:flex; align-items:center; justify-content:space-between; gap:var(--sp-3); padding:0 var(--sp-3); border-bottom:1px solid var(--c-border); background:var(--c-bg-subtle); font-size:var(--fs-13); }
+.manage-back { padding:3px 10px; font-size:var(--fs-12); }
+.manage-body { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; padding:8px; }
+.manage-body .table-scroll { flex:1 1 auto; min-height:120px; max-height:none; }
+/* Content-sized columns keep an address on two lines instead of six, so shifts fit the half-height panel. */
+.manage-body .table-scroll table { width:max-content; min-width:100%; }
+.manage-body .table-scroll th,.manage-body .table-scroll td { padding:6px 10px; }
+/* The full-page table forces 100px per column and 280px on the second one; in the half-height
+   panel that pushes the shift times past the right edge, so columns size to their content here. */
+.manage-body .table-scroll td,.manage-body .table-scroll td:nth-child(2) { min-width:0; }
+.manage-body .actions,.manage-body .pagination { flex:0 0 auto; margin-bottom:6px; }
+.manage-body .actions button { padding:4px 10px; font-size:var(--fs-12); }
+.manage-body>p { flex:0 0 auto; margin:6px 0 0; font-size:var(--fs-12); color:var(--c-text-secondary); }
+.manage-body .pagination { margin-top:6px; margin-bottom:0; }
+.manage-body::-webkit-scrollbar,.manage-body .table-scroll::-webkit-scrollbar { width:10px; height:10px; }
+.manage-body::-webkit-scrollbar-track,.manage-body .table-scroll::-webkit-scrollbar-track { background:var(--c-bg-subtle); }
+.manage-body::-webkit-scrollbar-thumb,.manage-body .table-scroll::-webkit-scrollbar-thumb { background:var(--c-border-strong); border-radius:5px; border:2px solid var(--c-bg-subtle); }
+.manage-body::-webkit-scrollbar-thumb:hover,.manage-body .table-scroll::-webkit-scrollbar-thumb:hover { background:var(--c-text-muted); }
+
 /* ===== M6-01 固定工作台视口（仅 timeline 页，其余页面保持整页滚动）===== */
 .app-shell--fixed { height:100vh; display:flex; flex-direction:column; overflow:hidden; }
 .app-shell--fixed>main { flex:1; min-height:0; display:flex; flex-direction:column; }
-.app-shell--fixed .navigation, .app-shell--fixed .top-bar { flex:0 0 auto; }
+.app-shell--fixed .navigation { flex:0 0 auto; }
 .app-shell--fixed .content { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; padding:6px 10px; }
-.app-shell--fixed .content>.dispatch-table, .app-shell--fixed .content>.dispatch-matrix { flex:1; min-height:0; overflow:auto; }
+.app-shell--fixed .content>.dispatch-table, .app-shell--fixed .content>.dispatch-matrix, .app-shell--fixed .content>.settings-form, .app-shell--fixed .content>.export-page { flex:1; min-height:0; overflow:auto; }
 .app-shell--fixed .content>[role=status], .app-shell--fixed .content>.inline-error, .app-shell--fixed .content>.view-state { flex:0 0 auto; }
 .app-shell--fixed .map-panel { min-height:120px; }
 /* 顶部 chrome 收敛到 token：toolbar 38 / footer 53，其余高度全部让给地图与甘特。 */
@@ -230,7 +264,7 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .rail-more { flex:0 0 auto; width:21px; height:16px; padding:0; border:0; border-radius:var(--r-sm); background:var(--c-border); color:var(--c-text); font-size:8px; font-weight:var(--fw-bold); }
 .rail-more:hover { background:var(--c-primary); color:var(--c-bg-surface); }
 .rail-done { flex:0 0 auto; color:var(--c-success); font-size:var(--fs-12); }
-.unserved-drawer { position:absolute; inset:0 0 0 auto; z-index:20; width:min(var(--w-drawer),80%); display:flex; flex-direction:column; background:var(--c-bg-surface); border-left:1px solid var(--c-border-strong); box-shadow:var(--shadow-2); }
+.unserved-drawer { position:absolute; inset:0 var(--details-w) 0 auto; z-index:20; width:min(var(--w-drawer),80%); display:flex; flex-direction:column; background:var(--c-bg-surface); border-left:1px solid var(--c-border-strong); box-shadow:var(--shadow-2); }
 .unserved-drawer header { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--c-border); }
 .unserved-drawer header strong { font-size:var(--fs-13); }
 .unserved-drawer header button { padding:0 4px; border:0; background:none; color:var(--c-text-secondary); font-size:16px; line-height:1; }
@@ -248,9 +282,9 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 
 /* ===== M6-07 底栏：汇总指标 + 视图开关 + 主动作，恒为 53px，不再单独占告警横条 ===== */
 .plan-footer { position:relative; flex:0 0 auto; height:var(--h-footer); display:flex; align-items:center; gap:var(--sp-3); padding:0 var(--sp-2); background:var(--c-bg-surface); border:1px solid var(--c-border); }
-.footer-metrics { flex:1 1 auto; min-width:0; align-self:stretch; display:flex; align-items:center; gap:var(--sp-2); font-size:var(--fs-12); color:var(--c-text-secondary); font-variant-numeric:tabular-nums; }
+.footer-metrics { flex:1 1 auto; min-width:0; align-self:stretch; display:flex; align-items:center; gap:var(--sp-1); font-size:var(--fs-12); color:var(--c-text-secondary); font-variant-numeric:tabular-nums; }
 .footer-metrics>span:not(.footer-warning-wrap) { flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.footer-metrics>span+span::before { content:'·'; margin-right:var(--sp-2); color:var(--c-border-strong); }
+.footer-metrics>span+span::before { content:'·'; margin-right:var(--sp-1); color:var(--c-border-strong); }
 .footer-warning-wrap { position:relative; flex:0 0 auto; align-self:stretch; display:inline-flex; align-items:center; overflow:visible; }
 .footer-warnings { padding:2px 8px; border-radius:var(--r-pill); font-size:var(--fs-12); color:var(--c-text-secondary); }
 .footer-warnings.has-warnings { border-color:var(--c-warning); background:var(--c-warning-soft); color:var(--c-text); }
@@ -258,7 +292,8 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .footer-toggles label { white-space:nowrap; cursor:pointer; }
 .footer-toggles input { accent-color:var(--c-primary); margin:0; }
 .footer-actions { flex:0 0 auto; display:flex; align-items:center; gap:var(--sp-2); }
-.footer-actions button { padding:7px 14px; font-size:var(--fs-12); }
+/* 300 点计划的指标加上 "Optimize N drivers" 会挤掉底栏读数，按钮内边距收紧后全部可读。 */
+.footer-actions button { padding:7px 10px; font-size:var(--fs-12); }
 .warning-pop { position:absolute; bottom:calc(100% + 6px); left:0; z-index:60; width:320px; max-height:220px; overflow:auto; padding:4px; background:var(--c-bg-surface); border:1px solid var(--c-border-strong); border-radius:var(--r-md); box-shadow:var(--shadow-2); }
 .warning-pop header { position:sticky; top:0; display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 6px; background:var(--c-bg-surface); border-bottom:1px solid var(--c-border); font-size:var(--fs-12); color:var(--c-text-secondary); }
 .warning-pop header button { padding:0 4px; border:0; background:none; color:var(--c-text-secondary); font-size:15px; line-height:1; }

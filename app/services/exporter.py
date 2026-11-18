@@ -120,7 +120,7 @@ def export_data(db, pid):
 
 def preview(db, pid):
     project,plan,data = export_data(db,pid)
-    return {'solution_id':plan['id'],'unit':'km / 分钟','formats':{kind:{'filename':filename(serialize(project),kind),
+    return {'solution_id':plan['id'],'project_id':plan['project_id'],'version_no':plan['version_no'],'project_version':plan['project_version'],'unit':'km / 分钟','formats':{kind:{'filename':filename(serialize(project),kind),
             'columns':table['columns'],'rows':table['rows'][:5],'total':len(table['rows'])} for kind,table in data.items()}}
 
 
