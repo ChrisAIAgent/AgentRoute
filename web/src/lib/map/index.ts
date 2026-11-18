@@ -287,7 +287,18 @@ export class MapAdapter {
   panTo(point: GeoPoint): void {
     if (!this.map) return;
     this.pristine = false;
-    this.map.setView([point.lat, point.lng], Math.max(this.map.getZoom(), 15), {animate: false});
+    this.map.stop();
+    const target: L.LatLngTuple = [point.lat, point.lng];
+    const zoom = Math.max(this.map.getZoom(), 15);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.map.setView(target, zoom, {animate: false});
+      return;
+    }
+    if (zoom === this.map.getZoom()) {
+      this.map.panTo(target, {animate: true, duration: 0.55});
+    } else {
+      this.map.flyTo(target, zoom, {duration: 0.65});
+    }
   }
 
   fitPoints(points: GeoPoint[]): void {
