@@ -22,6 +22,8 @@ export class MapAdapter {
   private stops: StopMarker[] = [];
   private resize?: ResizeObserver;
   private drawing?: L.Polygon;
+  private vertices: L.CircleMarker[] = [];
+  private cancelDrawing?: () => void;
   private enabled = false;
   private cleanup?: () => void;
 
@@ -38,59 +40,113 @@ export class MapAdapter {
     this.resize.observe(el);
     let points: GeoPoint[] = [];
     let last: {x: number; y: number} | null = null;
+    let held = false;
+    let freehand = false;
     let mode: 'replace' | 'union' | 'subtract' = 'replace';
     const point = (event: PointerEvent) => {
       const r = el.getBoundingClientRect();
       return {x: event.clientX - r.left, y: event.clientY - r.top};
     };
-    const down = (event: PointerEvent) => {
-      if (!this.enabled || (event.target as Element).closest('.leaflet-marker-icon,.leaflet-control')) return;
-      event.preventDefault();
-      event.stopPropagation();
+    const clearDrawing = () => {
       points = [];
-      last = point(event);
-      const geo = this.map!.containerPointToLatLng([last.x, last.y]);
-      points.push({lat: geo.lat, lng: geo.lng});
-      mode = event.altKey ? 'subtract' : event.shiftKey ? 'union' : 'replace';
-      el.setPointerCapture(event.pointerId);
-    };
-    const move = (event: PointerEvent) => {
-      if (!last) return;
-      const p = point(event);
-      if (Math.hypot(p.x - last.x, p.y - last.y) < 3) return;
-      last = p;
-      const geo = this.map!.containerPointToLatLng([p.x, p.y]);
-      points.push({lat: geo.lat, lng: geo.lng});
-      if (points.length > 200) points.shift();
-      if (!this.drawing) this.drawing = L.polygon([], {weight: 2, fillOpacity: 0.08}).addTo(this.map!);
-      this.drawing.setLatLngs(points.map(p => [p.lat, p.lng] as L.LatLngTuple));
-    };
-    const up = () => {
-      if (!last) return;
       last = null;
+      held = false;
+      freehand = false;
+      this.drawing?.remove();
+      this.drawing = undefined;
+      this.vertices.forEach(vertex => vertex.remove());
+      this.vertices = [];
+    };
+    this.cancelDrawing = clearDrawing;
+    const paint = (preview?: GeoPoint) => {
+      if (!this.drawing) this.drawing = L.polygon([], {weight: 2, fillOpacity: 0.08, interactive: false}).addTo(this.map!);
+      this.drawing.setLatLngs([...points, ...(preview ? [preview] : [])].map(p => [p.lat, p.lng] as L.LatLngTuple));
+      if (preview || freehand) return;
+      this.vertices.forEach(vertex => vertex.remove());
+      this.vertices = points.map(p => L.circleMarker([p.lat, p.lng], {radius: 4, weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false}).addTo(this.map!));
+    };
+    const finish = () => {
       const began = performance.now();
       const selected = selectPolygon(this.stops.filter(s => !s.depot), points);
       console.debug('dispatch-lasso', JSON.stringify({points: this.stops.length, selected: selected.length, elapsed_ms: performance.now() - began}));
       this.onSelect(selected, points.length < 3 ? 'replace' : mode);
-      this.drawing?.remove();
-      this.drawing = undefined;
+      clearDrawing();
+    };
+    const down = (event: PointerEvent) => {
+      if (!this.enabled || (event.target as Element).closest('.leaflet-marker-icon,.leaflet-control')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      last = point(event);
+      if (points.length >= 3) {
+        const first = this.map!.latLngToContainerPoint([points[0].lat, points[0].lng]);
+        if (Math.hypot(first.x - last.x, first.y - last.y) < 10) {
+          finish();
+          return;
+        }
+      }
+      if (!points.length) mode = event.altKey ? 'subtract' : event.shiftKey ? 'union' : 'replace';
+      const geo = this.map!.containerPointToLatLng([last.x, last.y]);
+      points.push({lat: geo.lat, lng: geo.lng});
+      if (points.length > 200) points.shift();
+      held = true;
+      freehand = false;
+      paint();
+      el.setPointerCapture(event.pointerId);
+    };
+    const move = (event: PointerEvent) => {
+      if (!this.enabled || !points.length) return;
+      const p = point(event);
+      const geo = this.map!.containerPointToLatLng([p.x, p.y]);
+      if (!held) {
+        paint({lat: geo.lat, lng: geo.lng});
+        return;
+      }
+      if (last && Math.hypot(p.x - last.x, p.y - last.y) < 3) return;
+      last = p;
+      freehand = true;
+      points.push({lat: geo.lat, lng: geo.lng});
+      if (points.length > 200) points.shift();
+      paint();
+    };
+    const up = () => {
+      held = false;
+      if (freehand) finish();
+    };
+    const doubleClick = (event: MouseEvent) => {
+      if (!this.enabled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') clearDrawing();
     };
     el.addEventListener('pointerdown', down, true);
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
-    el.addEventListener('pointercancel', up);
+    el.addEventListener('pointercancel', clearDrawing);
+    el.addEventListener('dblclick', doubleClick, true);
+    window.addEventListener('keydown', escape);
     this.cleanup = () => {
       el.removeEventListener('pointerdown', down, true);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
-      el.removeEventListener('pointercancel', up);
+      el.removeEventListener('pointercancel', clearDrawing);
+      el.removeEventListener('dblclick', doubleClick, true);
+      window.removeEventListener('keydown', escape);
     };
   }
 
   setDrawing(enabled: boolean): void {
     this.enabled = enabled;
-    if (enabled) this.map?.dragging.disable();
-    else this.map?.dragging.enable();
+    if (enabled) {
+      this.map?.dragging.disable();
+      this.map?.doubleClickZoom.disable();
+    } else {
+      this.cancelDrawing?.();
+      this.map?.dragging.enable();
+      this.map?.doubleClickZoom.enable();
+    }
   }
 
   setStops(stops: StopMarker[]): void {

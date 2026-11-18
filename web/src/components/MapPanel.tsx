@@ -70,7 +70,7 @@ export default memo(function MapPanel({project, solution, selected, onSelect, bu
 
   return <div className="map-panel">
     <div ref={host} className="map-canvas" aria-label="配送地图"/>
-    <div className="map-tools"><button aria-pressed={drawing} onClick={() => setDrawing(!drawing)}>{drawing ? '停止圈选' : '圈选'}</button></div>
+    <div className="map-tools"><button aria-pressed={drawing} onClick={() => setDrawing(!drawing)}>{drawing ? '停止圈选' : '圈选'}</button>{drawing && <small>逐点点击绘制，点击起点或双击闭合；Esc 取消</small>}</div>
     <div className="map-selection-panel">
       <strong>已选 {selected.size} 个停点</strong>
       <span>无坐标 {missing.length}</span>
