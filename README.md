@@ -19,6 +19,7 @@
 | [`docs/05-界面照抄清单.md`](docs/05-界面照抄清单.md) | **逐页对照表**：布局、控件、状态、文案、禁止原创项、验收勾选 | 前端 / 产品 / 验收 |
 | [`docs/06-规格裁决记录.md`](docs/06-规格裁决记录.md) | **冲突时的最终口径**（ADR）：范围、行数公式、depot 取值 | 全员 |
 | [`docs/09-Routific功能全清单与对照.md`](docs/09-Routific功能全清单与对照.md) | **参考产品 11 个功能域逐项对照**：已覆盖 / 部分 / 缺失 / 自创，含 400 条 i18n 证据 | 全员必读 |
+| [`docs/10-需求方向纪要.md`](docs/10-需求方向纪要.md) | 用户口述的需求方向、优先级与未决问题（非接口规格） | 全员 |
 | [`docs/08-工作流对照与偏离评估.md`](docs/08-工作流对照与偏离评估.md) | 日常 9 步工作流与偏离判定 | 产品 / 验收 |
 | [`docs/07-成长型Agent可行性评估.md`](docs/07-成长型Agent可行性评估.md) | 成长型 Agent 的可行性、数据体检、四层方案与推进顺序 | 你 / 负责人 |
 | [`PROMPT-M3.6.md`](PROMPT-M3.6.md) | M3.6（分配与排序解耦：draft 方案 + 单车重排 + 停点侧栏）任务书 | 你 / 开发 |
@@ -204,3 +205,17 @@ solve/imports/commit 自动执行，防止未保护的创建请求重复写入�
 同 seed 连跑两次并核对指纹、容量、班次和 150 个停点的去向。
 
 验收证据与限制见 [M2.5 验收记录](docs/M2.5-验收记录.md)。当前仅本地提交，未推送远端。
+
+## Windows 便携版
+
+用便携 ZIP 时完整解压并双击 `启动.cmd`，不需要安装 Python 或 Node。操作说明、合成演示数据、快照恢复命令见 [快速上手](docs/快速上手.md)。
+
+在开发机准备 [官方 Python 3.12.10 Windows x64 embeddable ZIP](https://www.python.org/downloads/release/python-31210/)，保存到下例路径。构建检查该 ZIP 的 SHA-256，预装 Windows x64 / CPython 3.12 wheels，并记录实际打包文件的哈希。
+
+```powershell
+npm run build --prefix web
+.venv/Scripts/python.exe -m pip download --only-binary=:all: --platform win_amd64 --python-version 3.12 -r scripts/portable-requirements.txt --dest out/gate5-cache/wheels
+.venv/Scripts/python.exe -X utf8 scripts/build_portable.py --runtime out/gate5-cache/python-3.12.10-embed-amd64.zip --wheels out/gate5-cache/wheels --out out/release-win-x64
+```
+
+打包输出目录必须是新目录；启动后的 `data/` 不随包发送。离线时瓦片底图不可见，坐标、停点、甘特与导出仍可用。
