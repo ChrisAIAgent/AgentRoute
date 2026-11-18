@@ -14,7 +14,7 @@ def read(db, pid):
 
 
 def unavailable(db, project):
-    return bool(db.scalar(select(Driver.id).where(Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')) or db.scalar(select(Job.id).where(Job.project_id == project.id, Job.state.in_(['running', 'cancelling']))))
+    return bool(db.scalar(select(Driver.id).where(Driver.archived == 0, Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')) or db.scalar(select(Job.id).where(Job.project_id == project.id, Job.state.in_(['running', 'cancelling']))))
 
 
 def patch(db, pid, data, header):
@@ -31,7 +31,7 @@ def patch(db, pid, data, header):
 
 def driver_patch(db, did, values, header):
     driver = db.get(Driver, did)
-    if driver is None:
+    if driver is None or driver.archived:
         raise AppError(404, 'E_NOT_FOUND', '司机不存在')
     if unavailable(db, get_project(db, driver.project_id)):
         raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '求解中或已派单，不能更改司机约束')
@@ -50,7 +50,7 @@ def driver_patch(db, did, values, header):
 
 
 def lock(db, pid, ids, locked, header):
-    rows = list(db.scalars(select(Driver).where(Driver.project_id == pid)))
+    rows = list(db.scalars(select(Driver).where(Driver.archived == 0, Driver.project_id == pid)))
     chosen = set(ids) if ids else {d.id for d in rows}
     if chosen - {d.id for d in rows}:
         raise AppError(422, 'E_DRIVER_NOT_FOUND', '司机不属于此项目')

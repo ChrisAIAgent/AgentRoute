@@ -31,6 +31,7 @@ class Project(Base):
 
 
 class Driver(Base):
+    archived = Column(Integer, nullable=False, default=0, server_default="0")
     __tablename__ = "driver"
     id = Column(Integer, primary_key=True)
     project_id = Column(Integer, ForeignKey("project.id", ondelete="CASCADE"), nullable=False, index=True)

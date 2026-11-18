@@ -396,3 +396,15 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
  .gantt-block strong { font-size:14px; }
 }
 .time-window-layer,.time-heading { overflow:hidden; }
+
+/* Management lists share the project map but use the full workbench height. */
+.map-split:has(.roster) { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+.map-split:has(.roster) > .timeline-half { grid-column:1; grid-row:1; height:100%; visibility:visible; }
+.map-split:has(.roster) > .map-half { grid-column:2; grid-row:1; height:100%; visibility:visible; }
+.map-split:has(.roster) > .map-divider,.map-split:has(.roster) .timeline-half > :not(.manage-panel) { display:none; }
+.manage-body .table-scroll:has(.roster) { min-height:0; overflow:auto; }
+.manage-body .table-scroll table.roster { width:100%; min-width:0; }
+.manage-body .roster td { white-space:normal; overflow-wrap:anywhere; }
+.manage-body .roster th { position:sticky; top:0; background:var(--c-bg-subtle); }
+.manage-body .roster td:last-child button { margin:2px; }
+@media(max-width:850px){ .map-split:has(.roster){grid-template-columns:1fr;} .map-split:has(.roster) > .map-half{display:none;} }

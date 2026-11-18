@@ -28,7 +28,7 @@ def require_solution(db, sid):
 def claim_active(db, row, header, *, check_only=False):
     claim_version(db, row.project_id, header, check_only=check_only)
     project = get_project(db, row.project_id)
-    if db.scalar(select(Driver.id).where(Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')):
+    if db.scalar(select(Driver.id).where(Driver.archived == 0, Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')):
         raise AppError(409, 'E_READ_ONLY', '方案已派单，请先在 Dispatch 撤回派单状态')
     if project.active_solution_id != row.id:
         raise AppError(409, 'E_VERSION_CONFLICT', '方案已被其他窗口修改')
@@ -210,7 +210,7 @@ def refresh_import(db, project, *, is_visits):
     if active is None and not is_visits:
         return
     db.flush()
-    drivers = [serialize(d) for d in db.scalars(select(Driver).where(Driver.project_id==project.id).order_by(Driver.seq, Driver.id))]
+    drivers = [serialize(d) for d in db.scalars(select(Driver).where(Driver.archived == 0, Driver.project_id==project.id).order_by(Driver.seq, Driver.id))]
     visits = [serialize(v) for v in db.scalars(select(Visit).where(Visit.project_id==project.id, Visit.archived==0).order_by(Visit.id))]
     snapshot = dict(project=serialize(project), drivers=drivers, visits=visits)
     stored = json.loads(active.options if active else project.options)

@@ -162,3 +162,11 @@ class ProjectSettings(StrictModel):
         except re.error as exc:
             raise ValueError('占位司机正则无效') from exc
         return value
+class DriverCreate(StrictModel):
+    name: str = Field(min_length=1, max_length=200, pattern=r".*\S.*")
+    start_address: str = Field(min_length=1)
+    start_lat: float = Field(ge=-90, le=90)
+    start_lng: float = Field(ge=-180, le=180)
+    shift_start: int = Field(ge=0, lt=1440)
+    shift_end: int = Field(ge=0, lt=1440)
+    capacity: int = Field(ge=0)

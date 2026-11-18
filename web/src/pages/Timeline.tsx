@@ -262,8 +262,16 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     onDragStart={e=>{startFrames();const id=Number(e.active.data.current?.visitId);setActiveId(id);setGroup(solution?dragGroup(solution,selected,id):[id]);setLanding(null);}}
     onDragMove={e=>{const m=candidate(e);setLanding(old=>JSON.stringify(old)===JSON.stringify(m)?old:m);}}
     onDragOver={e=>{if(e.over){const m=candidate(e as DragMoveEvent);setLanding(m);}else setLanding(null);}}
-    onDragCancel={()=>{stopFrames();clear();}} onDragEnd={e=>{stopFrames();const released=performance.now();const m=candidate(e);console.debug('dispatch-target',JSON.stringify({over:e.over?.id??null,group:m?.group??[],moves:m?.moves??[],changed:m?.changed??false}));clear();if(solution&&m?.changed)void plan.write('steps',m.moves,false,()=>requestAnimationFrame(()=>{
+    onDragCancel={()=>{stopFrames();clear();}} onDragEnd={e=>{stopFrames();const released=performance.now();
+      const before=new Map(Array.from(document.querySelectorAll<HTMLElement>('.gantt-block[data-visit-id]'),el=>[el.dataset.visitId,el.getBoundingClientRect()]));
+      const m=candidate(e);console.debug('dispatch-target',JSON.stringify({over:e.over?.id??null,group:m?.group??[],moves:m?.moves??[],changed:m?.changed??false}));clear();if(solution&&m?.changed)void plan.write('steps',m.moves,false,()=>requestAnimationFrame(()=>{
       if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+      for(const el of document.querySelectorAll<HTMLElement>('.gantt-block[data-visit-id]')){
+        const prev=before.get(el.dataset.visitId);
+        if(!prev)continue;
+        const next=el.getBoundingClientRect(), dx=prev.left-next.left, dy=prev.top-next.top;
+        if(Math.abs(dx)+Math.abs(dy)>1)el.animate([{translate:`${dx}px ${dy}px`},{translate:'0 0'}],{duration:280,easing:'ease-out'});
+      }
       for(const id of m.group){
         const block=document.querySelector('.gantt-block[data-visit-id="'+id+'"],.rail-chip[data-visit-id="'+id+'"]');
         block?.animate([{outline:'3px solid #176ad8',outlineOffset:'1px'},{outline:'0px solid transparent',outlineOffset:'0px'}],{duration:650});
@@ -277,10 +285,10 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     {renderingSolutionId!=null?<p role="status">方案渲染中…</p>:jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
     {solution?<>
       {(view==='timeline'||manage)&&<MapSplit projectId={project.id} lasso={drawing} expanded={expanded}
-        details={detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onClose={closeStop} onEdit={()=>setEditing(true)} hidden={hiddenStops.has(detailVisit.id)} onToggleHidden={()=>toggleStop(detailVisit.id)} distanceKm={detailOwner?.step.distance_km} distanceUnit={settings.distance_unit} onLocate={()=>locateStop(detailVisit.id)} onLocateRoute={()=>detailOwner&&locateRoute(detailOwner.driver.id)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}
+        details={!manage&&detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onDelete={()=>{if(confirm('从项目删除停点 '+detailVisit.name+'？'))void deleteSelected([detailVisit.id]);}} onClose={closeStop} onEdit={()=>setEditing(true)} hidden={hiddenStops.has(detailVisit.id)} onToggleHidden={()=>toggleStop(detailVisit.id)} distanceKm={detailOwner?.step.distance_km} distanceUnit={settings.distance_unit} onLocate={()=>locateStop(detailVisit.id)} onLocateRoute={()=>detailOwner&&locateRoute(detailOwner.driver.id)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}
         map={<MapPanel ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver}/>}>
         <UnservedRail solution={solution} selected={selected} busy={busy} onSelect={openStop} onOpen={()=>setDrawerOpen(!drawerOpen)} drawerOpen={drawerOpen} group={group}/>
-        <Gantt ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={openStop} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} onToggleDriver={toggleDriver} suspended={!!manage} insertion={landing} group={group} onRouteAction={routeAction}/>
+        <Gantt ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={(id,shift)=>{openStop(id,shift);if(!shift)requestAnimationFrame(()=>mapRef.current?.locateStop(id));}} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} onToggleDriver={toggleDriver} suspended={!!manage} insertion={landing} group={group} onRouteAction={routeAction}/>
         {drawerOpen&&<UnservedDrawer solution={solution} selected={selected} busy={busy} detail={item=>reasonDetail(item.detail,solution)} onSelect={openStop} onClose={()=>setDrawerOpen(false)} onForceAll={()=>void plan.write('force-schedule-all')} group={group}/>}
         {managePanel}
       </MapSplit>}

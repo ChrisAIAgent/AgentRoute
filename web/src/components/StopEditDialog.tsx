@@ -80,7 +80,8 @@ export default function StopEditDialog({visit, project, changed, onError, onClos
             <input name={field} type="time" defaultValue={hhmm(visit[field])}/>
           </label>
         ))}
-        <p>{visit.notes} {visit.notes2}</p>
+        <p>{[visit.types,visit.notes,visit.notes2].filter(Boolean).join(' · ')}</p>
+        <dl>{Object.entries(visit.custom_notes??{}).map(([key,value])=><div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
         <button className="primary" disabled={busy}>Save</button>{' '}
         <button
           type="button"
