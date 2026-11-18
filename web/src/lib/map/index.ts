@@ -68,6 +68,9 @@ export class MapAdapter {
     let pressing = false;
     let moved = false;
     let origin: {x: number; y: number} | null = null;
+    // Closing the polygon exits draw mode asynchronously, so the closing click would otherwise reach
+    // the marker underneath with enabled=false and stray-select it (docs/11 §8.3: hits are the polygon's).
+    let swallowClick = false;
     const point = (event: PointerEvent) => {
       const r = el.getBoundingClientRect();
       return {x: event.clientX - r.left, y: event.clientY - r.top};
@@ -85,6 +88,7 @@ export class MapAdapter {
       this.hooks.onShape?.(this.points.length);
     };
     const finish = () => {
+      swallowClick = true;
       const began = performance.now();
       const selected = selectPolygon(this.stops.filter(s => !s.depot), this.points);
       console.debug('dispatch-lasso', JSON.stringify({
@@ -99,6 +103,7 @@ export class MapAdapter {
       this.hooks.onDrawingEnd?.();
     };
     const down = (event: PointerEvent) => {
+      swallowClick = false;
       if (!this.enabled || event.button !== 0 || (event.target as Element).closest('.leaflet-control')) return;
       pressing = true;
       moved = false;
@@ -141,6 +146,12 @@ export class MapAdapter {
       event.stopPropagation();
       if (this.points.length >= 3) finish();
     };
+    const clickGuard = (event: MouseEvent) => {
+      if (!swallowClick) return;
+      swallowClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    };
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && this.points.length) this.clearShape();
     };
@@ -150,6 +161,7 @@ export class MapAdapter {
     el.addEventListener('pointercancel', cancel);
     el.addEventListener('pointerleave', cancel);
     el.addEventListener('dblclick', doubleClick, true);
+    el.addEventListener('click', clickGuard, true);
     window.addEventListener('keydown', escape);
     // Once the dispatcher steers the view themselves, automatic framing stops.
     const adjusted = () => { this.pristine = false; };
@@ -164,6 +176,7 @@ export class MapAdapter {
       el.removeEventListener('pointercancel', cancel);
       el.removeEventListener('pointerleave', cancel);
       el.removeEventListener('dblclick', doubleClick, true);
+      el.removeEventListener('click', clickGuard, true);
       window.removeEventListener('keydown', escape);
       el.removeEventListener('wheel', adjusted);
       el.removeEventListener('pointerdown', control);
@@ -216,7 +229,10 @@ export class MapAdapter {
     html.className = stop.depot ? 'map-depot' : `map-stop${stop.label === '–' ? ' unassigned-marker' : ''}`;
     html.textContent = stop.depot ? '⌂' : stop.label;
     html.style.backgroundColor = stop.color;
-    const marker = L.marker([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker', iconSize: [28, 28]})});
+    html.style.setProperty('--pin', stop.color);
+    // docs/11 §8.3: hits are judged at the pin tip, so the tip anchors the coordinate, not the circle centre.
+    const marker = L.marker([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker',
+      iconSize: stop.depot ? [28, 28] : [28, 34], iconAnchor: stop.depot ? [14, 14] : [14, 34]})});
     marker.bindTooltip(stop.name);
     marker.on('click', event => {
       if (this.enabled || stop.depot) return;

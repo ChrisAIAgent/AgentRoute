@@ -1,6 +1,6 @@
 import {forwardRef,memo,useCallback,useImperativeHandle,useMemo,useState,useEffect,useLayoutEffect,useRef,type MouseEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {AlertTriangle,Clock,Eye,EyeOff,Lock} from 'lucide-react';
+import {AlertTriangle,Clock,Eye,EyeOff,Lock,MoreHorizontal} from 'lucide-react';
 import type {Solution,Step,PlannedDriver} from '../types';
 import {hhmm} from '../lib/time';
 import {displayDistance} from '../lib/units';
@@ -56,13 +56,39 @@ function ClusterPopover({state,busy,onSelect,onClose}:{state:ClusterState;busy:b
   </div>,document.body);
 }
 
+export type RouteAction='swap'|'reverse'|'optimize';
+type MenuState={x:number;y:number;driverId:number;driverName:string;stops:number};
+
+/** Row actions float above the scroll container, which clips anything taller than a 45px row. */
+function RouteMenu({state,busy,onAction,onClose}:{state:MenuState;busy:boolean;onAction:(driverId:number,action:RouteAction)=>void;onClose:()=>void}){
+  const ref=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    const down=(e:globalThis.MouseEvent)=>{const el=e.target as Element;
+      if(el.closest?.('.driver-menu'))return;
+      if(ref.current&&!ref.current.contains(el))onClose();};
+    const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.stopPropagation();onClose();}};
+    document.addEventListener('mousedown',down);
+    document.addEventListener('keydown',key,true);
+    return()=>{document.removeEventListener('mousedown',down);document.removeEventListener('keydown',key,true);};
+  },[onClose]);
+  const width=184, height=112;
+  const left=Math.max(8,Math.min(state.x,window.innerWidth-width-8));
+  const top=Math.max(8,Math.min(state.y,window.innerHeight-height-8));
+  const run=(action:RouteAction)=>{onAction(state.driverId,action);onClose();};
+  return createPortal(<div ref={ref} className="route-menu" style={{left,top}} role="menu" aria-label={`${state.driverName} 路线操作`}>
+    <button role="menuitem" disabled={busy} onClick={()=>run('swap')}>交换整线…</button>
+    <button role="menuitem" disabled={busy||state.stops<2} title={state.stops<2?'空车与单站路线不能反序':undefined} onClick={()=>run('reverse')}>反序（保留首末仓）</button>
+    <button role="menuitem" disabled={busy||state.stops===0} title={state.stops===0?'空车没有可优化的停点':undefined} onClick={()=>run('optimize')}>单车优化</button>
+  </div>,document.body);
+}
+
 interface Props {
   projectId:number;solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number,shift?:boolean)=>void;busy:boolean;distanceUnit?:string;
   showDistance?:boolean;hideEmpty?:boolean;hiddenDrivers?:Set<number>;onToggleDriver?:(id:number)=>void;suspended?:boolean;
-  insertion?:Landing|null;group?:number[];
+  insertion?:Landing|null;group?:number[];onRouteAction?:(driverId:number,action:RouteAction)=>void;
 }
 
-export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,suspended=false,insertion=null,group=[]}:Props,ref) {
+export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,suspended=false,insertion=null,group=[],onRouteAction}:Props,ref) {
   const {start_min,end_min,ticks}=solution.timeline;
   const span=Math.max(1,end_min-start_min);
   const viewport=useHorizontalViewport();
@@ -74,7 +100,8 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
   const labelStep=[30,60,120,180,240,360].find(s=>s*scale>=38)??360;
   const lower=Math.max(0,viewport.left-viewport.width*1.2),upper=viewport.left+viewport.width*2.2;
   const [cluster,setCluster]=useState<ClusterState|null>(null);
-  useEffect(()=>{setCluster(null);},[solution,suspended]);
+  const [menu,setMenu]=useState<MenuState|null>(null);
+  useEffect(()=>{setCluster(null);setMenu(null);},[solution,suspended]);
   const layouts=useMemo(()=>solution.drivers.map((d,i)=>{
     const blocks=d.steps.filter(s=>s.visit_id!=null).map(s=>{
       const left=((s.start_min??s.arrival_min)-start_min)*scale;
@@ -162,6 +189,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
       const over=solution.warnings.some(w=>w.code==='OVER_CAPACITY'&&w.driver_id===d.id);
       const overtime=solution.warnings.some(w=>w.code==='OVERTIME'&&w.driver_id===d.id);
       const empty=isEmptyDriver(d);
+      const stopCount=d.steps.filter(s=>s.visit_id!=null).length;
       const hidden=hiddenDrivers?.has(d.id)??false;
       const loadPercent=d.capacity?d.total_load/d.capacity*100:0;
       const end=d.shift_end+(d.shift_end<d.shift_start?1440:0);
@@ -177,6 +205,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
           <strong className="driver-name">{d.name}</strong>
           {d.locked?<Lock size={11} className="driver-lock" aria-label="司机已锁定"/>:null}
           <button className="driver-eye" aria-pressed={hidden} aria-label={hidden?`显示 ${d.name} 路线`:`隐藏 ${d.name} 路线`} title={hidden?'显示路线（圈选重新命中）':'隐藏路线（圈选不再命中）'} onClick={()=>onToggleDriver?.(d.id)}>{hidden?<EyeOff size={12}/>:<Eye size={12}/>}</button>
+          {onRouteAction&&!d.is_placeholder&&<button className="driver-menu" aria-label={`${d.name} 路线操作`} aria-haspopup="menu" aria-expanded={menu?.driverId===d.id} onClick={event=>{const r=event.currentTarget.getBoundingClientRect();setMenu(previous=>previous?.driverId===d.id?null:{x:r.right-184,y:r.bottom+4,driverId:d.id,driverName:d.name,stops:stopCount});}}><MoreHorizontal size={10}/></button>}
           <span className={`pill pill-capacity${over?' pill-danger':''}${empty?' pill-empty':''}`} title={capacityTitle}>{over&&<AlertTriangle size={9} aria-hidden="true"/>}{empty?'—':`${loadPercent.toFixed(0)}%`}</span>
           <span className={`pill pill-time${overtime?' pill-danger':''}`} title={timeTitle}>{overtime&&<AlertTriangle size={9} aria-hidden="true"/>}{`${timePercent.toFixed(0)}%`}</span>
         </div>
@@ -219,5 +248,6 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
     })}
   </div>
   {cluster&&<ClusterPopover state={cluster} busy={busy} onSelect={onSelect} onClose={()=>setCluster(null)}/>}
+  {menu&&onRouteAction&&<RouteMenu state={menu} busy={busy} onAction={onRouteAction} onClose={()=>setMenu(null)}/>}
   </div>;
 }));

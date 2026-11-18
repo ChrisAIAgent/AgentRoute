@@ -1,6 +1,7 @@
 import {CSSProperties,ReactNode,useCallback,useMemo} from 'react';
 import {useDraggable,useDroppable} from '@dnd-kit/core';
 import type {DropTarget} from '../lib/drag';
+import './drag-feedback.css';
 const EMPTY_ATTRIBUTES={};
 
 export function DropZone({id,target,className='',style,children}:{id:string;target:DropTarget;className?:string;style?:CSSProperties;children:ReactNode}){

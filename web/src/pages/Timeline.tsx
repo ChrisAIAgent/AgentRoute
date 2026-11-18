@@ -4,6 +4,8 @@ import type {CollisionDetection,DragEndEvent,DragMoveEvent} from '@dnd-kit/core'
 import {api,ApiError} from '../api';
 import type {Job,Project,Solution,PlanWarning} from '../types';
 import Gantt from '../components/Gantt';
+import type {RouteAction} from '../components/Gantt';
+import {reverseMoves} from '../lib/routeOps';
 import TimelineToolbar from '../components/TimelineToolbar';
 import DispatchMatrix from '../components/DispatchMatrix';
 import {hhmm,duration} from '../lib/time';
@@ -137,12 +139,27 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   },[inputKey,plan.reload,onError]);
   const locateStop=useCallback((id:number)=>{mapRef.current?.locateStop(id);ganttRef.current?.scrollToVisit(id);},[]);
   const locateRoute=useCallback((driverId:number)=>{mapRef.current?.locateRoute(driverId);ganttRef.current?.scrollToDriver(driverId);},[]);
+  const [swapFor,setSwapFor]=useState<number|null>(null);
+  const swapRoutes=useCallback(async(a:number,b:number)=>{
+    if(!solution)return;
+    try{const result=await api<Solution>(`/solutions/${solution.id}/swap-route`,'POST',{driver_a:a,driver_b:b},solution.project_version);plan.accept(result);await changed();}
+    catch(e){onError(e);await plan.reload();}
+  },[solution,plan.accept,plan.reload,changed,onError]);
+  // One row action = one versioned edit, so the toolbar Undo reverses exactly that route.
+  const routeAction=useCallback((driverId:number,action:RouteAction)=>{
+    if(action==='swap'){setSwapFor(driverId);return;}
+    if(!solution)return;
+    if(action==='reverse'){const moves=reverseMoves(solution,driverId);if(moves)void plan.write('steps',moves);return;}
+    void plan.write('optimize-routes',{driver_ids:[driverId]});
+  },[solution,plan.write]);
   // The lasso needs the whole map: a stop card covering its right third would swallow vertices.
   const changeDrawing=useCallback((value:boolean)=>{if(value){setDetailId(null);setDrawerOpen(false);}setDrawing(value);},[]);
   const owners=new Map(solution?.drivers.flatMap(d=>d.steps.flatMap(s=>s.visit?[[s.visit.id,{driver:d,step:s}] as const]:[])));
   const detailOwner=detailId==null?undefined:owners.get(detailId);
   const detailVisit=detailOwner?.step.visit??solution?.unserved.find(u=>u.visit_id===detailId)?.visit;
   const drivers=solution?.drivers.filter(d=>!d.is_placeholder)??[];
+  const swapSource=swapFor==null?undefined:solution?.drivers.find(d=>d.id===swapFor);
+  const stopCount=(d:{steps:{visit_id:number|null}[]})=>d.steps.filter(s=>s.visit_id!=null).length;
   const selectedIds=[...selected].filter(id=>owners.has(id)||solution?.unserved.some(u=>u.visit_id===id));
   const selectedDrivers=[...new Set(selectedIds.flatMap(id=>owners.has(id)?[owners.get(id)!.driver.id]:[]))].sort((a,b)=>a-b);
   const requiredDrivers=new Set(selectedDrivers);
@@ -155,10 +172,11 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     if(event.key!=='Escape')return;
     if(editing){setEditing(false);return;}
     if(localTargets){setLocalTargets(null);return;}
+    if(swapFor!=null){setSwapFor(null);return;}
     if(drawerOpen){setDrawerOpen(false);return;}
     if(detailId!=null){setDetailId(null);return;}
     mapSelect([],'replace');
-  };window.addEventListener('keydown',clear);return()=>window.removeEventListener('keydown',clear);},[mapSelect,detailId,editing,localTargets,drawerOpen]);
+  };window.addEventListener('keydown',clear);return()=>window.removeEventListener('keydown',clear);},[mapSelect,detailId,editing,localTargets,drawerOpen,swapFor]);
   async function deleteSelected(ids:number[]){
     try{
       let version=(await api<Project>(`/projects/${project.id}`)).version;
@@ -254,13 +272,13 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     {solution?<>
       {(view==='timeline'||manage)&&<MapSplit projectId={project.id} lasso={drawing} expanded={expanded}
         details={detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onClose={closeStop} onEdit={()=>setEditing(true)} hidden={hiddenStops.has(detailVisit.id)} onToggleHidden={()=>toggleStop(detailVisit.id)} distanceKm={detailOwner?.step.distance_km} distanceUnit={settings.distance_unit} onLocate={()=>locateStop(detailVisit.id)} onLocateRoute={()=>detailOwner&&locateRoute(detailOwner.driver.id)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}
-        map={<MapPanel ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden}/>}>
+        map={<MapPanel ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver}/>}>
         <UnservedRail solution={solution} selected={selected} busy={busy} onSelect={openStop} onOpen={()=>setDrawerOpen(!drawerOpen)} drawerOpen={drawerOpen} group={group}/>
-        <Gantt ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={openStop} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} onToggleDriver={toggleDriver} suspended={!!manage} insertion={landing} group={group}/>
+        <Gantt ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={openStop} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} onToggleDriver={toggleDriver} suspended={!!manage} insertion={landing} group={group} onRouteAction={routeAction}/>
         {drawerOpen&&<UnservedDrawer solution={solution} selected={selected} busy={busy} detail={item=>reasonDetail(item.detail,solution)} onSelect={openStop} onClose={()=>setDrawerOpen(false)} onForceAll={()=>void plan.write('force-schedule-all')} group={group}/>}
         {managePanel}
       </MapSplit>}
-      {view==='dispatch'&&!manage&&<DispatchTable project={project} solution={solution} changed={changed} onError={onError} onSwap={async(a,b)=>{try{const result=await api<Solution>(`/solutions/${solution.id}/swap-route`,'POST',{driver_a:a,driver_b:b},solution.project_version);plan.accept(result);await changed();}catch(e){onError(e);await plan.reload();}}}/>}
+      {view==='dispatch'&&!manage&&<DispatchTable project={project} solution={solution} changed={changed} onError={onError} onSwap={swapRoutes}/>}
       {view==='matrix'&&!manage&&<DispatchMatrix solution={solution} selected={selected} onSelect={select} busy={busy}/>}
       <PlanFooter solution={solution} distanceUnit={settings.distance_unit} timeUnit={settings.time_unit} warningText={warningText} hideEmpty={hideEmpty} onHideEmpty={changeHideEmpty}
         showOptimize={view==='timeline'} optimizeLabel={optimizeLabel} optimizeDisabled={optimizeDisabled} optimizeHint={optimizeHint}
@@ -273,6 +291,15 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
         const checked=e.target.checked;setLocalTargets(previous=>{const next=new Set(previous);if(checked)next.add(d.id);else next.delete(d.id);return next;});
       }}/>{d.name}{requiredDrivers.has(d.id)?'（原司机）':''}</label>)}
       <div><button className="primary" disabled={!localTargets.size||busy} onClick={()=>{void plan.write('assign-and-optimize',{visit_ids:selectedIds,driver_ids:[...localTargets]});setLocalTargets(null);}}>分配并优化</button> <button onClick={()=>setLocalTargets(null)}>取消</button></div>
+    </div></div>}
+    {swapSource&&<div className="modal-backdrop"><div className="modal swap-route" role="dialog" aria-modal="true" aria-label="交换整条路线">
+      <h2>交换整条路线</h2>
+      <p>{swapSource.name}（{stopCount(swapSource)} 停）与所选司机整体互换停点，两车各自的站序保持不变。</p>
+      <ul className="swap-options">{drivers.filter(d=>d.id!==swapSource.id).map(d=><li key={d.id}>
+        <button disabled={busy||(stopCount(swapSource)===0&&stopCount(d)===0)} title={stopCount(swapSource)===0&&stopCount(d)===0?'两条路线均为空，无需交换':undefined}
+          onClick={()=>{setSwapFor(null);void swapRoutes(swapSource.id,d.id);}}><strong>{d.name}</strong><small>{stopCount(d)} 停</small></button>
+      </li>)}</ul>
+      <div><button onClick={()=>setSwapFor(null)}>取消</button></div>
     </div></div>}
     {editing&&detailVisit&&solution&&<StopEditDialog key={detailVisit.id} visit={detailVisit} project={{...project,version:solution.project_version}} changed={async()=>{await changed();await plan.reload();}} onError={onError} onClose={()=>setEditing(false)} onOptimize={setJobId}/>}
     {optimizeOpen&&<OptimizeDialog projectId={project.id} onSubmit={options=>void start(options)} onClose={()=>setOptimizeOpen(false)} onError={onError}/>}

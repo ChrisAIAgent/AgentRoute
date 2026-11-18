@@ -73,13 +73,18 @@ progress { accent-color: var(--c-primary); }
 .gantt-row { display:flex; height:var(--h-gantt-row); border-top:1px solid var(--c-border); }
 .gantt-row.row-hidden .gantt-track { opacity:.35; }
 /* M6-04: one line per driver — color dot, name, lock/hide, Capacity pill, Time pill. */
-.gantt-driver { width:var(--w-driver-col); flex-shrink:0; display:flex; align-items:center; gap:2px; position:sticky; left:0; z-index:4; background:var(--c-bg-surface); padding:0 6px; border-right:1px solid var(--c-border); overflow:hidden; }
+.gantt-driver { width:var(--w-driver-col); flex-shrink:0; display:flex; align-items:center; gap:1px; position:sticky; left:0; z-index:4; background:var(--c-bg-surface); padding:0 5px; border-right:1px solid var(--c-border); overflow:hidden; }
 .driver-dot { flex:0 0 auto; width:7px; height:7px; border-radius:50%; background:var(--driver); }
 .driver-name { flex:1 1 auto; min-width:0; font-size:var(--fs-label); font-weight:var(--fw-bold); line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .driver-lock { flex:0 0 auto; color:var(--c-text-muted); }
 .driver-eye { flex:0 0 auto; padding:0; border:0; background:none; color:var(--c-text-muted); line-height:0; }
 .driver-eye:hover { background:none; color:var(--c-primary); }
 .driver-eye[aria-pressed=true] { color:var(--c-warning); }
+/* Both icon buttons must fit the 190px column without ellipsising driver names, so the menu
+   keeps a 10px glyph and stretches vertically instead of widening the cell. */
+.driver-menu { flex:0 0 auto; align-self:stretch; display:flex; align-items:center; padding:0; border:0; background:none; color:var(--c-text-muted); line-height:0; }
+.driver-menu:hover { background:none; color:var(--c-primary); }
+.driver-menu[aria-expanded=true] { color:var(--c-dispatch); }
 .pill { flex:0 0 auto; display:inline-flex; align-items:center; gap:2px; height:var(--h-pill); padding:0 var(--sp-pill); border:1px solid var(--c-border-strong); border-radius:var(--r-pill); background:var(--c-bg-subtle); color:var(--c-text-secondary); font-size:var(--fs-tiny); line-height:1; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .pill-capacity { border-color:var(--driver); color:var(--driver-strong); }
 .pill-empty { border-color:var(--c-border); color:var(--c-text-muted); }
@@ -165,7 +170,38 @@ progress { accent-color: var(--c-primary); }
 .map-selection-panel button { padding:3px 8px; font-size:var(--fs-label); }
 .map-selection-panel label { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
 .map-selection-panel small { margin-left:auto; color:var(--c-text-secondary); }
+/* Search sits clear of the lasso tools on the left and slides left of the details card when it opens. */
+.map-search { position:absolute; top:10px; right:10px; z-index:500; width:min(280px,calc(100% - 70px)); display:flex; flex-direction:column; gap:4px; }
+.map-split.has-details .map-search { right:calc(var(--details-w) + 10px); }
+.map-search-box { display:flex; align-items:center; gap:4px; padding:3px 6px; background:var(--c-bg-surface); border:1px solid var(--c-border-strong); border-radius:var(--r-sm); box-shadow:var(--shadow-1); color:var(--c-text-muted); }
+.map-search-box input { flex:1 1 auto; min-width:0; height:22px; padding:0 2px; border:0; background:none; font-size:var(--fs-label); color:var(--c-text); }
+.map-search-box input:focus { outline:none; }
+.map-search-box:focus-within { border-color:var(--c-primary); }
+.map-search-box button { flex:0 0 auto; padding:0; border:0; background:none; color:var(--c-text-muted); line-height:0; }
+/* Body-level fixed layer (see StopSearch): inside the map panel the selection bar and the Leaflet
+   attribution paint over the list, and the gantt hides anything below the panel edge. */
+.map-search-results { position:fixed; z-index:1200; overflow:auto; background:var(--c-bg-surface); border:1px solid var(--c-border-strong); border-radius:var(--r-sm); box-shadow:var(--shadow-2); }
+.map-search-results header { position:sticky; top:0; z-index:1; display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 6px; background:var(--c-bg-surface); border-bottom:1px solid var(--c-border); font-size:var(--fs-tiny); color:var(--c-text-secondary); }
+.map-search-results header button { padding:1px 6px; font-size:var(--fs-tiny); }
+.map-search-results ul { margin:0; padding:0; list-style:none; }
+.map-search-results li { display:flex; align-items:stretch; gap:4px; padding:2px 4px; border-bottom:1px solid var(--c-border); }
+.map-search-results li.active { background:var(--c-primary-soft); }
+.search-hit { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; align-items:flex-start; gap:1px; padding:3px 4px; border:0; background:none; text-align:left; }
+.search-hit strong { font-size:var(--fs-label); color:var(--c-text); overflow-wrap:anywhere; }
+.search-hit small { font-size:var(--fs-tiny); color:var(--c-text-secondary); overflow-wrap:anywhere; }
+.search-where { font-size:var(--fs-tiny); color:var(--c-dispatch); font-weight:var(--fw-bold); }
+.search-flag { font-size:var(--fs-tiny); font-style:normal; color:var(--c-warning); }
+.search-show { flex:0 0 auto; align-self:center; padding:2px 6px; font-size:var(--fs-tiny); white-space:nowrap; }
+.search-empty { margin:0; padding:8px 6px; font-size:var(--fs-label); color:var(--c-text-secondary); }
+.map-search-results::-webkit-scrollbar { width:8px; }
+.map-search-results::-webkit-scrollbar-track { background:var(--c-bg-subtle); }
+.map-search-results::-webkit-scrollbar-thumb { background:var(--c-border-strong); border-radius:4px; }
+.map-search-results::-webkit-scrollbar-thumb:hover { background:var(--c-text-muted); }
 .map-stop,.map-depot { display:grid; place-items:center; width:28px; height:28px; color:white; border:2px solid white; border-radius:50%; box-shadow:0 1px 3px #444; font-size:11px; }
+/* docs/11 §8.3: the lasso judges the pin tip, so the tip — not the circle centre — sits on the coordinate.
+   25px + the 2px border + the 7px tip = the 34px icon anchor, so the painted point is the hit point. */
+.map-stop { position:relative; }
+.map-stop::after { content:''; position:absolute; left:50%; top:25px; transform:translateX(-50%); width:0; height:0; border-left:6px solid transparent; border-right:6px solid transparent; border-top:7px solid var(--pin); }
 .map-depot { color:#333; }
 .unassigned-marker { background:white!important; color:#666; border-color:#888; }
 .map-selected span { outline:2px solid #222; transform:scale(1.25); }
@@ -271,6 +307,13 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .cluster-popover::-webkit-scrollbar-track { background:var(--c-bg-subtle); }
 .cluster-popover::-webkit-scrollbar-thumb { background:var(--c-border-strong); border-radius:4px; }
 .cluster-popover::-webkit-scrollbar-thumb:hover { background:var(--c-text-muted); }
+.route-menu { position:fixed; z-index:1200; width:184px; display:flex; flex-direction:column; gap:2px; padding:4px; background:var(--c-bg-surface); border:1px solid var(--c-border-strong); border-radius:var(--r-md); box-shadow:var(--shadow-2); }
+.route-menu button { display:block; width:100%; padding:5px 8px; border:0; background:none; text-align:left; font-size:var(--fs-label); color:var(--c-text); }
+.route-menu button:hover:not(:disabled) { background:var(--c-primary-soft); color:var(--c-primary); }
+.route-menu button:disabled { color:var(--c-text-muted); }
+.swap-options { margin:0; padding:0; list-style:none; max-height:40vh; overflow:auto; display:flex; flex-direction:column; gap:4px; }
+.swap-options button { display:flex; justify-content:space-between; align-items:center; gap:8px; width:100%; }
+.swap-options small { color:var(--c-text-secondary); font-size:var(--fs-tiny); }
 
 /* ===== M6-06 未分配窄条：甘特左侧 25px，一页最多 13 个，编号倒序；完整列表进抽屉 ===== */
 .unserved-rail { flex:0 0 var(--w-unserved); display:flex; flex-direction:column; align-items:center; gap:2px; min-height:0; padding:2px 0; background:var(--c-bg-subtle); border:1px solid var(--c-border); border-right:0; }

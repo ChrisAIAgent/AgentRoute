@@ -2,6 +2,7 @@ import {forwardRef, memo, useEffect, useImperativeHandle, useRef, useState} from
 import {MapAdapter, type StopMarker, type RouteLine} from '../lib/map';
 import {isStopVisible, type Hidden} from '../lib/visibility';
 import {readScene, saveScene} from '../lib/scene';
+import StopSearch from './StopSearch';
 import type {Project, Solution} from '../types';
 import type {Move} from '../lib/drag';
 
@@ -23,9 +24,11 @@ interface Props {
   drawing: boolean;
   onDrawingChange: (value:boolean)=>void;
   hidden: Hidden;
+  onLocate: (visitId:number)=>void;
+  onShowRoute: (driverId:number)=>void;
 }
 
-export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden}: Props, ref) {
+export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute}: Props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const adapter = useRef<MapAdapter>();
   const callback = useRef(onSelect);
@@ -125,6 +128,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
       {drawing && <small>单击落顶点，按住左键拖动平移；点回起点或双击闭合，Esc 清空</small>}
       {!drawing && shape > 0 && <small>已保留 {shape} 个顶点，切回圈选可继续编辑</small>}
     </div>
+    <StopSearch solution={solution} hidden={hidden} drawing={drawing} onOpen={onStopClick} onLocate={onLocate} onShowRoute={onShowRoute}/>
     <div className="map-selection-panel">
       <strong>已选 {selected.size} 个停点</strong>
       <span>无坐标 {missing.length}</span>
