@@ -178,7 +178,8 @@ export default function Timeline({project,changed,onError,onExport}:{project:Pro
     const vid=Number(e.active.data.current?.visitId),target=e.over.data.current as DropTarget;
     const origin=e.activatorEvent as PointerEvent;
     const x=typeof origin.clientX==='number'?origin.clientX+e.delta.x:(e.active.rect.current.translated?.left??0)+(e.active.rect.current.translated?.width??0)/2;
-    const minute=solution.timeline.start_min+(x-e.over.rect.left)/3;
+    const span=Math.max(1,solution.timeline.end_min-solution.timeline.start_min);
+    const minute=solution.timeline.start_min+(x-e.over.rect.left)*span/Math.max(1,e.over.rect.width);
     return resolveMove(solution,vid,target,x>e.over.rect.left+e.over.rect.width/2,minute);
   }
   const clear=()=>{setActiveId(null);setPreview(null);};

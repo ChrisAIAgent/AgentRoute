@@ -64,26 +64,26 @@ progress { accent-color: var(--c-primary); }
 .time-heading span { position:absolute; top:6px; font-size:var(--fs-12); white-space:nowrap; }
 .time-heading .hour { font-weight:var(--fw-bold); }
 .gantt-row { display:flex; height:var(--h-gantt-row); border-top:1px solid var(--c-border); }
-.gantt-driver { width:220px; flex-shrink:0; position:sticky; left:0; z-index:4; background:var(--c-bg-surface); padding:3px 12px; border-right:1px solid var(--c-border); }
-.gantt-driver strong, .gantt-driver small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.gantt-driver small { color:var(--c-text-secondary); }
+.gantt-driver { width:220px; flex-shrink:0; position:sticky; left:0; z-index:4; background:var(--c-bg-surface); padding:4px 10px; border-right:1px solid var(--c-border); overflow:hidden; }
+.gantt-driver strong { display:block; font-size:13px; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.gantt-driver small { display:block; font-size:10px; line-height:1.3; color:var(--c-text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .gantt-track { position:relative; isolation:isolate; }
 .tick-line { position:absolute; top:0; bottom:0; border-left:1px solid var(--c-border); }
-.gantt-block { position:absolute; min-width:44px; height:32px; background:var(--driver); color:var(--c-bg-surface); border-radius:var(--r-sm); z-index:2; overflow:hidden; padding:1px 3px; font-size:var(--fs-12); font-variant-numeric:tabular-nums; }
-.gantt-block.compact { display:flex; align-items:center; justify-content:center; }
-.gantt-block strong,.gantt-block small { display:block; overflow:hidden; white-space:nowrap; }
+.gantt-block { position:absolute; min-width:5px; height:var(--h-gantt-block); background:var(--driver); color:var(--c-bg-surface); border-radius:var(--r-sm); z-index:2; overflow:hidden; padding:0 3px; font-size:11px; font-variant-numeric:tabular-nums; }
+.gantt-block.compact { display:flex; align-items:center; justify-content:center; padding:0; }
+.gantt-block strong { display:block; font-size:11px; line-height:1.25; overflow:hidden; white-space:nowrap; }
+.gantt-block small { display:block; font-size:9px; line-height:1.2; overflow:hidden; white-space:nowrap; opacity:.9; }
 .distance-layer { position:absolute; inset:0; z-index:1; pointer-events:none; }
 .drive-segment { position:absolute; top:25px; border-top:2px solid var(--driver); min-width:1px; }
 .drive-segment small { position:absolute; bottom:3px; transform:translateX(-50%); font-size:10px; white-space:nowrap; color:var(--c-text-secondary); }
 .time-window-layer { position:absolute; inset:0; z-index:0; opacity:0.06; pointer-events:none; }
 .time-window { position:absolute; top:0; bottom:0; background:var(--driver); }
-.depot { position:absolute; top:0; font-size:10px; color:var(--driver-strong); font-weight:var(--fw-bold); z-index:3; }
-.depot.return { top:28px; }
+.depot { position:absolute; bottom:2px; font-size:10px; color:var(--driver-strong); font-weight:var(--fw-bold); z-index:3; }
 .unserved { padding:var(--sp-3); background:var(--c-bg-surface); max-height:180px; overflow:auto; }
 .unserved strong { color:var(--c-danger); }
 .unserved div { padding:3px 0; border-bottom:1px solid var(--c-border); }
 .solve-actions { display:flex; justify-content:flex-end; padding:var(--sp-3) 0; }
-.capacity-bar { height:5px; background:var(--c-border); margin-top:5px; border-radius:3px; overflow:hidden; }
+.capacity-bar { height:4px; background:var(--c-border); margin-top:2px; border-radius:3px; overflow:hidden; }
 .capacity-bar span { display:block; height:100%; background:var(--driver); }
 .over-capacity .capacity-bar span { background:var(--c-danger); }
 .over-capacity { color:var(--c-danger); }
@@ -110,10 +110,11 @@ progress { accent-color: var(--c-primary); }
 .matrix-cell span { width:100%; height:100%; }
 .matrix-cell.assigned { background:var(--driver); color:white; }
 .plan-warnings { max-height:180px; overflow:auto; }
-.map-split { height:700px; display:flex; flex-direction:column; min-height:500px; }
+.map-split { flex:1; display:flex; flex-direction:column; min-height:0; }
 .map-half { flex:0 0 var(--map-ratio); min-height:0; }
-.timeline-half { flex:1; overflow:auto; min-height:0; }
-.timeline-half .gantt-scroll { max-height:none; height:100%; }
+.timeline-half { flex:1; display:flex; flex-direction:column; overflow:hidden; min-height:0; }
+.timeline-half .unserved { flex:0 0 auto; }
+.timeline-half .gantt-scroll { flex:1; max-height:none; height:auto; min-height:0; }
 .map-divider { flex:0 0 8px; background:var(--c-border-strong); cursor:row-resize; touch-action:none; }
 .map-panel { position:relative; height:100%; min-height:180px; }
 .map-canvas { height:100%; background:#edf0ec; }
@@ -159,3 +160,46 @@ progress { accent-color: var(--c-primary); }
 /* Gate 5 diagnostic isolation; inert unless the body class is set (CDP/?diag). Formal runs keep full UI. */
 body.diag-hide-gantt .timeline-half { visibility:hidden; }
 body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
+
+/* ===== M6-01 固定工作台视口（仅 timeline 页，其余页面保持整页滚动）===== */
+.app-shell--fixed { height:100vh; display:flex; flex-direction:column; overflow:hidden; }
+.app-shell--fixed>main { flex:1; min-height:0; display:flex; flex-direction:column; }
+.app-shell--fixed .navigation, .app-shell--fixed .top-bar { flex:0 0 auto; }
+.app-shell--fixed .content { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; padding:6px 10px; }
+.app-shell--fixed .content>.dispatch-table, .app-shell--fixed .content>.dispatch-matrix { flex:1; min-height:0; overflow:auto; }
+.app-shell--fixed .content>[role=status], .app-shell--fixed .content>.inline-error, .app-shell--fixed .content>.view-state { flex:0 0 auto; }
+.app-shell--fixed .map-panel { min-height:120px; }
+/* 压缩顶部 chrome，把高度让给地图与甘特；指标与动作合并成 footer 留 M6-07。 */
+.app-shell--fixed .plan-tabs { flex:0 0 auto; margin-bottom:4px; }
+.app-shell--fixed .plan-tabs button { padding:3px 10px; font-size:var(--fs-12); }
+.app-shell--fixed .timeline-toolbar { flex:0 0 auto; padding:5px 8px; }
+.app-shell--fixed .timeline-toolbar button { padding:4px 10px; }
+.app-shell--fixed .solution-metrics { flex:0 0 auto; padding:5px 8px; font-size:var(--fs-12); gap:var(--sp-3); }
+.app-shell--fixed .plan-warnings { flex:0 0 auto; max-height:96px; }
+.app-shell--fixed .solve-actions { flex:0 0 auto; padding:6px 0 0; gap:12px; }
+.app-shell--fixed .reoptimize, .app-shell--fixed .dispatch-action { padding:7px 18px; }
+.app-shell--fixed .unserved { padding:6px 8px; max-height:120px; }
+
+/* 主滚动区滚动条沿用项目调色板（M6-01 甘特纵向滚动）。 */
+.gantt-scroll::-webkit-scrollbar { width:10px; height:10px; }
+.gantt-scroll::-webkit-scrollbar-track { background:var(--c-bg-subtle); }
+.gantt-scroll::-webkit-scrollbar-thumb { background:var(--c-border-strong); border-radius:5px; border:2px solid var(--c-bg-subtle); }
+.gantt-scroll::-webkit-scrollbar-thumb:hover { background:var(--c-text-muted); }
+
+/* ===== M6-03 重叠停点簇：计数徽标 + 每个停点独立可复现操作弹层 ===== */
+.cluster-badge { position:absolute; top:0; height:9px; min-width:12px; padding:0 3px; z-index:6; pointer-events:auto; border:0; border-radius:5px; background:var(--c-text); color:var(--c-bg-surface); font-size:8px; line-height:9px; font-weight:var(--fw-bold); cursor:pointer; }
+.cluster-badge:hover { background:var(--c-primary); }
+.cluster-popover { position:fixed; z-index:1200; width:236px; max-height:264px; overflow:auto; background:var(--c-bg-surface); border:1px solid var(--c-border-strong); border-radius:var(--r-md); box-shadow:var(--shadow-2); padding:4px; }
+.cluster-popover header { position:sticky; top:0; display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 6px; background:var(--c-bg-surface); border-bottom:1px solid var(--c-border); font-size:var(--fs-12); color:var(--c-text-secondary); }
+.cluster-popover header button { padding:0 4px; border:0; background:none; color:var(--c-text-secondary); font-size:15px; line-height:1; }
+.cluster-item { display:flex; align-items:center; gap:6px; width:100%; padding:4px 6px; border:0; border-radius:var(--r-sm); background:none; text-align:left; cursor:grab; }
+.cluster-item:hover { background:var(--c-primary-soft); }
+.cluster-item .seq { flex:0 0 auto; min-width:18px; height:18px; display:grid; place-items:center; border-radius:4px; background:var(--driver); color:#fff; font-size:10px; font-weight:var(--fw-bold); }
+.cluster-item .meta { min-width:0; }
+.cluster-item .meta strong { display:block; font-size:var(--fs-12); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.cluster-item .meta small { display:block; font-size:10px; color:var(--c-text-secondary); white-space:nowrap; }
+.cluster-item.visit-selected { outline:2px solid var(--c-primary); outline-offset:-2px; }
+.cluster-popover::-webkit-scrollbar { width:8px; }
+.cluster-popover::-webkit-scrollbar-track { background:var(--c-bg-subtle); }
+.cluster-popover::-webkit-scrollbar-thumb { background:var(--c-border-strong); border-radius:4px; }
+.cluster-popover::-webkit-scrollbar-thumb:hover { background:var(--c-text-muted); }
