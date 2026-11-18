@@ -59,7 +59,7 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
   }
   function stopFrames(){
     const a=animation.current;cancelAnimationFrame(a.frame);
-    if(a.gaps.length){const sorted=[...a.gaps].sort((x,y)=>x-y);console.debug('dispatch-drag',JSON.stringify({frames:a.gaps.length,median_frame_ms:sorted[Math.floor(sorted.length/2)],p95_frame_ms:sorted[Math.floor((sorted.length-1)*.95)],max_frame_ms:sorted.at(-1)}));}
+    if(a.gaps.length){const sorted=[...a.gaps].sort((x,y)=>x-y),mean=a.gaps.reduce((sum,gap)=>sum+gap,0)/a.gaps.length;console.debug('dispatch-drag',JSON.stringify({frames:a.gaps.length,mean_frame_ms:mean,mean_fps:1000/mean,median_frame_ms:sorted[Math.floor(sorted.length/2)],p95_frame_ms:sorted[Math.floor((sorted.length-1)*.95)],max_frame_ms:sorted.at(-1),over_budget_frames:a.gaps.filter(gap=>gap>1000/60).length}));}
   }
   const changedRef=useRef(changed);changedRef.current=changed;
   const select=useCallback((id:number)=>{setSelected(id);clearTimeout(highlightTimer.current);highlightTimer.current=setTimeout(()=>setSelected(null),2000);},[]);
