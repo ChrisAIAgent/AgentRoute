@@ -386,3 +386,12 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .map-split > .stop-details { height:var(--map-ratio); bottom:auto; }
 .map-split.lasso-mode > .stop-details { height:100%; }
 .unserved-drawer,.manage-panel { right:0; }
+.gantt-block { background:white; color:color-mix(in srgb,var(--driver) 60%,#13212a); border:1px solid color-mix(in srgb,var(--driver) 65%,#878787); }
+.gantt-block.late { border-color:#aa4900; background:#fff3dc; }
+.gantt-block.visit-selected,.gantt-block.drag-group { background:var(--driver); color:#131b20; }
+.driver-heading button { padding:0 3px; background:transparent; border:0; color:inherit; }
+@media(min-width:1500px) {
+ .app-shell--fixed { font-size:18px; }
+ .app-shell--fixed :is(.gantt-driver,.time-heading,.plan-tabs button,.map-search-box input,.rail-chip,.stop-details,.plan-footer) { font-size:16px; }
+ .gantt-block strong { font-size:14px; }
+}

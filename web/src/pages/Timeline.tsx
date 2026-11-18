@@ -244,8 +244,8 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     const rect=e.over.rect;
     const x=typeof origin.clientX==='number'?origin.clientX+e.delta.x:(e.active.rect.current.translated?.left??0)+(e.active.rect.current.translated?.width??0)/2;
     const y=typeof origin.clientY==='number'?origin.clientY+e.delta.y:(e.active.rect.current.translated?.top??0)+(e.active.rect.current.translated?.height??0)/2;
-    const span=Math.max(1,solution.timeline.end_min-solution.timeline.start_min);
-    const minute=solution.timeline.start_min+(x-rect.left)*span/Math.max(1,rect.width);
+    const span=Math.max(1,(target.endMin??solution.timeline.end_min)-(target.startMin??solution.timeline.start_min));
+    const minute=(target.startMin??solution.timeline.start_min)+(x-rect.left)*span/Math.max(1,rect.width);
     // The pointer's half of the target picks the edge; an explicit popover edge overrides it inside resolveLanding.
     const after=target.axis==='y'?y>rect.top+rect.height/2:x>rect.left+rect.width/2;
     return resolveLanding(solution,dragGroup(solution,selected,vid),target,after,minute);

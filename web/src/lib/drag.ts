@@ -1,7 +1,7 @@
 import type { Solution, Step } from '../types';
 
 export interface Move { visit_id:number; driver_id:number|null; position?:number|null }
-export interface DropTarget {kind:'row'|'block'|'cell'|'unassigned'; driverId?:number; visitId?:number; after?:boolean; axis?:'y'; float?:boolean}
+export interface DropTarget {kind:'row'|'block'|'cell'|'unassigned'; driverId?:number; visitId?:number; after?:boolean; axis?:'y'; startMin?:number; endMin?:number; float?:boolean}
 
 /** Position in the COMPLETE target route after removing the moving visit. */
 export function insertPosition(fullIds:number[],movingId:number,targetId?:number,after=false):number {

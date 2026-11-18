@@ -14,7 +14,7 @@ import {DragVisit,DropZone} from './DragParts';
 
 const DRIVER_COL=cssPx('--w-driver-col',190), MIN_WIDTH=cssPx('--w-block-min',5), BLOCK_TOP=cssPx('--gantt-block-top',9);
 const HEADER_H=cssPx('--h-gantt-header',28), ROW_H=cssPx('--h-gantt-row',45);
-const MIN_SCALE=0.8, MAX_SCALE=4;
+const MIN_SCALE=0.8;
 
 export interface GanttHandle {
   scrollToVisit: (visitId:number)=>void;
@@ -89,12 +89,20 @@ interface Props {
 }
 
 export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,suspended=false,insertion=null,group=[],onRouteAction}:Props,ref) {
-  const {start_min,end_min,ticks}=solution.timeline;
+  const [fullShift,setFullShift]=useState(false);
+  const bounds=useMemo(()=>{
+    const times=solution.drivers.filter(d=>d.steps.some(s=>s.visit_id!=null)).flatMap(d=>[d.steps[0].arrival_min,d.steps[d.steps.length-1].arrival_min]);
+    if(fullShift||!times.length)return solution.timeline;
+    const start_min=Math.floor((Math.min(...times)-5)/30)*30;
+    const end_min=Math.ceil((Math.max(...times)+5)/30)*30;
+    return {start_min,end_min,ticks:Array.from({length:(end_min-start_min)/30+1},(_,i)=>start_min+i*30)};
+  },[solution,fullShift]);
+  const {start_min,end_min,ticks}=bounds;
   const span=Math.max(1,end_min-start_min);
   const viewport=useHorizontalViewport();
   // M6-02: one runtime scale shared by ticks, blocks, time windows and (via track rect) drag landing.
   const available=Math.max(240,viewport.width-DRIVER_COL);
-  const scale=Math.min(MAX_SCALE,Math.max(MIN_SCALE,available/span));
+  const scale=Math.max(MIN_SCALE,available/span);
   const width=span*scale;
   // M6-02: keep HH:MM labels legible at narrow widths by thinning label density, not the shared scale.
   const labelStep=[30,60,120,180,240,360].find(s=>s*scale>=38)??360;
@@ -184,7 +192,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
     },
   }),[rows,rowIndex,scale,start_min]);
   return <div ref={attach} className={`gantt-scroll ${expanded?'expanded':''}`}><div className="gantt" style={{width:DRIVER_COL+width}}>
-    <div className="gantt-axis"><div className="driver-heading">Driver · Capacity · Time</div><div className="time-heading" style={{width}}>{ticks.filter(t=>t%labelStep===0&&visible((t-start_min)*scale)).map(t=><span key={t} className={t%60===0?'hour':''} style={{left:(t-start_min)*scale}}>{hhmm(t)}</span>)}</div></div>
+    <div className="gantt-axis"><div className="driver-heading">Driver · Capacity · Time <button title="切换路线时段与完整班次" aria-pressed={fullShift} onClick={()=>setFullShift(!fullShift)}>↔</button></div><div className="time-heading" style={{width}}>{ticks.filter(t=>t%labelStep===0&&visible((t-start_min)*scale)).map(t=><span key={t} className={t%60===0?'hour':''} style={{left:(t-start_min)*scale}}>{hhmm(t)}</span>)}</div></div>
     {rows.map(({d,blocks,clusters,z,colorClass})=>{
       const over=solution.warnings.some(w=>w.code==='OVER_CAPACITY'&&w.driver_id===d.id);
       const overtime=solution.warnings.some(w=>w.code==='OVERTIME'&&w.driver_id===d.id);
@@ -209,7 +217,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
           <span className={`pill pill-capacity${over?' pill-danger':''}${empty?' pill-empty':''}`} title={capacityTitle}>{over&&<AlertTriangle size={9} aria-hidden="true"/>}{empty?'—':`${loadPercent.toFixed(0)}%`}</span>
           <span className={`pill pill-time${overtime?' pill-danger':''}`} title={timeTitle}>{overtime&&<AlertTriangle size={9} aria-hidden="true"/>}{`${timePercent.toFixed(0)}%`}</span>
         </div>
-        <DropZone id={`row-${d.id}`} target={{kind:'row',driverId:d.id}} className="gantt-track" style={{width}}>
+        <DropZone id={`row-${d.id}`} target={{kind:'row',driverId:d.id,startMin:start_min,endMin:end_min}} className="gantt-track" style={{width}}>
           {ticks.filter(t=>visible((t-start_min)*scale)).map(t=><div className="tick-line" key={t} style={{left:(t-start_min)*scale}}/>)}
           <div className="time-window-layer" aria-hidden="true">{blocks.map(({s})=>s.visit?.tw_start!=null&&s.visit.tw_end!=null&&visible((s.visit.tw_start-start_min)*scale,(s.visit.tw_end-s.visit.tw_start)*scale)&&<div key={s.id} className="time-window" style={{left:(s.visit.tw_start-start_min)*scale,width:(s.visit.tw_end-s.visit.tw_start)*scale}}/>)}</div>
           {showDistance&&<div className="distance-layer" aria-hidden="true">{(()=>{
