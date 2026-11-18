@@ -82,7 +82,8 @@ def test_async_persist_activate_and_solution_isolation(client,project,small_snap
     third_plan=client.get(f"/api/solutions/{third_job.json()['result']['solution_id']}").json()
     assert third_plan['unserved'][0]['reason']=='capacity'
     assert client.get(f'/api/solutions/{ids[0]}').json()['unserved']==[]
-    assert client.get(f'/api/solutions/{ids[1]}').json()['unserved']==[]
+    assert client.get(f'/api/solutions/{ids[1]}').status_code==404
+    assert third_job.json()['result']['solution_id'] not in ids
 
 
 def test_async_hard_infeasible_is_422(client,project,small_snapshot):

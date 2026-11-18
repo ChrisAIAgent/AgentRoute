@@ -12,7 +12,8 @@ from pydantic import ValidationError
 from app.config import ROOT
 from app.errors import AppError
 from app.models import Job, Solution, timestamp
-from app.services.solutions import capture_inputs, save_plan
+from app.services.solutions import capture_inputs
+from app.services.solution_edits import save_plan
 from app.services.solver import solve
 
 PHASES=('starting','reading_inputs','matrix_ready','first_solution','search_finished','saved')

@@ -23,31 +23,6 @@ def capture_inputs(db, pid, overrides):
     return snapshot,options
 
 
-def save_plan(db, snapshot, options, plan, *, commit=True):
-    pid,version=snapshot['project']['id'],snapshot['project']['version']
-    try:
-        claim_version(db,pid,str(version))
-    except AppError as exc:
-        if exc.status in (404,409):
-            raise AppError(409,'E_INPUT_CHANGED','求解期间输入已变更，结果未保存，请重跑',{'input_version':version})
-        raise
-    number=(db.scalar(select(func.max(Solution.version_no)).where(Solution.project_id==pid)) or 0)+1
-    solution=Solution(project_id=pid,version_no=number,status='solved',solver='ortools',
-                      options=json.dumps({**options,'_snapshot':snapshot,'_timeline':plan['timeline'],'_warnings':plan['warnings']}),
-                      metrics=json.dumps(plan['metrics']),unserved=json.dumps(plan['unserved']),fingerprint=plan['fingerprint'])
-    db.add(solution)
-    db.flush()
-    for driver in plan['drivers']:
-        for step in driver['steps']:
-            db.add(Step(solution_id=solution.id,driver_id=driver['id'],**step))
-    get_project(db,pid).active_solution_id=solution.id
-    if commit:
-        db.commit()
-    else:
-        db.flush()
-    return {'solution_id':solution.id,'version':version+1,'fingerprint':solution.fingerprint}
-
-
 def summary(solution):
     return {'id':solution.id,'project_id':solution.project_id,'version_no':solution.version_no,
             'status':solution.status,'solver':solution.solver,'metrics':json.loads(solution.metrics),
@@ -74,17 +49,17 @@ def read_solution(db,sid):
     unserved=json.loads(solution.unserved)
     for item in unserved:
         item['visit']=visits.get(item['visit_id'])
-    return {**summary(solution),'drivers':list(grouped.values()),'unserved':unserved,
+    history = list(db.execute(select(Solution.id, Solution.version_no, Solution.status).where(Solution.project_id==solution.project_id)))
+    first_solved = next((r.id for r in sorted(history,key=lambda r:r.version_no) if r.status=='solved'),None)
+    return {'solution_id':solution.id,'project_version':get_project(db,solution.project_id).version,
+            'version_total':len(history),
+            'can_undo':any(r.version_no==solution.version_no-1 for r in history),
+            'can_redo':any(r.version_no==solution.version_no+1 for r in history),
+            'can_revert':first_solved is not None and first_solved!=solution.id,
+            **summary(solution),'drivers':list(grouped.values()),'unserved':unserved,
             'timeline':options.get('_timeline'),'warnings':options.get('_warnings',[]),
             'options':{k:v for k,v in options.items() if not k.startswith('_')}}
 
 
-def activate(db,sid,header):
-    solution=db.get(Solution,sid)
-    if solution is None:
-        raise AppError(404,'E_NOT_FOUND','方案不存在，请刷新')
-    claim_version(db,solution.project_id,header)
-    project=get_project(db,solution.project_id)
-    project.active_solution_id=sid
-    db.commit()
-    return {'solution_id':sid,'version':project.version}
+# Compatibility import for existing callers; all write implementation lives in edits.
+from app.services.solution_edits import save_plan

@@ -38,6 +38,23 @@ def create_app(database_url=DATABASE_URL):
 
     @application.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
+        forbidden = {'arrival_min','start_min','finish_min','arrival','start','finish'}
+        if request.method == 'PATCH' and request.url.path.endswith('/steps'):
+            def fields(value, prefix=''):
+                found = []
+                if isinstance(value, dict):
+                    for key, item in value.items():
+                        path = f'{prefix}.{key}' if prefix else key
+                        if key in forbidden:
+                            found.append(path)
+                        found.extend(fields(item, path))
+                elif isinstance(value, list):
+                    for i, item in enumerate(value):
+                        found.extend(fields(item, f'{prefix}.{i}'))
+                return found
+            illegal = fields(exc.body)
+            if illegal:
+                return JSONResponse(status_code=422, content={'code':'E_TIME_FIELD_NOT_ALLOWED', 'message':'请只提交停点目标位置，时间由服务端计算', 'detail':{'fields':illegal}})
         return JSONResponse(status_code=422, content={"code": "E_VALIDATION", "message": "输入不合法，请检查字段",
                             "detail": {"errors": [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]}})
 

@@ -5,7 +5,8 @@ from app.db import get_db
 from app.services.pagination import page
 from app.models import Solution
 from app.services.projects import get_project
-from app.services import solutions
+from app.services import solutions, solution_edits
+from app.schemas import StepsPatch
 
 router=APIRouter(prefix='/api')
 
@@ -20,4 +21,24 @@ def read(sid:int,db=Depends(get_db)):
 
 @router.post('/solutions/{sid}/activate')
 def activate(sid:int,if_match:str|None=Header(None),db=Depends(get_db)):
-    return solutions.activate(db,sid,if_match)
+    return solution_edits.activate(db,sid,if_match)
+
+
+@router.patch('/solutions/{sid}/steps')
+def move(sid:int,data:StepsPatch,if_match:str|None=Header(None),db=Depends(get_db)):
+    return solution_edits.move(db,sid,[m.model_dump() for m in data.moves],if_match)
+
+
+@router.post('/solutions/{sid}/undo')
+def undo(sid:int,if_match:str|None=Header(None),db=Depends(get_db)):
+    return solution_edits.navigate(db,sid,'undo',if_match)
+
+
+@router.post('/solutions/{sid}/redo')
+def redo(sid:int,if_match:str|None=Header(None),db=Depends(get_db)):
+    return solution_edits.navigate(db,sid,'redo',if_match)
+
+
+@router.post('/solutions/{sid}/revert-to-solved')
+def revert(sid:int,if_match:str|None=Header(None),db=Depends(get_db)):
+    return solution_edits.navigate(db,sid,'revert-to-solved',if_match)

@@ -72,3 +72,13 @@ class SolveOptions(StrictModel):
 
 class SolveRequest(StrictModel):
     options: SolveOptions = Field(default_factory=SolveOptions)
+
+
+class Move(StrictModel):
+    visit_id: int = Field(strict=True)
+    driver_id: int | None
+    position: int | None = Field(default=None, strict=True)
+
+
+class StepsPatch(StrictModel):
+    moves: list[Move] = Field(min_length=1)

@@ -43,6 +43,12 @@ def parser():
     listing=solution.add_parser('list');listing.add_argument('--project',type=int,required=True);paging(listing)
     solution.add_parser('get').add_argument('id',type=int)
     solution.add_parser('activate').add_argument('id',type=int)
+    for action in ('undo','redo','revert-to-solved'):
+        solution.add_parser(action).add_argument('id',type=int)
+    move=solution.add_parser('move');move.add_argument('id',type=int)
+    move.add_argument('--visit',type=int,required=True)
+    move.add_argument('--driver',type=int)
+    move.add_argument('--position',type=int)
     return p
 
 
@@ -120,6 +126,10 @@ def execute(client,args):
         solution=client.request('GET',f'/solutions/{args.id}')
         if args.action=='get':return solution
         project=client.request('GET',f"/projects/{solution['project_id']}")
+        if args.action=='move':
+            return client.request('PATCH',f'/solutions/{args.id}/steps',json={'moves':[{'visit_id':args.visit,'driver_id':args.driver,'position':args.position}]},headers={'If-Match':str(project['version'])})
+        if args.action in ('undo','redo','revert-to-solved'):
+            return client.request('POST',f'/solutions/{args.id}/{args.action}',headers={'If-Match':str(project['version'])})
         return client.request('POST',f'/solutions/{args.id}/activate',headers={'If-Match':str(project['version'])})
 
 
