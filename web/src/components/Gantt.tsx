@@ -6,7 +6,7 @@ import {DragVisit,DropZone} from './DragParts';
 
 const SCALE = 3, MIN_WIDTH = 44, LANE_HEIGHT = 38, BLOCK_TOP = 30;
 
-export default memo(function Gantt({solution,expanded,selected,onSelect,busy}:{solution:Solution;expanded:boolean;selected:number|null;onSelect:(id:number)=>void;busy:boolean}) {
+export default memo(function Gantt({solution,expanded,selected,onSelect,busy}:{solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number)=>void;busy:boolean}) {
   const {start_min,end_min,ticks}=solution.timeline;
   const width=(end_min-start_min)*SCALE+MIN_WIDTH;
   const viewport=useHorizontalViewport();
@@ -43,7 +43,7 @@ export default memo(function Gantt({solution,expanded,selected,onSelect,busy}:{s
             return <div key={s.id} className="drive-segment" style={{left,width:length}}><small style={{left:length/2}}>{s.distance_km?.toFixed(1)} km</small></div>;
           })}</div>
           {d.steps.filter(s=>s.visit_id==null&&visible(((s.start_min??s.arrival_min)-start_min)*SCALE)).map(s=><span key={s.id} className="depot" style={{left:((s.start_min??s.arrival_min)-start_min)*SCALE,top:height-18}} title={`${s.stop_number}: ${hhmm(s.arrival_min)}`}>{s.stop_number}</span>)}
-          {blocks.filter(b=>visible(b.left,b.blockWidth)).map(({s,left,blockWidth,lane,compact})=><DragVisit key={s.id} id={`gantt-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:d.id,visitId:s.visit_id!}} className={`gantt-block${compact?' compact':''} ${solution.warnings.some(w=>w.code==='LATE'&&w.visit_id===s.visit_id)?'late':''}`} selected={selected===s.visit_id} disabled={busy} onSelect={onSelect} attributes={{'data-step-id':s.id,'data-visit-id':s.visit_id,'data-arrival-min':s.arrival_min,'data-start-min':s.start_min,'data-finish-min':s.finish_min}} style={{left,width:blockWidth,top:BLOCK_TOP+lane*LANE_HEIGHT}} title={`${s.visit?.name} · 到达 ${hhmm(s.arrival_min)} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 时间窗 ${s.visit?.tw_start==null?'不限':hhmm(s.visit.tw_start)}–${s.visit?.tw_end==null?'不限':hhmm(s.visit.tw_end)} · 货量 ${s.load}`}>
+          {blocks.filter(b=>visible(b.left,b.blockWidth)).map(({s,left,blockWidth,lane,compact})=><DragVisit key={s.id} id={`gantt-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:d.id,visitId:s.visit_id!}} className={`gantt-block${compact?' compact':''} ${solution.warnings.some(w=>w.code==='LATE'&&w.visit_id===s.visit_id)?'late':''}`} selected={selected.has(s.visit_id!)} disabled={busy} onSelect={onSelect} attributes={{'data-step-id':s.id,'data-visit-id':s.visit_id,'data-arrival-min':s.arrival_min,'data-start-min':s.start_min,'data-finish-min':s.finish_min}} style={{left,width:blockWidth,top:BLOCK_TOP+lane*LANE_HEIGHT}} title={`${s.visit?.name} · 到达 ${hhmm(s.arrival_min)} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 时间窗 ${s.visit?.tw_start==null?'不限':hhmm(s.visit.tw_start)}–${s.visit?.tw_end==null?'不限':hhmm(s.visit.tw_end)} · 货量 ${s.load}`}>
             <strong>{s.stop_number}{!compact&&` ${s.visit?.name}`}</strong>{!compact&&<small>{hhmm(s.finish_min)} · {s.load}</small>}
           </DragVisit>)}
         </DropZone>

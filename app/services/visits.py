@@ -15,3 +15,33 @@ def patch_visit(db, vid, data, header):
     visit.geocode_state = "manual" if visit.lat is not None and visit.lng is not None else "pending"
     db.commit()
     return {"item": serialize(visit), "version": get_project(db, visit.project_id).version}
+
+
+def delete_visit(db, vid, header):
+    import json
+    from sqlalchemy import select, func
+    from app.models import Solution
+    from app.services import solution_edits as edits
+    from app.services.manual_plan import recompute
+    with edits.transaction(db):
+        visit = db.get(Visit, vid)
+        if visit is None or visit.archived:
+            from app.errors import AppError
+            raise AppError(404, 'E_NOT_FOUND', '停点不存在')
+        claim_version(db, visit.project_id, header)
+        project = get_project(db, visit.project_id)
+        visit.archived = 1
+        active = db.get(Solution, project.active_solution_id) if project.active_solution_id else None
+        if active:
+            current = edits.complete(db, active)
+            stored = json.loads(active.options)
+            snapshot = stored['_snapshot']
+            snapshot['visits'] = [v for v in snapshot['visits'] if v['id'] != vid]
+            orders = {d['id']: [s['visit_id'] for s in d['steps'] if s['visit_id'] is not None and s['visit_id'] != vid] for d in current['drivers']}
+            departures = {d['id']: d['steps'][0]['arrival_min'] for d in current['drivers'] if d['steps']}
+            unserved = [{k:v for k,v in u.items() if k != 'visit'} for u in current['unserved'] if u['visit_id'] != vid]
+            plan = recompute(snapshot, orders, departures, unserved, current['metrics']['solver_version'])
+            identity = (db.scalar(select(func.max(Solution.id))) or 0) + 1
+            edits.truncate(db, project.id, active.version_no)
+            edits.persist(db, snapshot, {k:v for k,v in stored.items() if not k.startswith('_')}, plan, active.version_no + 1, 'edited', identity)
+        return {'version': project.version}

@@ -17,7 +17,7 @@ def capture_inputs(db, pid, overrides):
     options=SolveOptions.model_validate(requested).model_dump()
     snapshot={'project':serialize(project),
               'drivers':[serialize(d) for d in db.scalars(select(Driver).where(Driver.project_id==pid).order_by(Driver.id))],
-              'visits':[serialize(v) for v in db.scalars(select(Visit).where(Visit.project_id==pid).order_by(Visit.id))]}
+              'visits':[serialize(v) for v in db.scalars(select(Visit).where(Visit.project_id==pid,Visit.archived==0).order_by(Visit.id))]}
     if db.scalar(select(Project.version).where(Project.id==pid)) != version:
         raise AppError(409,'E_INPUT_CHANGED','读取输入期间数据已变更，请重跑')
     return snapshot,options

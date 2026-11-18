@@ -52,6 +52,7 @@ class Driver(Base):
 class Visit(Base):
     __tablename__ = "visit"
     id = Column(Integer, primary_key=True)
+    archived = Column(Integer, nullable=False, default=0)
     project_id = Column(Integer, ForeignKey("project.id", ondelete="CASCADE"), nullable=False, index=True)
     name = Column(Text, nullable=False)
     address = Column(Text)

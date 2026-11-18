@@ -143,6 +143,10 @@ def navigate(db, sid, action, header):
         target = db.scalar(query)
         if target is None:
             raise AppError(409, code, '没有可回退或恢复的方案')
+        from app.models import Visit
+        removed = set(db.scalars(select(Visit.id).where(Visit.project_id == row.project_id, Visit.archived == 1)))
+        if removed.intersection(v['id'] for v in json.loads(target.options).get('_snapshot', {}).get('visits', [])):
+            raise AppError(409, 'E_INPUT_CHANGED', '该历史版本含已删除停点，不能恢复，请重新优化')
         project.active_solution_id = target.id
         db.flush()
         return complete(db, target)

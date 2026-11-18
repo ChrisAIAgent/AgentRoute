@@ -30,7 +30,7 @@ def serialize(entity):
 
 def detail(db, project):
     result = serialize(project)
-    result["visit_count"] = db.scalar(select(func.count()).select_from(Visit).where(Visit.project_id == project.id))
+    result["visit_count"] = db.scalar(select(func.count()).select_from(Visit).where(Visit.project_id == project.id, Visit.archived == 0))
     result["driver_count"] = db.scalar(select(func.count()).select_from(Driver).where(Driver.project_id == project.id))
     solution=db.get(Solution,project.active_solution_id) if project.active_solution_id else None
     result["current_solution"] = solution.id if solution else None

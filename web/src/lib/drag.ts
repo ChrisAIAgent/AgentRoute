@@ -1,6 +1,6 @@
 import type { Solution, Step } from '../types';
 
-export interface Move { visit_id:number; driver_id:number|null; position?:number }
+export interface Move { visit_id:number; driver_id:number|null; position?:number|null }
 export interface DropTarget {kind:'row'|'block'|'cell'|'unassigned'; driverId?:number; visitId?:number}
 
 /** Position in the COMPLETE target route after removing the moving visit. */

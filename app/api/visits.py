@@ -5,7 +5,7 @@ from app.db import get_db
 from app.models import Visit
 from app.schemas import VisitPatch
 from app.services.projects import get_project, serialize
-from app.services.visits import patch_visit
+from app.services.visits import patch_visit, delete_visit
 
 router = APIRouter(prefix="/api")
 
@@ -13,7 +13,7 @@ router = APIRouter(prefix="/api")
 def visits(pid: int, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
            q: str = "", db=Depends(get_db)):
     get_project(db, pid)
-    filters = [Visit.project_id == pid]
+    filters = [Visit.project_id == pid, Visit.archived == 0]
     if q:
         filters.append(or_(Visit.name.contains(q, autoescape=True), Visit.address.contains(q, autoescape=True)))
     total = db.scalar(select(func.count()).select_from(Visit).where(*filters))
@@ -23,3 +23,7 @@ def visits(pid: int, limit: int = Query(50, ge=1, le=500), offset: int = Query(0
 @router.patch("/visits/{vid}")
 def patch(vid: int, data: VisitPatch, if_match: str | None = Header(None), db=Depends(get_db)):
     return patch_visit(db, vid, data.model_dump(exclude_unset=True), if_match)
+
+@router.delete('/visits/{vid}')
+def delete(vid: int, if_match: str | None = Header(None), db=Depends(get_db)):
+    return delete_visit(db, vid, if_match)

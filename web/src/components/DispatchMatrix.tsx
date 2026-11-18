@@ -5,7 +5,7 @@ import {visibleRange} from '../lib/drag';
 import {useHorizontalViewport} from '../hooks/useHorizontalViewport';
 import {DragVisit,DropZone} from './DragParts';
 
-export default memo(function DispatchMatrix({solution,selected,onSelect,busy}:{solution:Solution;selected:number|null;onSelect:(id:number)=>void;busy:boolean}){
+export default memo(function DispatchMatrix({solution,selected,onSelect,busy}:{solution:Solution;selected:Set<number>;onSelect:(id:number)=>void;busy:boolean}){
   const [search,setSearch]=useState(''),[onlyUnassigned,setOnlyUnassigned]=useState(false),[sort,setSort]=useState('name');
   const viewport=useHorizontalViewport();
   const unassigned=useMemo(()=>new Set(solution.unserved.map(u=>u.visit_id)),[solution]);
@@ -25,7 +25,7 @@ export default memo(function DispatchMatrix({solution,selected,onSelect,busy}:{s
       {solution.drivers.map((d,i)=>{const assignments=new Map(d.steps.filter(s=>s.visit_id!=null).map(s=>[s.visit_id!,s.stop_number]));const over=solution.warnings.some(w=>w.code==='OVER_CAPACITY'&&w.driver_id===d.id);
         return <div key={d.id} className={`matrix-row driver-${i%12+1}`} data-matrix-driver={d.id}><div className={`matrix-driver ${over?'over-capacity':''}`}><strong>{d.name}</strong></div><div className="matrix-track" style={{width:visits.length*32}}>{columns.map((v,j)=>{
           const position=assignments.get(v.id),late=position&&solution.warnings.some(w=>w.code==='LATE'&&w.visit_id===v.id);
-          const className=`matrix-cell ${position?'assigned':''} ${late?'late':''} ${selected===v.id?'visit-selected':''}`;
+          const className=`matrix-cell ${position?'assigned':''} ${late?'late':''} ${selected.has(v.id)?'visit-selected':''}`;
           return position?<DragVisit key={v.id} id={`matrix-${d.id}-${v.id}`} visitId={v.id} target={{kind:'cell',driverId:d.id,visitId:v.id}} className={className} style={{left:(start+j)*32}} title={`${v.name} · ${d.name} · 第 ${position} 站`} onSelect={onSelect} disabled={busy}>{position}</DragVisit>:
             <DropZone key={v.id} id={`matrix-${d.id}-${v.id}`} target={{kind:'cell',driverId:d.id,visitId:v.id}} className={className} style={{left:(start+j)*32}}><span title={`${v.name} → ${d.name}`} onClick={()=>onSelect(v.id)}>&nbsp;</span></DropZone>;
         })}</div></div>;

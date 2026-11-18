@@ -11,6 +11,9 @@ import {hhmm,duration} from '../lib/time';
 import {resolveMove,changesOrder} from '../lib/drag';
 import type {Move,DropTarget} from '../lib/drag';
 import {useSolution} from '../hooks/useSolution';
+import MapPanel from '../components/MapPanel';
+import MapSplit from '../components/MapSplit';
+import {mergeSelection} from '../lib/map/geometry';
 
 const phases:Record<string,string>={starting:'启动求解进程',reading_inputs:'读取输入',matrix_ready:'距离矩阵完成',first_solution:'首解已找到',search_finished:'路线搜索完成',saved:'已保存'};
 const priority:Record<string,number>={unassigned:0,block:1,cell:1,row:2};
@@ -48,7 +51,7 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
   const plan=useSolution(project,onError),{solution}=plan;
   const [jobId,setJobId]=useState<string|null>(()=>localStorage.getItem(`solve-${project.id}`)),[job,setJob]=useState<Job|null>(null);
   const [starting,setStarting]=useState(false),[expanded,setExpanded]=useState(false),[error,setError]=useState('');
-  const [activeId,setActiveId]=useState<number|null>(null),[preview,setPreview]=useState<Move|null>(null),[selected,setSelected]=useState<number|null>(null);
+  const [activeId,setActiveId]=useState<number|null>(null),[preview,setPreview]=useState<Move|null>(null),[selected,setSelected]=useState<Set<number>>(new Set());
   const highlightTimer=useRef<ReturnType<typeof setTimeout>>();
   const animation=useRef({frame:0,last:0,gaps:[] as number[]});
   useEffect(()=>()=>cancelAnimationFrame(animation.current.frame),[]);
@@ -62,9 +65,18 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
     if(a.gaps.length){const sorted=[...a.gaps].sort((x,y)=>x-y),mean=a.gaps.reduce((sum,gap)=>sum+gap,0)/a.gaps.length;console.debug('dispatch-drag',JSON.stringify({frames:a.gaps.length,mean_frame_ms:mean,mean_fps:1000/mean,median_frame_ms:sorted[Math.floor(sorted.length/2)],p95_frame_ms:sorted[Math.floor((sorted.length-1)*.95)],max_frame_ms:sorted.at(-1),over_budget_frames:a.gaps.filter(gap=>gap>1000/60).length}));}
   }
   const changedRef=useRef(changed);changedRef.current=changed;
-  const select=useCallback((id:number)=>{setSelected(id);clearTimeout(highlightTimer.current);highlightTimer.current=setTimeout(()=>setSelected(null),2000);},[]);
+  const select=useCallback((id:number)=>{setSelected(new Set([id]));clearTimeout(highlightTimer.current);highlightTimer.current=setTimeout(()=>setSelected(new Set()),2000);},[]);
   useEffect(()=>()=>clearTimeout(highlightTimer.current),[]);
   const busy=plan.busy||starting||!!jobId;
+  const mapSelect=useCallback((ids:number[],mode:'replace'|'union'|'subtract')=>{clearTimeout(highlightTimer.current);setSelected(previous=>mergeSelection(previous,ids,mode));},[]);
+  useEffect(()=>{const clear=(event:KeyboardEvent)=>{if(event.key==='Escape')mapSelect([],'replace');};window.addEventListener('keydown',clear);return()=>window.removeEventListener('keydown',clear);},[mapSelect]);
+  async function deleteSelected(ids:number[]){
+    try{
+      let version=(await api<Project>(`/projects/${project.id}`)).version;
+      for(const id of ids){const result=await api<{version:number}>(`/visits/${id}`,'DELETE',undefined,version);version=result.version;}
+      mapSelect([],'replace');await changedRef.current();await plan.reload();
+    }catch(error){onError(error);}
+  }
   const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}),useSensor(KeyboardSensor));
   const key=`solve-${project.id}`;
   useEffect(()=>{if(!jobId)return;let active=true;let timer:ReturnType<typeof setTimeout>;localStorage.setItem(key,jobId);
@@ -99,8 +111,8 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
     {plan.busy&&<p role="status">正在保存方案…</p>}
     {jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
     {solution?<><div className="solution-metrics"><span>{solution.drivers.length} 辆车</span><span>{solution.metrics.total_distance_km.toFixed(2)} km</span><span>{solution.metrics.total_time_min} 分钟</span><span>迟到 {solution.metrics.late_count} 单 / {solution.metrics.late_minutes} 分钟</span><span>未分配 {solution.unserved.length}</span></div>
-      <Gantt solution={solution} expanded={expanded} selected={selected} onSelect={select} busy={busy}/>
-      <DropZone id="unassigned" target={{kind:'unassigned'}} className="unserved"><strong>未分配 ({solution.unserved.length})</strong><div className="unassigned-chips">{solution.unserved.map(u=><DragVisit id={`unassigned-${u.visit_id}`} key={u.visit_id} visitId={u.visit_id} onSelect={select} disabled={busy} selected={selected===u.visit_id} className="unassigned-chip" title={`${u.visit?.name??u.visit_id} · ${u.reason} · ${reasonDetail(u.detail,solution)}`}>{u.visit?.name??u.visit_id}</DragVisit>)}</div>{solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {reasonDetail(u.detail,solution)}</div>)}</DropZone>
+      <MapSplit map={<MapPanel project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected}/>}><Gantt solution={solution} expanded={expanded} selected={selected} onSelect={select} busy={busy}/></MapSplit>
+      <DropZone id="unassigned" target={{kind:'unassigned'}} className="unserved"><strong>未分配 ({solution.unserved.length})</strong><div className="unassigned-chips">{solution.unserved.map(u=><DragVisit id={`unassigned-${u.visit_id}`} key={u.visit_id} visitId={u.visit_id} onSelect={select} disabled={busy} selected={selected.has(u.visit_id)} className="unassigned-chip" title={`${u.visit?.name??u.visit_id} · ${u.reason} · ${reasonDetail(u.detail,solution)}`}>{u.visit?.name??u.visit_id}</DragVisit>)}</div>{solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {reasonDetail(u.detail,solution)}</div>)}</DropZone>
       <DispatchMatrix solution={solution} selected={selected} onSelect={select} busy={busy}/>
       <div className="plan-warnings">{solution.warnings.map((w,i)=><p key={i} className="inline-error">{warningText(w)}</p>)}</div>
     </>:<p>尚未生成路线</p>}
