@@ -87,3 +87,9 @@ node tests/acceptance_daily.mjs http://127.0.0.1:18098 19297 data/acceptance/gat
 ```
 
 未执行真实非开发机物理双击、生产后台接收导出、跨真实午夜等待日志轮转；便携验收以隔离 PATH + 离线代理的嵌入式 runtime 模拟非开发机环境。
+
+## ADR-021 修复后复验（受测提交 d97af2f，2026-11-19）
+
+- 日常分单链路复跑通过（`tests/acceptance_daily.mjs`，证据 `data/acceptance/placeholder/daily3/`）：79 已分配、unserved 0；11 辆均为普通车（含 `MTL-挂单号1`，不再命中占位模式）；主 CSV 101×31、summary 11×4 与 preview 一致；单车重排其他车逐字段不变；刷新持久化。零站挂单号作普通空车用例见 `tests/acceptance_placeholder.mjs` PH-08（两行 depot、Arrive 有值、summary 0/0/0）。
+- 性能口径沿用本文 Gate 5 原记录与 ADR-020；本次为功能口径复验，未重跑 300 点/10 车三连 trace（随第三批验收一并执行）。M6/第二批功能验收在干净 Chrome 复跑通过（`data/acceptance/placeholder/m6b/`、`m6b2b/`）；旧 Chrome 的 DPI 漂移曾使 1033×648 override 缩为 CSS 689×432 造成 layout 误报，已用新 Chrome 排除，非代码回归。
+- 后端 118 通过、前端 Vitest 49/9、tsc 与生产构建通过；Gate 4 基线 7 对回放 PASS（普通车辆口径，受测提交 d97af2f）。
