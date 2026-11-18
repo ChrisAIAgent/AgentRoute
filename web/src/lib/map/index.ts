@@ -289,16 +289,8 @@ export class MapAdapter {
     this.pristine = false;
     this.map.stop();
     const target: L.LatLngTuple = [point.lat, point.lng];
-    const zoom = Math.max(this.map.getZoom(), 15);
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      this.map.setView(target, zoom, {animate: false});
-      return;
-    }
-    if (zoom === this.map.getZoom()) {
-      this.map.panTo(target, {animate: true, duration: 0.55});
-    } else {
-      this.map.flyTo(target, zoom, {duration: 0.65});
-    }
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.map.panTo(target, {animate: !reducedMotion, duration: 0.9});
   }
 
   fitPoints(points: GeoPoint[]): void {
