@@ -53,6 +53,9 @@ def prune(db, pid, current_id):
 
 
 def persist(db, snapshot, options, plan, number, status, identity):
+    placeholders={d['id'] for d in snapshot['drivers'] if d.get('is_placeholder')}
+    if any(d['id'] in placeholders and d['number_of_stops'] for d in plan['drivers']):
+        raise AppError(422, 'E_VALIDATION', '占位司机不能分配停点')
     row = Solution(id=identity, project_id=snapshot['project']['id'], version_no=number, status=status, solver='ortools',
                    options=json.dumps({**options, '_snapshot':snapshot, '_timeline':plan['timeline'], '_warnings':plan['warnings']}),
                    metrics=json.dumps(plan['metrics']), unserved=json.dumps(plan['unserved']), fingerprint=plan['fingerprint'])
@@ -122,6 +125,8 @@ def move(db, sid, moves, header):
                 index = position-1 if position is not None and 1 <= position <= len(order)+1 else len(order)
                 order.insert(index, vid)
                 remaining.pop(vid, None)
+        if any(orders[d['id']] for d in current['drivers'] if d.get('is_placeholder')):
+            raise AppError(422, 'E_VALIDATION', '占位司机不能分配停点')
         assigned = [vid for order in orders.values() for vid in order]
         if len(assigned) != len(set(assigned)) or set(assigned) & set(remaining) or set(assigned) | set(remaining) != ids:
             raise AppError(422, 'E_VALIDATION', '停点去向校验失败')
@@ -195,7 +200,7 @@ def force_schedule(db, sid, header):
             best = None
             reasons = []
             for driver in current['drivers']:
-                if driver.get('locked'):
+                if driver.get('locked') or driver.get('is_placeholder'):
                     continue
                 for position in range(len(orders[driver['id']])+1):
                     candidate = {did:list(ids) for did,ids in orders.items()}

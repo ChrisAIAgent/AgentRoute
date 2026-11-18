@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from openpyxl import load_workbook
 from sqlalchemy import select, func
 
-from app.config import COLUMN_ALIASES
+from app.config import COLUMN_ALIASES, DEFAULT_PLACEHOLDER_PATTERN
 from app.errors import AppError
 from app.models import Driver, Visit
 from app.services.projects import claim_version, get_project
@@ -34,7 +34,7 @@ class ImportStore:
             raise AppError(404, "IMPORT_EXPIRED", "导入预览不存在或已过期，请重新上传")
         return job
 
-    def start(self, pid, kind, filename, content, mapping=None, existing=(), existing_trips=(), defaults=None):
+    def start(self, pid, kind, filename, content, mapping=None, existing=(), defaults=None):
         if kind not in ("drivers", "visits"):
             raise AppError(422, "E_VALIDATION", "类型必须为 drivers 或 visits")
         if not filename.lower().endswith((".xlsx", ".csv")):
@@ -51,10 +51,10 @@ class ImportStore:
             job = dict(import_id=key, project_id=pid, kind=kind, state="parsing", done=0, total=None,
                        created=time.monotonic(), columns=[], mapping={}, rows=[], issues=[], encoding=None, defaults=defaults or {})
             self.jobs[key] = job
-        self.pool.submit(self._parse, job, filename, content, mapping, existing, existing_trips)
+        self.pool.submit(self._parse, job, filename, content, mapping, existing)
         return key
 
-    def _parse(self, job, filename, content, mapping, existing, existing_trips):
+    def _parse(self, job, filename, content, mapping, existing):
         try:
             if filename.lower().endswith(".xlsx"):
                 workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
@@ -96,7 +96,8 @@ class ImportStore:
                 raise ValueError("列映射含未知字段或源列，请重新选择")
             job["mapping"], job["raw"] = mapping, raw
             job["state"], job["done"], job["total"] = "validating", 0, len(raw)
-            rows, issues = validate(job["kind"], raw, mapping, lambda done: job.update(done=done), existing, existing_trips)
+            pattern = job["defaults"].get("placeholder_driver_pattern", DEFAULT_PLACEHOLDER_PATTERN)
+            rows, issues = validate(job["kind"], raw, mapping, lambda done: job.update(done=done), existing, pattern)
             job.update(rows=rows, issues=issues, state="ready")
         except Exception as exc:
             job.update(state="failed", error=f"文件解析失败：{exc}；请检查格式后重新上传")
@@ -131,9 +132,7 @@ def start_preview(db, store, pid, kind, filename, content, mapping):
     project=get_project(db, pid)
     model = Driver if kind == "drivers" else Visit
     existing = list(db.scalars(select(model.name).where(model.project_id == pid)))
-    trips = [dict(name=d.name, person_key=d.person_key, shift_start=d.shift_start, shift_end=d.shift_end)
-             for d in db.scalars(select(Driver).where(Driver.project_id == pid))] if kind == "drivers" else []
-    return store.start(pid, kind, filename, content, mapping, existing, trips, json.loads(project.settings))
+    return store.start(pid, kind, filename, content, mapping, existing, json.loads(project.settings))
 
 
 def commit(db, store, pid, key, header):
@@ -152,9 +151,8 @@ def _commit(db, store, pid, key, header):
         claim_version(db, pid, header)
         model = Driver if job["kind"] == "drivers" else Visit
         existing = list(db.scalars(select(model.name).where(model.project_id == pid)))
-        existing_trips = [dict(name=d.name, person_key=d.person_key, shift_start=d.shift_start, shift_end=d.shift_end)
-                          for d in db.scalars(select(Driver).where(Driver.project_id == pid))] if model is Driver else []
-        rows, issues = validate(job["kind"], job["raw"], job["mapping"], existing=existing, existing_trips=existing_trips)
+        pattern = json.loads(get_project(db,pid).settings).get("placeholder_driver_pattern", DEFAULT_PLACEHOLDER_PATTERN)
+        rows, issues = validate(job["kind"], job["raw"], job["mapping"], existing=existing, placeholder_pattern=pattern)
         if any(i["level"] == "blocker" for i in issues):
             db.rollback()
             raise AppError(422, "E_VALIDATION", "存在阻断项，请修正源表或列映射后重试", {"issues": issues})

@@ -19,7 +19,7 @@ def main():
         name = f"11.17阶段1验收-{time.time_ns()}"
         project = check(client.post('/api/projects', json={'name':name,'plan_date':'2026-11-17'}))
         pid, blockers = project['id'], 0
-        for kind, path, expected in [('drivers','司机Excel表/二车sample-drivers.xlsx',6),('visits','停点/11.17蒙特全部停点（23点）.xlsx',150)]:
+        for kind, path, expected in [('drivers','Daily Data/司机Excel表/11.17/二车sample-drivers.xlsx',6),('visits','Daily Data/停点/11.17/11.17蒙特全部停点（23点）.xlsx',150)]:
             source=ROOT/path
             key=check(client.post(f'/api/projects/{pid}/imports/preview',data={'kind':kind},files={'file':(source.name,source.read_bytes())}))['import_id']
             for _ in range(300):

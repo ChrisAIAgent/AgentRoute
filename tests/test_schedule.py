@@ -31,14 +31,14 @@ def test_empty_and_overnight_rows(small_snapshot):
         assert all(s['load'] is None and s['idle_min']==0 and s['distance_m']==0 for s in d['steps'])
 
 
-def test_actual_route_occupancy_warning(small_snapshot):
+def test_independent_driver_rows_ignore_person_metadata(small_snapshot):
     small_snapshot['visits']=small_snapshot['visits'][:2]
     small_snapshot['drivers']=small_snapshot['drivers'][:2]
     for d in small_snapshot['drivers']:d['person_key']='same-person'
     matrix=build_matrix(small_snapshot)
     routes={1:{'departure':690,'visits':[(1,700)]},2:{'departure':690,'visits':[(2,700)]}}
     plan=build_plan(small_snapshot,routes,matrix,[],SolveOptions().model_dump(),0,'9.15.6755')
-    assert plan['warnings'][0]['code']=='ROUTE_OCCUPANCY_OVERLAP'
+    assert plan['warnings']==[]
     routes[2]={'departure':800,'visits':[(2,810)]}
     plan=build_plan(small_snapshot,routes,matrix,[],SolveOptions().model_dump(),0,'9.15.6755')
     assert plan['warnings']==[]  # Availability overlaps; actual routes do not.

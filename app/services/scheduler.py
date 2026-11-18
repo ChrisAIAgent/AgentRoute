@@ -99,12 +99,6 @@ def build_plan(snapshot, routes, matrix, unserved, options, solve_ms, solver_ver
     if len(set(unserved_ids))!=len(unserved_ids) or assigned.intersection(unserved_ids) or assigned.union(unserved_ids)!=set(visits):
         raise AppError(422,'E_INFEASIBLE','停点去向校验失败，请重新求解')
     warnings=[]
-    occupied=[d for d in drivers if d['number_of_stops']]
-    for i,a in enumerate(occupied):
-        for b in occupied[i+1:]:
-            if a['person_key']==b['person_key'] and max(a['steps'][0]['arrival_min'],b['steps'][0]['arrival_min']) < min(a['steps'][-1]['arrival_min'],b['steps'][-1]['arrival_min']):
-                warnings.append({'code':'ROUTE_OCCUPANCY_OVERLAP','person_key':a['person_key'],
-                                 'driver_ids':[a['id'],b['id']],'detail':'同人两趟实际路线占用时间重叠，请人工复核'})
     axis_start = math.floor((min(min(d['shift_start'],d['steps'][0]['arrival_min']) for d in drivers)-30)/30)*30
     axis_end = math.ceil((max(max(shift_end(d),d['steps'][-1]['arrival_min']) for d in drivers)+30)/30)*30
     metrics=dict(vehicles_used=used,unserved=len(unserved),total_distance_km=distance/1000,total_time_min=total_time,

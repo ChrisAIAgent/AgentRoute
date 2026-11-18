@@ -4,7 +4,7 @@ import re
 from datetime import datetime, time
 from decimal import Decimal, ROUND_HALF_UP
 
-from app.config import COLUMN_ALIASES
+from app.config import COLUMN_ALIASES, DEFAULT_PLACEHOLDER_PATTERN
 
 
 def text(value):
@@ -45,7 +45,7 @@ def coordinate(value, bound):
     return number
 
 
-def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), existing_trips=()):
+def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), placeholder_pattern=DEFAULT_PLACEHOLDER_PATTERN):
     rows, issues, seen = [], [], set(existing)
     required = {"name", "shift_start", "shift_end", "start_address"} if kind == "drivers" else {"name", "duration_min"}
     for done, (line, raw) in enumerate(raw_rows, 1):
@@ -113,26 +113,10 @@ def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), exis
             if row.get('end_address') and row['end_address'] != row.get('start_address') and row.get('end_lat') is None:
                 issue('warning', 'end_address', '终点不同于起点，请在司机编辑中补终点坐标后求解')
             name = row.get("name", "")
-            row["person_key"] = name[:-2] if name.endswith("-2") else name
-            row["trip_seq"] = 2 if name.endswith("-2") else 1
+            row["person_key"] = name
+            row["is_placeholder"] = int(bool(placeholder_pattern and re.search(placeholder_pattern, name)))
+            if row["is_placeholder"]:
+                issue('info', 'name', f'{name}：占位，不参与求解')
         rows.append(row)
         progress(done)
-    if kind == "drivers":
-        known = list(existing_trips)
-        for (line, _), row in zip(raw_rows, rows):
-            if "shift_start" not in row or "shift_end" not in row:
-                continue
-            start, end = row["shift_start"], row["shift_end"]
-            end += 1440 if end < start else 0
-            for other in known:
-                if other.get("person_key") != row["person_key"]:
-                    continue
-                other_start, other_end = other["shift_start"], other["shift_end"]
-                other_end += 1440 if other_end < other_start else 0
-                if max(start, other_start) < min(end, other_end):
-                    issues.append({"row": line, "level": "warning", "field": "shift_start/shift_end",
-                                   "message": f"同人趟次 {other['name']} 与 {row['name']} 班次重叠，请复核班次；当前不阻断导入"})
-            known.append(row)
-    # ADR-007: solver-stage validation must use actual departure-to-return occupancy;
-    # shift availability overlap is only an import warning.
     return rows, issues

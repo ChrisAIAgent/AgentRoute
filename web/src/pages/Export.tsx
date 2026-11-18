@@ -11,7 +11,7 @@ export default function Export({project,onError}:{project:Project;onError:(e:unk
   useEffect(()=>{void api<Preview>(`/projects/${project.id}/export/preview`).then(setPreview).catch(onError);},[project.id,project.version]);
   const table = preview?.formats[kind];
   return <section className="export-page">
-    <p>UTF-8 无 BOM · CRLF · 31 列固定契约 · 距离 km、时间分钟。显示单位不会改变导出。</p>
+    <p>UTF-8 无 BOM · CRLF · 31 列固定契约 · 距离 km、时间分钟。里程为几何模型估计值，非路网距离。</p>
     <div className="actions">
       <label>预览<select value={kind} onChange={e=>setKind(e.target.value)}><option value="solution">solution</option><option value="summary">summary</option></select></label>
       {['solution','summary','all'].map(format=><a className="download-link" key={format} href={`/api/projects/${project.id}/export/${format}`} download>下载 {format==='all'?'两份 CSV (ZIP)':format+'.csv'}</a>)}

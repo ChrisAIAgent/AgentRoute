@@ -6,7 +6,7 @@ type Values = Record<string, string | number | boolean>;
 const groups: [string, string[]][] = [
   ['优化偏好', ['optimization_preference', 'auto_balance', 'avoid_tolls', 'use_traffic']],
   ['时间', ['tw_mode', 'fixed_departure', 'strict_start', 'stop_lateness_penalty', 'driver_lateness_penalty']],
-  ['导入默认值', ['default_duration_min', 'default_load']],
+  ['导入默认值', ['default_duration_min', 'default_load', 'placeholder_driver_pattern']],
   ['显示单位', ['distance_unit', 'time_unit']],
   ['地图', ['map_provider', 'map_key', 'tile_url', 'tile_attribution', 'road_factor']],
   ['导出', ['export_prefix', 'include_custom_columns']],
@@ -19,6 +19,7 @@ const labels: Record<string, string> = {
   distance_unit: '距离单位', time_unit: '时长单位', map_provider: '地图', map_key: '可选地图密钥', road_factor: '道路距离系数',
   export_prefix: '文件名前缀', include_custom_columns: '含自定义列（默认 31 列）', language: '界面语言',
   tile_url: '自定义瓦片地址', tile_attribution: '瓦片版权信息',
+  placeholder_driver_pattern: '占位司机名称匹配',
 };
 const choices: Record<string, [string,string][]> = {
   optimization_preference: [['balanced','均衡'],['distance','最短距离'],['time','最短时间']],
@@ -65,7 +66,8 @@ export default function Settings({project, changed, onError}: {project:Project; 
           typeof values[key] === 'boolean' ? <input type="checkbox" disabled={key === 'include_custom_columns'} checked={Boolean(values[key])} onChange={e => setValues({...values,[key]:e.target.checked})}/> :
           <input type={key === 'map_key' ? 'password' : typeof values[key] === 'number' ? 'number' : 'text'} step="any" value={String(values[key])} onChange={e => setValues({...values,[key]:typeof values[key] === 'number' ? Number(e.target.value) : e.target.value})}/>}
         {['avoid_tolls','use_traffic'].includes(key) && <small>当前数据源不支持，暂不生效</small>}
-        {key === 'road_factor' && <small>修改后需重新优化</small>}
+        {key === 'road_factor' && <small>几何模型估计值，非路网距离。修改后需重新优化。</small>}
+        {key === 'placeholder_driver_pattern' && <small>导入时按正则匹配，留空关闭。</small>}
         {key === 'include_custom_columns' && <small>导出契约冻结，固定包含 31 列</small>}
       </label>)}
     </fieldset>)}

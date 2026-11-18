@@ -13,7 +13,7 @@ def settings_for(project):
 
 def needs_extended(snapshot, options):
     return bool(options.get('driver_ids') or options.get('ignore_capacity') or options.get('relax_shift')
-                or settings_for(snapshot['project']) or any(d.get('locked') or d.get('speed_kmh') or d.get('end_address')
+                or settings_for(snapshot['project']) or any(d.get('is_placeholder') or d.get('locked') or d.get('speed_kmh') or d.get('end_address')
                 or d.get('breaks') not in (None, '[]', []) for d in snapshot['drivers']))
 
 
@@ -21,7 +21,9 @@ def solve_extended(snapshot, options, progress, core):
     began = time.monotonic()
     original = deepcopy(snapshot)
     chosen = set(options.get('driver_ids') or [d['id'] for d in original['drivers']])
-    locked = {d['id'] for d in original['drivers'] if d.get('locked')}
+    eligible = {d['id'] for d in original['drivers'] if not d.get('is_placeholder')}
+    chosen &= eligible
+    locked = {d['id'] for d in original['drivers'] if d.get('locked') and d['id'] in eligible}
     previous = original.get('locked_routes', {})
     orders = {d['id']: list(previous.get(str(d['id']), {}).get('visits', [])) if d['id'] in locked else [] for d in original['drivers']}
     fixed = {vid for ids in orders.values() for vid in ids}
@@ -55,6 +57,9 @@ def solve_extended(snapshot, options, progress, core):
         unserved = result['unserved']
         version = result['metrics']['solver_version']
     else:
+        if work['visits'] and not options['allow_unserved']:
+            from app.errors import AppError
+            raise AppError(422, 'E_INFEASIBLE', '没有可用车辆，无法服务全部停点')
         import ortools
         version = ortools.__version__
         unserved = [{'visit_id':v['id'], 'reason':'no_route', 'detail':{'message':'没有未锁定的参与求解车辆'}} for v in work['visits']]

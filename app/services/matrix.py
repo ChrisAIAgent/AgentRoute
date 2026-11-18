@@ -1,9 +1,10 @@
-"""Fixed ADR-008 metric: metres and conservative integer travel minutes."""
+"""Calibrated geometric distance estimate and conservative integer travel minutes."""
 import hashlib
 import json
 import math
 import threading
 from collections import OrderedDict
+from app.config import DEFAULT_ROAD_FACTOR, TRAVEL_TIME_FACTOR
 
 _cache = OrderedDict()
 _lock = threading.Lock()
@@ -14,10 +15,10 @@ def coordinate_ok(lat, lng):
             and -90 <= lat <= 90 and -180 <= lng <= 180 and lat != 0 and lng != 0)
 
 
-def haversine_m(a, b):
+def haversine_m(a, b, factor=DEFAULT_ROAD_FACTOR):
     lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
     h = math.sin((lat2-lat1)/2)**2 + math.cos(lat1)*math.cos(lat2)*math.sin((lon2-lon1)/2)**2
-    return 6371000 * 2 * math.asin(math.sqrt(min(1, max(0, h)))) * 1.3
+    return 6371000 * 2 * math.asin(math.sqrt(min(1, max(0, h)))) * factor
 
 
 def build_matrix(snapshot):
@@ -29,7 +30,7 @@ def build_matrix(snapshot):
     # isolate projects/driver overrides and prevent collisions between matrices.
     settings = project.get('settings', {})
     settings = json.loads(settings) if isinstance(settings, str) else settings
-    factor = settings.get('road_factor', 1.3)
+    factor = settings.get('road_factor', DEFAULT_ROAD_FACTOR)
     ends = [(d.get('end_lat') if d.get('end_lat') is not None else depots[i][0],
              d.get('end_lng') if d.get('end_lng') is not None else depots[i][1]) for i,d in enumerate(drivers)]
     separate_ends = ends != depots
@@ -39,14 +40,16 @@ def build_matrix(snapshot):
             _cache.move_to_end(key)
             return _cache[key]
     points = [(v['lat'],v['lng']) for v in visits] + depots + (ends if separate_ends else [])
-    metres, travel = [], []
+    metres, travel, travel_metres = [], [], []
     for a in points:
-        row = [haversine_m(a,b) * (factor / 1.3) if coordinate_ok(*a) and coordinate_ok(*b) else 0.0 for b in points]
-        metres.append(row)
-        travel.append([math.ceil(m/1000/40*60) for m in row])
+        geodesic = [haversine_m(a,b,1) if coordinate_ok(*a) and coordinate_ok(*b) else 0.0 for b in points]
+        metres.append([m*factor for m in geodesic])
+        time_basis = [m*TRAVEL_TIME_FACTOR for m in geodesic]
+        travel_metres.append(time_basis)
+        travel.append([math.ceil(m/1000/40*60) for m in time_basis])
     result = {'metres':metres, 'travel':travel, 'key':key,
               'ends':{d['id']:len(visits)+(len(drivers) if separate_ends else 0)+i for i,d in enumerate(drivers)},
-              'vehicle_travel':{d['id']:[[math.ceil(m/1000/d['speed_kmh']*60) for m in row] for row in metres]
+              'vehicle_travel':{d['id']:[[math.ceil(m/1000/d['speed_kmh']*60) for m in row] for row in travel_metres]
                                 for d in drivers if d.get('speed_kmh') and d['speed_kmh'] != 40}}
     with _lock:
         _cache[key] = result

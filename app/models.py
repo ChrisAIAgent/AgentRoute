@@ -55,6 +55,7 @@ class Driver(Base):
     end_lng = Column(Float)
     dispatch_status = Column(Text, nullable=False, default='WAITING_FOR_DISPATCH')
     dispatch_updated_at = Column(Text)
+    is_placeholder = Column(Integer, nullable=False, default=0, server_default='0')
 
 
 class Visit(Base):

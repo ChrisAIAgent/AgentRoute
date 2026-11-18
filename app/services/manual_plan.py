@@ -32,11 +32,6 @@ def recompute(snapshot, orders, departures, unserved, solver_version, start_over
         late_count += layout['late_count']
         overtime += layout['overtime_min']
         used += int(bool(ids))
-    occupied = [d for d in drivers if d['number_of_stops']]
-    for i, a in enumerate(occupied):
-        for b in occupied[i+1:]:
-            if a['person_key'] == b['person_key'] and max(a['steps'][0]['arrival_min'], b['steps'][0]['arrival_min']) < min(a['steps'][-1]['arrival_min'], b['steps'][-1]['arrival_min']):
-                warnings.append(dict(code='ROUTE_OCCUPANCY_OVERLAP', driver_ids=[a['id'], b['id']], detail='同人实际路线占用时间重叠'))
     start = math.floor((min(min(d['shift_start'], d['steps'][0]['arrival_min']) for d in drivers)-30)/30)*30
     end = math.ceil((max(max(shift_end(d), d['steps'][-1]['arrival_min']) for d in drivers)+30)/30)*30
     return dict(drivers=drivers, unserved=sorted(unserved, key=lambda u:u['visit_id']), warnings=warnings,

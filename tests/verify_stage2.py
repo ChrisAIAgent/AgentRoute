@@ -21,7 +21,7 @@ def main():
         assert health['solver_version']=='9.15.6755'
         project=check(client.post('/api/projects',json={'name':f'11.17阶段2验收-{time.time_ns()}','plan_date':'2026-11-17'}))
         pid=project['id']
-        for kind,path,count in [('drivers','司机Excel表/二车sample-drivers.xlsx',6),('visits','停点/11.17蒙特全部停点（23点）.xlsx',150)]:
+        for kind,path,count in [('drivers','Daily Data/司机Excel表/11.17/二车sample-drivers.xlsx',6),('visits','Daily Data/停点/11.17/11.17蒙特全部停点（23点）.xlsx',150)]:
             source=ROOT/path
             key=check(client.post(f'/api/projects/{pid}/imports/preview',data={'kind':kind},files={'file':(source.name,source.read_bytes())}))['import_id']
             for _ in range(300):
@@ -67,7 +67,7 @@ def verify_empty_rows():
     with httpx.Client(base_url='http://127.0.0.1:8080',trust_env=False,timeout=10) as client:
         project=check(client.post('/api/projects',json={'name':f'阶段2空车行验收-{time.time_ns()}','plan_date':'2026-11-17'}))
         pid=project['id']
-        source=ROOT/'司机Excel表/二车sample-drivers.xlsx'
+        source=ROOT/'Daily Data/司机Excel表/11.17/二车sample-drivers.xlsx'
         for kind,name,content in [('drivers',source.name,source.read_bytes()),
                                   ('visits','invalid-coordinate.csv',b'Name,Address,lat,lng,Duration,Load\r\ncoordinate-check,depot,0,-73.5,10,1\r\n')]:
             key=check(client.post(f'/api/projects/{pid}/imports/preview',data={'kind':kind},files={'file':(name,content)}))['import_id']

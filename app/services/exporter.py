@@ -81,7 +81,7 @@ def rows_for(project, plan, columns=None):
                    value(address if depot else visit.get('location_name')),value(visit.get('street')),value(visit.get('city')),
                    value(visit.get('state')),value(visit.get('zip')),value(lat if depot else visit.get('lat')),
                    value(lng if depot else visit.get('lng')),clock(visit.get('tw_start')),clock(visit.get('tw_end')),
-                   clock(step['arrival_min']),'' if depot else clock(step.get('start_min')),'' if depot else clock(step.get('finish_min')),
+                   '' if driver.get('is_placeholder') else clock(step['arrival_min']),'' if depot else clock(step.get('start_min')),'' if depot else clock(step.get('finish_min')),
                    '' if depot else value(visit.get('duration_min')),'0' if depot else number(step.get('idle_min') or 0),
                    number(step['distance_m']/1000) if computed else '', '' if depot else number(visit.get('load')),
                    value(visit.get('phone')),value(visit.get('email')),value(visit.get('types')),value(visit.get('notes')),

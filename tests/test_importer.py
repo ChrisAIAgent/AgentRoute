@@ -25,7 +25,7 @@ def test_csv_encodings_and_custom_fields(client,project,encoding):
 
 
 def test_real_samples(client,project):
-    for kind,path,expected in [('drivers','司机Excel表/二车sample-drivers.xlsx',6),('visits','停点/11.17蒙特全部停点（23点）.xlsx',150)]:
+    for kind,path,expected in [('drivers','Daily Data/司机Excel表/11.17/二车sample-drivers.xlsx',6),('visits','Daily Data/停点/11.17/11.17蒙特全部停点（23点）.xlsx',150)]:
         report=preview(client,project,ROOT.joinpath(path).name,ROOT.joinpath(path).read_bytes(),kind)
         assert report['done']==expected and report['blockers']==0, report
         current=client.get(f"/api/projects/{project['id']}").json()
@@ -39,7 +39,7 @@ def test_real_samples(client,project):
     assert len({v['id'] for v in rows})==150
     assert len(client.get(f"/api/projects/{project['id']}/drivers").json()['items'])==6
     driver=client.get(f"/api/projects/{project['id']}/drivers").json()['items'][1]
-    assert driver['name']=='MTL-Tony-2' and driver['person_key']=='MTL-Tony' and driver['trip_seq']==2
+    assert driver['name']=='MTL-Tony-2' and driver['person_key']=='MTL-Tony-2' and driver['trip_seq']==1
     assert client.get(f"/api/projects/{project['id']}/visits?q={rows[0]['name']}").json()['total']==1
     assert rows[0]['custom_notes']['合并订单号']=='999149559;999163456'
     assert rows[0]['tw_start']==690 and rows[0]['tw_end']==1260
@@ -77,32 +77,31 @@ def test_persistence(tmp_path):
         assert second.get(f"/api/projects/{project['id']}").json()['visit_count']==1
 
 
-@pytest.mark.parametrize('first_end,second_start,warning',[('13:00','13:00',False),('14:00','13:00',True),('01:00','23:30',True)])
-def test_trip_normalization_and_overlap(client,project,first_end,second_start,warning):
+@pytest.mark.parametrize('first_end,second_start',[('13:00','13:00'),('14:00','13:00'),('01:00','23:30')])
+def test_independent_trip_rows(client,project,first_end,second_start):
     first_start='23:00' if first_end=='01:00' else '11:30'
     content=f'Driver Name,Start Address,Shift Start,Shift End,Capacity,Plate\r\nMTL-A,addr,{first_start},{first_end},70,ABC001\r\nMTL-A-2,addr,{second_start},23:59,50,ABC001\r\n'
     report=preview(client,project,'trips.csv',content.encode(),kind='drivers')
     assert report['blockers']==0
     overlap=[i for i in report['issues'] if '班次重叠' in i['message']]
-    assert bool(overlap)==warning
-    if overlap: assert overlap[0]['row']==3
+    assert overlap==[]
     assert commit(client,project,report).status_code==200
     trips=client.get(f"/api/projects/{project['id']}/drivers").json()['items']
     assert [d['name'] for d in trips]==['MTL-A','MTL-A-2']
-    assert [d['person_key'] for d in trips]==['MTL-A','MTL-A']
-    assert [d['trip_seq'] for d in trips]==[1,2]
+    assert [d['person_key'] for d in trips]==['MTL-A','MTL-A-2']
+    assert [d['trip_seq'] for d in trips]==[1,1]
     assert [d['capacity'] for d in trips]==[70,50]
     assert all(d['plate']=='ABC001' for d in trips)
 
 
-def test_overlap_against_existing_trip(client,project):
+def test_append_independent_trip(client,project):
     head='Driver Name,Start Address,Shift Start,Shift End\r\n'
     first=preview(client,project,'one.csv',(head+'MTL-A,addr,11:30,14:00\r\n').encode(),'drivers')
     assert commit(client,project,first).status_code==200
     second=preview(client,project,'two.csv',(head+'MTL-A-2,addr,13:00,20:00\r\n').encode(),'drivers')
-    assert second['warnings']==1 and second['issues'][0]['row']==2
+    assert second['warnings']==0
     result=commit(client,project,second,1)
-    assert result.status_code==200 and result.json()['warnings']==1
+    assert result.status_code==200 and result.json()['warnings']==0
 
 
 @pytest.mark.parametrize('internal,shop,expected',[('Primary','Shop','Primary'),('', 'Shop','Shop'),('','', 'Fallback')])

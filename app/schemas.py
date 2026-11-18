@@ -1,6 +1,9 @@
 from datetime import date
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import re
+
+from app.config import DEFAULT_PLACEHOLDER_PATTERN, DEFAULT_ROAD_FACTOR
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -135,7 +138,17 @@ class ProjectSettings(StrictModel):
     map_key: str = ''
     tile_url: str = ''
     tile_attribution: str = ''
-    road_factor: float = Field(default=1.3, ge=1, le=4)
+    road_factor: float = Field(default=DEFAULT_ROAD_FACTOR, ge=1, le=4)
+    placeholder_driver_pattern: str = Field(default=DEFAULT_PLACEHOLDER_PATTERN, max_length=200)
     export_prefix: str = 'Routific'
     include_custom_columns: bool = True
     language: Literal['zh', 'en'] = 'zh'
+
+    @field_validator('placeholder_driver_pattern')
+    @classmethod
+    def validate_placeholder_pattern(cls, value):
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError('占位司机正则无效') from exc
+        return value
