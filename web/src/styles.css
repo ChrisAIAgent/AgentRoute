@@ -378,3 +378,11 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .rail-chips::-webkit-scrollbar-track,.drawer-groups::-webkit-scrollbar-track,.warning-pop::-webkit-scrollbar-track { background:var(--c-bg-subtle); }
 .rail-chips::-webkit-scrollbar-thumb,.drawer-groups::-webkit-scrollbar-thumb,.warning-pop::-webkit-scrollbar-thumb { background:var(--c-border-strong); border-radius:4px; }
 .rail-chips::-webkit-scrollbar-thumb:hover,.drawer-groups::-webkit-scrollbar-thumb:hover,.warning-pop::-webkit-scrollbar-thumb:hover { background:var(--c-text-muted); }
+.timeline-half { flex-direction:column; }
+.unserved-rail { flex:0 0 auto; flex-direction:row; padding:2px 6px; }
+.rail-count { width:auto; padding-inline:7px; font-size:12px; }
+.rail-chips { flex-direction:row; width:auto; overflow-x:auto; overflow-y:hidden; }
+.rail-chip { width:auto; min-width:25px; padding-inline:3px; font-size:12px; }
+.map-split > .stop-details { height:var(--map-ratio); bottom:auto; }
+.map-split.lasso-mode > .stop-details { height:100%; }
+.unserved-drawer,.manage-panel { right:0; }

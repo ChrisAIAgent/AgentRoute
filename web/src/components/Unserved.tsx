@@ -3,7 +3,7 @@ import type {Solution} from '../types';
 import {DragVisit,DropZone} from './DragParts';
 
 const REASONS:Record<string,string>={capacity:'容量不足',shift:'班次不足',time_window:'时间窗冲突',distance:'距离过远',no_route:'无可行路线',manual:'手动移出',not_assigned:'尚未分配'};
-const RAIL_LIMIT=13;
+
 
 export function reasonLabel(reason:string):string {
   return REASONS[reason]?`${REASONS[reason]}（${reason}）`:reason;
@@ -16,14 +16,12 @@ interface RailProps {
 /** M6-06: 25px vertical rail left of the gantt. It stays the unassigned drop zone, so dragging back still works. */
 export function UnservedRail({solution,selected,busy,onSelect,onOpen,drawerOpen,group=[]}:RailProps){
   const items=solution.unserved;
-  const shown=useMemo(()=>[...items].sort((a,b)=>b.visit_id-a.visit_id).slice(0,RAIL_LIMIT),[items]);
-  const rest=items.length-shown.length;
+  const shown=useMemo(()=>[...items].sort((a,b)=>a.visit_id-b.visit_id),[items]);
   return <DropZone id="unassigned" target={{kind:'unassigned'}} className={`unserved-rail${items.length?'':' rail-empty'}`}>
-    <button className="rail-count" onClick={onOpen} aria-expanded={drawerOpen} aria-label={`未分配 ${items.length} 个停点，展开查看原因`} title={`未分配 ${items.length} 个停点 · 点击展开原因抽屉`}>{items.length}</button>
+    <button className="rail-count" onClick={onOpen} aria-expanded={drawerOpen} aria-label={`未分配 ${items.length} 个停点，展开查看原因`} title={`未分配 ${items.length} 个停点 · 点击展开原因抽屉`}>未分配 {items.length}</button>
     <div className="rail-chips">
-      {shown.map(u=><DragVisit key={u.visit_id} id={`unassigned-${u.visit_id}`} visitId={u.visit_id} onSelect={onSelect} disabled={busy} selected={selected.has(u.visit_id)} className="rail-chip" inGroup={group.includes(u.visit_id)} attributes={{'data-visit-id':u.visit_id}} title={`${u.visit?.name??u.visit_id} · ${reasonLabel(u.reason)} · 拖到司机行即可分配`}>{u.visit_id}</DragVisit>)}
+      {shown.map((u,index)=><DragVisit key={u.visit_id} id={`unassigned-${u.visit_id}`} visitId={u.visit_id} onSelect={onSelect} disabled={busy} selected={selected.has(u.visit_id)} className="rail-chip" inGroup={group.includes(u.visit_id)} attributes={{'data-visit-id':u.visit_id}} title={`${u.visit?.name??u.visit_id} · ${reasonLabel(u.reason)} · 拖到司机行即可分配`}>{index+1}</DragVisit>)}
     </div>
-    {rest>0&&<button className="rail-more" onClick={onOpen} aria-label={`展开其余 ${rest} 个未分配停点`} title={`其余 ${rest} 个在抽屉里`}>+{rest}</button>}
     {!items.length&&<span className="rail-done" title="全部停点已排入路线">✓</span>}
   </DropZone>;
 }
@@ -53,7 +51,7 @@ export function UnservedDrawer({solution,selected,busy,detail,onSelect,onClose,o
       <small>强制排入全部未分配停点，可能产生超载／迟到告警；拖拽单个停点到司机行可精确分配。</small>
     </div>
     <div className="drawer-groups">
-      {!groups.length&&<p className="drawer-empty">全部停点已排入路线。把甘特块拖回左侧窄条即可移出。</p>}
+      {!groups.length&&<p className="drawer-empty">全部停点已排入路线。把甘特块拖回未分配栏即可移出。</p>}
       {groups.map(([reason,items])=><section key={reason}>
         <h3>{reasonLabel(reason)} · {items.length}</h3>
         {items.map(u=><DragVisit key={u.visit_id} id={`drawer-${u.visit_id}`} visitId={u.visit_id} onSelect={onSelect} disabled={busy} selected={selected.has(u.visit_id)} className="drawer-item" inGroup={group.includes(u.visit_id)} attributes={{'data-visit-id':u.visit_id}} title={`${u.visit?.name??u.visit_id} · ${reasonLabel(u.reason)}`}>
