@@ -30,9 +30,13 @@ export default memo(function Gantt({solution,expanded,selected,onSelect,busy,dis
     {layouts.map(({d,blocks,height},i)=>{
       const over=solution.warnings.some(w=>w.code==='OVER_CAPACITY'&&w.driver_id===d.id);
       const overtime=solution.warnings.some(w=>w.code==='OVERTIME'&&w.driver_id===d.id);
+      const loadPercent=d.capacity?d.total_load/d.capacity*100:0;
+      const end=d.shift_end+(d.shift_end<d.shift_start?1440:0);
+      const timePercent=(d.steps.at(-1)!.arrival_min-d.steps[0].arrival_min)/Math.max(1,end-d.shift_start)*100;
       return <div key={d.id} className={`gantt-row driver-${i%12+1}`} data-driver-id={d.id} style={{height}}>
-        <div className={`gantt-driver ${over?'over-capacity':''}`}><strong>{d.name}</strong><small>{d.number_of_stops} stops · {d.total_load} / {d.capacity||'不限'}</small><div className="capacity-bar"><span style={{width:`${d.capacity?Math.min(100,d.total_load/d.capacity*100):0}%`}}/></div>{overtime&&<small className="danger">OVERTIME</small>}</div>
+        <div className={`gantt-driver ${over?'over-capacity':''}`}><strong>{d.name}</strong><small>{d.number_of_stops} stops · {d.total_load} / {d.capacity||'不限'}</small><div className="capacity-values"><span className={loadPercent>100?'danger':''}>{loadPercent.toFixed(1)}%</span> / <span className={timePercent>100?'danger':''}>{timePercent.toFixed(1)}%</span></div><div className="capacity-bar"><span style={{width:`${Math.min(100,loadPercent)}%`}}/></div>{overtime&&<small className="danger">OVERTIME</small>}</div>
         <DropZone id={`row-${d.id}`} target={{kind:'row',driverId:d.id}} className="gantt-track" style={{width,height}}>
+          <div className="sequence-ruler" aria-label={`${d.name} 车内序号`}>{blocks.filter(b=>visible(b.left,b.blockWidth)).map(({s,left})=><span key={s.id} style={{left}}>{s.stop_number}</span>)}</div>
           {ticks.filter(t=>visible((t-start_min)*SCALE)).map(t=><div className="tick-line" key={t} style={{left:(t-start_min)*SCALE}}/>)}
           <div className="time-window-layer" aria-hidden="true">{blocks.map(({s})=>s.visit?.tw_start!=null&&s.visit.tw_end!=null&&visible((s.visit.tw_start-start_min)*SCALE,(s.visit.tw_end-s.visit.tw_start)*SCALE)&&<div key={s.id} className="time-window" style={{left:(s.visit.tw_start-start_min)*SCALE,width:(s.visit.tw_end-s.visit.tw_start)*SCALE}}/>)}</div>
           <div className="distance-layer" aria-hidden="true">{d.steps.map((s,index)=>{

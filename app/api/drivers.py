@@ -5,10 +5,20 @@ from app.db import get_db
 from app.services.pagination import page
 from app.models import Driver
 from app.services.projects import get_project, serialize
-from app.schemas import DriverPatch, LockDrivers
-from app.services import settings
+from app.schemas import DriverPatch, LockDrivers, DispatchPatch
+from app.services import settings, dispatching
 
 router = APIRouter(prefix="/api")
+
+
+@router.get('/projects/{pid}/dispatch')
+def dispatch(pid:int,db=Depends(get_db)):
+    return dispatching.read(db,pid)
+
+
+@router.patch('/drivers/{did}/dispatch')
+def dispatch_status(did:int,data:DispatchPatch,if_match:str|None=Header(None),db=Depends(get_db)):
+    return dispatching.change(db,did,data.status,if_match)
 
 @router.patch('/drivers/{did}')
 def patch(did:int,data:DriverPatch,if_match:str|None=Header(None),db=Depends(get_db)):

@@ -21,7 +21,7 @@ export default function App(){
   return <PageLayout page={page} project={page==='projects'?null:project} navigate={navigate} toolbar={<><h1>{translate(title)}</h1>{project&&page!=='projects'&&page!=='upload'&&<button onClick={()=>navigate('upload')}><UploadIcon size={16}/> Upload</button>}</>} subbar={page==='timeline'?null:page==='stops'?`Manage stops (${project?.visit_count??0})`:page==='drivers'?`Drivers (${project?.driver_count??0})`:title}>
     {error&&<p className="inline-error" role="alert">{error}</p>}
     {page==='projects'&&<Projects refreshKey={refreshKey} onError={onError} open={(p,upload)=>{setProject(p);navigate(upload?'upload':'stops');}}/>}
-    {project&&page==='stops'&&<Stops key={project.id} project={project} changed={refresh} onError={onError}/>}
+    {project&&page==='stops'&&<Stops key={project.id} project={project} changed={refresh} onError={onError} onOptimize={()=>navigate('timeline')}/>}
     {project&&page==='drivers'&&<Drivers project={project} onError={onError}/>}
     {project&&page==='upload'&&<Upload key={project.id} project={project} onError={onError} complete={async kind=>{await refresh();navigate(kind==='visits'?'stops':'drivers');}}/>}
     {project&&page==='timeline'&&<Timeline key={project.id} project={project} changed={refresh} onError={onError}/>}

@@ -53,6 +53,8 @@ class Driver(Base):
     end_address = Column(Text)
     end_lat = Column(Float)
     end_lng = Column(Float)
+    dispatch_status = Column(Text, nullable=False, default='WAITING_FOR_DISPATCH')
+    dispatch_updated_at = Column(Text)
 
 
 class Visit(Base):

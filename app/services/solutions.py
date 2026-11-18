@@ -11,6 +11,8 @@ from app.services.projects import claim_version, get_project, serialize
 def capture_inputs(db, pid, overrides):
     project=get_project(db,pid)
     version=project.version
+    if db.scalar(select(Driver.id).where(Driver.project_id==pid,Driver.dispatch_status=='DISPATCHED')):
+        raise AppError(409,'E_READ_ONLY','方案已派单，请先撤回派单状态再优化')
     stored=json.loads(project.options)
     settings=json.loads(project.settings)
     if settings:

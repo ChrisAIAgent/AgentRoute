@@ -6,7 +6,7 @@ from app.services.pagination import page
 from app.models import Solution
 from app.services.projects import get_project
 from app.services import solutions, solution_edits
-from app.schemas import StepsPatch
+from app.schemas import StepsPatch, SwapRoute
 
 router=APIRouter(prefix='/api')
 
@@ -27,6 +27,16 @@ def activate(sid:int,if_match:str|None=Header(None),db=Depends(get_db)):
 @router.patch('/solutions/{sid}/steps')
 def move(sid:int,data:StepsPatch,if_match:str|None=Header(None),db=Depends(get_db)):
     return solution_edits.move(db,sid,[m.model_dump() for m in data.moves],if_match)
+
+
+@router.post('/solutions/{sid}/swap-route')
+def swap_route(sid:int,data:SwapRoute,if_match:str|None=Header(None),db=Depends(get_db)):
+    return solution_edits.swap(db,sid,data.driver_a,data.driver_b,if_match)
+
+
+@router.post('/solutions/{sid}/force-schedule-all')
+def force_schedule(sid:int,if_match:str|None=Header(None),db=Depends(get_db)):
+    return solution_edits.force_schedule(db,sid,if_match)
 
 
 @router.post('/solutions/{sid}/undo')

@@ -16,6 +16,7 @@ import MapPanel from '../components/MapPanel';
 import MapSplit from '../components/MapSplit';
 import {mergeSelection} from '../lib/map/geometry';
 import OptimizeDialog from '../components/OptimizeDialog';
+import DispatchTable from '../components/DispatchTable';
 
 const phases:Record<string,string>={starting:'启动求解进程',reading_inputs:'读取输入',matrix_ready:'距离矩阵完成',first_solution:'首解已找到',search_finished:'路线搜索完成',saved:'已保存'};
 const priority:Record<string,number>={unassigned:0,block:1,cell:1,row:2};
@@ -55,6 +56,7 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
   const [jobId,setJobId]=useState<string|null>(()=>localStorage.getItem(`solve-${project.id}`)),[job,setJob]=useState<Job|null>(null);
   const [starting,setStarting]=useState(false),[expanded,setExpanded]=useState(false),[error,setError]=useState('');
   const [optimizeOpen,setOptimizeOpen]=useState(false);
+  const [view,setView]=useState('timeline'),[reasonsOpen,setReasonsOpen]=useState(false);
   const [activeId,setActiveId]=useState<number|null>(null),[preview,setPreview]=useState<Move|null>(null),[selected,setSelected]=useState<Set<number>>(new Set());
   const highlightTimer=useRef<ReturnType<typeof setTimeout>>();
   const animation=useRef({frame:0,last:0,gaps:[] as number[]});
@@ -71,7 +73,7 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
   const changedRef=useRef(changed);changedRef.current=changed;
   const select=useCallback((id:number)=>{setSelected(new Set([id]));clearTimeout(highlightTimer.current);highlightTimer.current=setTimeout(()=>setSelected(new Set()),2000);},[]);
   useEffect(()=>()=>clearTimeout(highlightTimer.current),[]);
-  const busy=plan.busy||starting||!!jobId;
+  const busy=plan.busy||starting||!!jobId||!!project.read_only;
   const mapSelect=useCallback((ids:number[],mode:'replace'|'union'|'subtract')=>{clearTimeout(highlightTimer.current);setSelected(previous=>mergeSelection(previous,ids,mode));},[]);
   useEffect(()=>{const clear=(event:KeyboardEvent)=>{if(event.key==='Escape')mapSelect([],'replace');};window.addEventListener('keydown',clear);return()=>window.removeEventListener('keydown',clear);},[mapSelect]);
   async function deleteSelected(ids:number[]){
@@ -84,7 +86,7 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
   const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}),useSensor(KeyboardSensor));
   const key=`solve-${project.id}`;
   useEffect(()=>{if(!jobId)return;let active=true;let timer:ReturnType<typeof setTimeout>;localStorage.setItem(key,jobId);
-    async function poll(){try{const value=await api<Job>(`/jobs/${jobId}`);if(!active)return;setJob(value);if(value.state==='succeeded'&&value.result){const result=await api<Solution>(`/solutions/${value.result.solution_id}`);if(!active)return;plan.accept(result);localStorage.removeItem(key);setJobId(null);await changedRef.current();}else if(value.state==='cancelled'){localStorage.removeItem(key);setJobId(null);}else{timer=setTimeout(poll,300);}}
+    async function poll(){try{const value=await api<Job>(`/jobs/${jobId}`);if(!active)return;setJob(value);if(value.state==='succeeded'&&value.result){const result=await api<Solution>(`/solutions/${value.result.solution_id}`);if(!active)return;plan.accept(result);localStorage.removeItem(key);setJobId(null);await changedRef.current();}else if(value.state==='failed'){setError('求解失败，请检查约束后重试');localStorage.removeItem(key);setJobId(null);}else if(value.state==='cancelled'){localStorage.removeItem(key);setJobId(null);}else{timer=setTimeout(poll,300);}}
       catch(e){if(active){setError(e instanceof Error?e.message:String(e));localStorage.removeItem(key);setJobId(null);}}}
     void poll();return()=>{active=false;clearTimeout(timer);};
   },[jobId,key,plan.accept]);
@@ -110,17 +112,18 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
     onDragMove={e=>{const m=candidate(e);setPreview(old=>JSON.stringify(old)===JSON.stringify(m)?old:m);}}
     onDragOver={e=>{if(e.over){const m=candidate(e as DragMoveEvent);setPreview(m);}else setPreview(null);}}
     onDragCancel={()=>{stopFrames();clear();}} onDragEnd={e=>{stopFrames();const released=performance.now();const m=candidate(e);console.debug('dispatch-target',JSON.stringify({over:e.over?.id??null,move:m}));clear();if(solution&&m&&changesOrder(solution,m))void plan.write('steps',[m]).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>console.debug('dispatch-drop',JSON.stringify({stable_ms:performance.now()-released})))));}}>
+    <div className="plan-tabs" role="tablist">{[['timeline','TIMELINE'],['dispatch','DISPATCH'],['matrix','矩阵（增强）']].map(([key,label])=><button role="tab" aria-selected={view===key} key={key} onClick={()=>setView(key)}>{label}</button>)}</div>
     <TimelineToolbar expanded={expanded} setExpanded={setExpanded} canUndo={solution?.can_undo} canRedo={solution?.can_redo} canRevert={solution?.can_revert} busy={busy} act={action=>void plan.write(action)}/>
     {(error||plan.error)&&<p role="alert" className="inline-error">{plan.error||error}</p>}
     {plan.busy&&<p role="status">正在保存方案…</p>}
     {jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
     {solution?<><div className="solution-metrics"><span>{solution.drivers.length} 辆车</span><span>{displayDistance(solution.metrics.total_distance_km,settings.distance_unit)}</span><span>{displayDuration(solution.metrics.total_time_min,settings.time_unit)}</span><span>迟到 {solution.metrics.late_count} 单 / {solution.metrics.late_minutes} 分钟</span><span>未分配 {solution.unserved.length}</span></div>
-      <MapSplit map={<MapPanel project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected}/>}><Gantt distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={select} busy={busy}/></MapSplit>
-      <DropZone id="unassigned" target={{kind:'unassigned'}} className="unserved"><strong>未分配 ({solution.unserved.length})</strong><div className="unassigned-chips">{solution.unserved.map(u=><DragVisit id={`unassigned-${u.visit_id}`} key={u.visit_id} visitId={u.visit_id} onSelect={select} disabled={busy} selected={selected.has(u.visit_id)} className="unassigned-chip" title={`${u.visit?.name??u.visit_id} · ${u.reason} · ${reasonDetail(u.detail,solution)}`}>{u.visit?.name??u.visit_id}</DragVisit>)}</div>{solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {reasonDetail(u.detail,solution)}</div>)}</DropZone>
-      <DispatchMatrix solution={solution} selected={selected} onSelect={select} busy={busy}/>
+      {view==='timeline'&&<MapSplit map={<MapPanel project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected}/>}><><DropZone id="unassigned" target={{kind:'unassigned'}} className="unserved"><strong>未分配 ({solution.unserved.length})</strong><button onClick={()=>setReasonsOpen(!reasonsOpen)}>See Unscheduled Reasons</button><button disabled={busy||!solution.unserved.length} onClick={()=>void plan.write('force-schedule-all')}>Force Schedule All</button><div className="unassigned-chips">{solution.unserved.map(u=><DragVisit id={`unassigned-${u.visit_id}`} key={u.visit_id} visitId={u.visit_id} onSelect={select} disabled={busy} selected={selected.has(u.visit_id)} className="unassigned-chip" title={`${u.visit?.name??u.visit_id} · ${u.reason} · ${reasonDetail(u.detail,solution)}`}>{u.visit?.name??u.visit_id}</DragVisit>)}</div>{reasonsOpen&&solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {reasonDetail(u.detail,solution)}</div>)}</DropZone><Gantt distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={select} busy={busy}/></></MapSplit>}
+      {view==='dispatch'&&<DispatchTable project={project} solution={solution} changed={changed} onError={onError} onSwap={async(a,b)=>{try{const result=await api<Solution>(`/solutions/${solution.id}/swap-route`,'POST',{driver_a:a,driver_b:b},solution.project_version);plan.accept(result);await changed();}catch(e){onError(e);await plan.reload();}}}/>}
+      {view==='matrix'&&<DispatchMatrix solution={solution} selected={selected} onSelect={select} busy={busy}/>}
       <div className="plan-warnings">{solution.warnings.map((w,i)=><p key={i} className="inline-error">{warningText(w)}</p>)}</div>
     </>:<p>尚未生成路线</p>}
-    <div className="solve-actions"><button className="primary" disabled={busy} onClick={()=>setOptimizeOpen(true)}>Reoptimize</button></div>
+    <div className="solve-actions"><button className="reoptimize" disabled={busy} onClick={()=>setOptimizeOpen(true)}>Reoptimize</button><button className="dispatch-action" onClick={()=>setView('dispatch')}>Dispatch to Drivers</button></div>
     {optimizeOpen&&<OptimizeDialog projectId={project.id} onSubmit={options=>void start(options)} onClose={()=>setOptimizeOpen(false)} onError={onError}/>}
     <DragOverlay dropAnimation={null}>{activeId!=null&&<div className="drag-overlay">{activeName??activeId}{preview&&<small>{preview.driver_id==null?'移到未分配':` → ${solution?.drivers.find(d=>d.id===preview.driver_id)?.name} · 第 ${preview.position} 位`}</small>}</div>}</DragOverlay>
   </DndContext>;

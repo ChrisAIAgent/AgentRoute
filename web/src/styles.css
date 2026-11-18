@@ -126,3 +126,15 @@ progress { accent-color: var(--c-primary); }
 .settings-form label { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; }
 .settings-form small { flex-basis:100%; color:var(--c-text-secondary); }
 .map-tools small { display:block; background:white; padding:4px; }
+/* Dispatch workflow and ADR-016 timeline controls. */
+.plan-tabs{display:flex;gap:4px;margin-bottom:4px}
+.plan-tabs [aria-selected=true]{background:#546971;color:white}
+.reoptimize{background:#ffca08;color:#263238;border:0;border-radius:24px;padding:12px 28px;font-weight:600}
+.dispatch-action{background:#00b99d;color:white;border:0;padding:12px 28px}
+.solve-actions{gap:16px;display:flex;justify-content:flex-end;padding:12px}
+.unserved{background:#ffbd75;padding:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.unserved button{background:transparent;border:1px solid #b77631}
+.sequence-ruler{position:absolute;top:3px;height:18px;width:100%;pointer-events:none;color:#65747b;font-size:11px}
+.sequence-ruler span{position:absolute}
+.capacity-values{font-size:12px;margin:4px 0}
+.dispatch-table{padding:16px;overflow:auto;background:white}

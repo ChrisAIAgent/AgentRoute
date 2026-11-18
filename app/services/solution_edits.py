@@ -26,6 +26,9 @@ def require_solution(db, sid):
 def claim_active(db, row, header):
     claim_version(db, row.project_id, header)
     project = get_project(db, row.project_id)
+    from app.models import Driver
+    if db.scalar(select(Driver.id).where(Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')):
+        raise AppError(409, 'E_READ_ONLY', '方案已派单，请先在 Dispatch 撤回派单状态')
     if project.active_solution_id != row.id:
         raise AppError(409, 'E_VERSION_CONFLICT', '方案已被其他窗口修改')
     return project
@@ -160,3 +163,59 @@ def activate(db, sid, header):
         project.active_solution_id = row.id
         db.flush()
         return dict(solution_id=sid, version=project.version)
+
+
+def swap(db, sid, driver_a, driver_b, header):
+    current = complete(db, require_solution(db, sid))
+    orders = {d['id']:[s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in current['drivers']}
+    if driver_a == driver_b or driver_a not in orders or driver_b not in orders:
+        raise AppError(422, 'E_DRIVER_NOT_FOUND', '请选择本方案中两个不同司机')
+    moves = [{'visit_id':vid, 'driver_id':target, 'position':i+1}
+             for source,target in ((driver_a,driver_b),(driver_b,driver_a))
+             for i,vid in enumerate(orders[source])]
+    db.rollback()
+    if not moves:
+        raise AppError(422, 'E_VALIDATION', '两条路线均为空，无需交换')
+    return move(db, sid, moves, header)
+
+
+def force_schedule(db, sid, header):
+    with transaction(db):
+        row = require_solution(db, sid)
+        claim_active(db, row, header)
+        current = complete(db, row)
+        stored = json.loads(row.options)
+        snapshot = stored['_snapshot']
+        orders = {d['id']:[s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in current['drivers']}
+        departures = {d['id']:d['steps'][0]['arrival_min'] for d in current['drivers']}
+        pending = []
+        hard = stored.get('tw_mode') == 'hard'
+        for item in current['unserved']:
+            vid = item['visit_id']
+            best = None
+            reasons = []
+            for driver in current['drivers']:
+                if driver.get('locked'):
+                    continue
+                for position in range(len(orders[driver['id']])+1):
+                    candidate = {did:list(ids) for did,ids in orders.items()}
+                    candidate[driver['id']].insert(position,vid)
+                    trial = recompute(snapshot,candidate,departures,[],current['metrics']['solver_version'])
+                    warnings = [w for w in trial['warnings'] if w.get('driver_id') == driver['id'] or w.get('visit_id') in candidate[driver['id']]]
+                    blocked = next((code for code in ('OVER_CAPACITY','OVERTIME','LATE') if (code != 'LATE' or hard) and any(w['code'] == code for w in warnings)),None)
+                    if blocked:
+                        reasons.append(blocked)
+                        continue
+                    cost = trial['metrics']['total_distance_km']
+                    if best is None or cost < best[0]:
+                        best = (cost,candidate)
+            if best:
+                orders = best[1]
+            else:
+                reason = 'capacity' if reasons and all(r == 'OVER_CAPACITY' for r in reasons) else 'shift' if 'OVERTIME' in reasons else 'time_window' if 'LATE' in reasons else 'no_route'
+                pending.append({'visit_id':vid, 'reason':reason, 'detail':{'message':'所有未锁定车辆的插入位置均违反此约束' if reasons else '没有可用的未锁定车辆', 'checked_constraints':sorted(set(reasons))}})
+        plan = recompute(snapshot,orders,departures,pending,current['metrics']['solver_version'])
+        identity = (db.scalar(select(func.max(Solution.id))) or 0)+1
+        truncate(db,row.project_id,row.version_no)
+        new = persist(db,snapshot,{k:v for k,v in stored.items() if not k.startswith('_')},plan,row.version_no+1,'edited',identity)
+        return complete(db,new)

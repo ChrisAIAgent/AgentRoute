@@ -14,7 +14,7 @@ export function useSolution(project:Project,onError:(e:unknown)=>void){
     if(p.current_solution){const s=await api<Solution>(`/solutions/${p.current_solution}`);if(mounted.current)accept(s);}
   },[project.id,accept]);
   useEffect(()=>{mounted.current=true;void reload().catch(onErrorRef.current);return()=>{mounted.current=false;};},[reload]);
-  async function write(action:'steps'|'undo'|'redo'|'revert-to-solved',moves?:Move[]){
+  async function write(action:'steps'|'undo'|'redo'|'revert-to-solved'|'force-schedule-all',moves?:Move[]){
     const s=current.current;if(!s||writing.current)return;
     writing.current=true;
     setBusy(true);setError('');

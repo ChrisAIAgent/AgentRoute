@@ -35,6 +35,7 @@ def detail(db, project):
     solution=db.get(Solution,project.active_solution_id) if project.active_solution_id else None
     result["current_solution"] = solution.id if solution else None
     result["status"] = solution.status if solution else "draft"
+    result['read_only'] = bool(db.scalar(select(Driver.id).where(Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')))
     return result
 
 

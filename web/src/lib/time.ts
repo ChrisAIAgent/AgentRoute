@@ -1,7 +1,10 @@
-/** Format service-provided minutes without wrapping overnight hours. */
+/** ADR-016: clock time with explicit next-day suffix. */
 export function hhmm(min: number | null | undefined): string {
   if (min == null) return '';
-  return `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+  const day = Math.floor(min / 1440);
+  const value = ((min % 1440) + 1440) % 1440;
+  const clock = `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+  return day > 0 ? `${clock}+${day}` : clock;
 }
 
 export function duration(min: number): string {

@@ -14,7 +14,7 @@ def read(db, pid):
 
 
 def unavailable(db, project):
-    return bool(getattr(project, 'dispatched', False) or db.scalar(select(Job.id).where(Job.project_id == project.id, Job.state.in_(['running', 'cancelling']))))
+    return bool(db.scalar(select(Driver.id).where(Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')) or db.scalar(select(Job.id).where(Job.project_id == project.id, Job.state.in_(['running', 'cancelling']))))
 
 
 def patch(db, pid, data, header):

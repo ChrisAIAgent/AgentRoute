@@ -87,6 +87,15 @@ class StepsPatch(StrictModel):
     moves: list[Move] = Field(min_length=1)
 
 
+class SwapRoute(StrictModel):
+    driver_a: int
+    driver_b: int
+
+
+class DispatchPatch(StrictModel):
+    status: Literal['WAITING_FOR_DISPATCH', 'DISPATCHED']
+
+
 class Break(StrictModel):
     start: int = Field(ge=0, le=2879)
     end: int = Field(ge=0, le=2880)
