@@ -138,3 +138,5 @@ progress { accent-color: var(--c-primary); }
 .sequence-ruler span{position:absolute}
 .capacity-values{font-size:12px;margin:4px 0}
 .dispatch-table{padding:16px;overflow:auto;background:white}
+.export-page{padding:24px;background:white}
+.download-link{padding:9px 16px;border:1px solid #b7c2c6;border-radius:4px;color:#26383e;text-decoration:none}

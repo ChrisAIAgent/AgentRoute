@@ -50,7 +50,7 @@ function warningText(w:PlanWarning):string{
   return `${w.code} · ${w.detail??''}`;
 }
 
-export default function Timeline({project,changed,onError}:{project:Project;changed:()=>Promise<void>;onError:(e:unknown)=>void}){
+export default function Timeline({project,changed,onError,onExport}:{project:Project;changed:()=>Promise<void>;onError:(e:unknown)=>void;onExport:()=>void}){
   const plan=useSolution(project,onError),{solution}=plan;
   const settings=JSON.parse(project.settings||'{}');
   const [jobId,setJobId]=useState<string|null>(()=>localStorage.getItem(`solve-${project.id}`)),[job,setJob]=useState<Job|null>(null);
@@ -113,7 +113,7 @@ export default function Timeline({project,changed,onError}:{project:Project;chan
     onDragOver={e=>{if(e.over){const m=candidate(e as DragMoveEvent);setPreview(m);}else setPreview(null);}}
     onDragCancel={()=>{stopFrames();clear();}} onDragEnd={e=>{stopFrames();const released=performance.now();const m=candidate(e);console.debug('dispatch-target',JSON.stringify({over:e.over?.id??null,move:m}));clear();if(solution&&m&&changesOrder(solution,m))void plan.write('steps',[m]).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>console.debug('dispatch-drop',JSON.stringify({stable_ms:performance.now()-released})))));}}>
     <div className="plan-tabs" role="tablist">{[['timeline','TIMELINE'],['dispatch','DISPATCH'],['matrix','矩阵（增强）']].map(([key,label])=><button role="tab" aria-selected={view===key} key={key} onClick={()=>setView(key)}>{label}</button>)}</div>
-    <TimelineToolbar expanded={expanded} setExpanded={setExpanded} canUndo={solution?.can_undo} canRedo={solution?.can_redo} canRevert={solution?.can_revert} busy={busy} act={action=>void plan.write(action)}/>
+    <TimelineToolbar onExport={onExport} expanded={expanded} setExpanded={setExpanded} canUndo={solution?.can_undo} canRedo={solution?.can_redo} canRevert={solution?.can_revert} busy={busy} act={action=>void plan.write(action)}/>
     {(error||plan.error)&&<p role="alert" className="inline-error">{plan.error||error}</p>}
     {plan.busy&&<p role="status">正在保存方案…</p>}
     {jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
