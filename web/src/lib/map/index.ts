@@ -27,7 +27,7 @@ export class MapAdapter {
   private enabled = false;
   private cleanup?: () => void;
 
-  constructor(private onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void, private tiles: {url?:string; attribution?:string} = {}) {}
+  constructor(private onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void, private tiles: {url?:string; attribution?:string} = {}, private onStopClick?: (id:number)=>void) {}
 
   mount(el: HTMLElement, center: GeoPoint, zoom: number): void {
     this.map = L.map(el, {zoomControl: true}).setView([center.lat, center.lng], zoom);
@@ -68,12 +68,18 @@ export class MapAdapter {
     const finish = () => {
       const began = performance.now();
       const selected = selectPolygon(this.stops.filter(s => !s.depot), points);
-      console.debug('dispatch-lasso', JSON.stringify({points: this.stops.length, selected: selected.length, elapsed_ms: performance.now() - began}));
+      console.debug('dispatch-lasso', JSON.stringify({
+        points: this.stops.length,
+        selected: selected.length,
+        ids: [...selected].sort((a, b) => a - b),
+        vertices: points.length,
+        elapsed_ms: performance.now() - began,
+      }));
       this.onSelect(selected, points.length < 3 ? 'replace' : mode);
       clearDrawing();
     };
     const down = (event: PointerEvent) => {
-      if (!this.enabled || (event.target as Element).closest('.leaflet-marker-icon,.leaflet-control')) return;
+      if (!this.enabled || (event.target as Element).closest('.leaflet-control')) return;
       event.preventDefault();
       event.stopPropagation();
       last = point(event);
@@ -139,6 +145,7 @@ export class MapAdapter {
 
   setDrawing(enabled: boolean): void {
     this.enabled = enabled;
+    this.markers.forEach(marker => marker.getElement()?.classList.toggle('is-drawing', enabled));
     if (enabled) {
       this.map?.dragging.disable();
       this.map?.doubleClickZoom.disable();
@@ -160,8 +167,16 @@ export class MapAdapter {
       html.style.backgroundColor = stop.color;
       const marker = L.marker([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker', iconSize: [28, 28]})});
       marker.bindTooltip(stop.name);
-      marker.on('click', event => this.onSelect([stop.id], (event.originalEvent as MouseEvent).shiftKey ? 'union' : 'replace'));
+      marker.on('click', event => {
+        if (this.enabled || stop.depot) return;
+        const multi = (event.originalEvent as MouseEvent).shiftKey;
+        this.onSelect([stop.id], multi ? 'union' : 'replace');
+        if (!multi) this.onStopClick?.(stop.id);
+      });
       marker.addTo(this.map!);
+      const element = marker.getElement();
+      element?.setAttribute('data-visit-id', String(stop.id));
+      element?.classList.toggle('is-drawing', this.enabled);
       this.markers.set(stop.id, marker);
     }
   }

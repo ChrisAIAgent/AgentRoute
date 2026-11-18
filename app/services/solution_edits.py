@@ -3,9 +3,10 @@ import json
 from contextlib import contextmanager
 from sqlalchemy import select, delete, func
 from app.errors import AppError
-from app.models import Solution, Step
-from app.services.projects import claim_version, get_project
+from app.models import Driver, Solution, Step, Visit
+from app.services.projects import claim_version, get_project, serialize
 from app.services.manual_plan import recompute
+from app.services.route_optimization import LocalRoutes
 
 
 @contextmanager
@@ -23,10 +24,9 @@ def require_solution(db, sid):
     return row
 
 
-def claim_active(db, row, header):
-    claim_version(db, row.project_id, header)
+def claim_active(db, row, header, *, check_only=False):
+    claim_version(db, row.project_id, header, check_only=check_only)
     project = get_project(db, row.project_id)
-    from app.models import Driver
     if db.scalar(select(Driver.id).where(Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')):
         raise AppError(409, 'E_READ_ONLY', '方案已派单，请先在 Dispatch 撤回派单状态')
     if project.active_solution_id != row.id:
@@ -43,6 +43,7 @@ def prune(db, pid, current_id):
     solved = [r for r in rows if r.status == 'solved']
     edited = [r for r in rows if r.status == 'edited']
     keep = {r.id for r in edited[-20:]}
+    keep.update(r.id for r in rows if r.status == 'draft')
     keep.add(current_id)
     if solved:
         keep.update((solved[0].id, solved[-1].id))
@@ -50,6 +51,12 @@ def prune(db, pid, current_id):
         if row.id not in keep:
             db.delete(row)
     db.flush()
+
+
+def insert_steps(db, solution_id, plan):
+    step_rows = [dict(solution_id=solution_id, driver_id=d['id'], **s) for d in plan['drivers'] for s in d['steps']]
+    if step_rows:
+        db.execute(Step.__table__.insert(), step_rows)
 
 
 def persist(db, snapshot, options, plan, number, status, identity):
@@ -61,8 +68,7 @@ def persist(db, snapshot, options, plan, number, status, identity):
                    metrics=json.dumps(plan['metrics']), unserved=json.dumps(plan['unserved']), fingerprint=plan['fingerprint'])
     db.add(row)
     db.flush()
-    db.execute(Step.__table__.insert(), [dict(solution_id=row.id, driver_id=d['id'], **s)
-                                       for d in plan['drivers'] for s in d['steps']])
+    insert_steps(db, row.id, plan)
     get_project(db, row.project_id).active_solution_id = row.id
     db.flush()
     prune(db, row.project_id, row.id)
@@ -95,7 +101,7 @@ def complete(db, row):
     return read_solution(db, row.id)
 
 
-def move(db, sid, moves, header):
+def move(db, sid, moves, header, *, optimize=False):
     with transaction(db):
         row = require_solution(db, sid)
         project = claim_active(db, row, header)
@@ -106,6 +112,7 @@ def move(db, sid, moves, header):
         departures = {d['id']:d['steps'][0]['arrival_min'] for d in current['drivers'] if d['steps']}
         remaining = {u['visit_id']:{k:v for k,v in u.items() if k != 'visit'} for u in current['unserved']}
         ids = {v['id'] for v in snapshot['visits']}
+        previous = {did: list(order) for did, order in orders.items()}
         for item in moves:
             vid, target = item['visit_id'], item['driver_id']
             if vid not in ids or (target is not None and target not in orders):
@@ -130,11 +137,114 @@ def move(db, sid, moves, header):
         assigned = [vid for order in orders.values() for vid in order]
         if len(assigned) != len(set(assigned)) or set(assigned) & set(remaining) or set(assigned) | set(remaining) != ids:
             raise AppError(422, 'E_VALIDATION', '停点去向校验失败')
-        plan = recompute(snapshot, orders, departures, list(remaining.values()), current['metrics']['solver_version'])
-        identity = (db.scalar(select(func.max(Solution.id))) or 0)+1
-        truncate(db, row.project_id, row.version_no)
-        new = persist(db, snapshot, {k:v for k,v in stored.items() if not k.startswith('_')}, plan, row.version_no+1, 'edited', identity)
-        return complete(db, new)
+        touched = {did for did, order in orders.items() if order != previous[did]}
+        moved_ids = {item['visit_id'] for item in moves}
+        recipients = {did for did, order in orders.items() if moved_ids.intersection(order)}
+        if optimize and recipients:
+            engine = LocalRoutes(snapshot, departures, stored)
+            for did in sorted(recipients):
+                orders[did] = engine.sort(did, orders[did])
+            touched.update(recipients)
+        retained = {d['id']: d for d in current['drivers'] if d['id'] not in touched} if optimize else None
+        plan = recompute(snapshot, orders, departures, list(remaining.values()), current['metrics']['solver_version'], retained=retained)
+        return complete(db, append_version(db, row, snapshot, stored, plan))
+
+
+def append_version(db, active, snapshot, stored, plan, *, status='edited'):
+    identity = (db.scalar(select(func.max(Solution.id))) or 0)+1
+    pid = snapshot['project']['id']
+    if active:
+        truncate(db, pid, active.version_no)
+    return persist(db, snapshot, {k:v for k,v in stored.items() if not k.startswith('_')}, plan,
+                   active.version_no+1 if active else 1, status, identity)
+
+
+def route_state(current):
+    orders = {d['id']: [s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in current['drivers']}
+    departures = {d['id']: d['steps'][0]['arrival_min'] for d in current['drivers'] if d['steps']}
+    pending = {u['visit_id']: {k:v for k,v in u.items() if k != 'visit'} for u in current['unserved']}
+    return orders, departures, pending
+
+
+def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None):
+    with transaction(db):
+        active = require_solution(db, sid)
+        claim_active(db, active, header, check_only=True)
+        current = complete(db, active)
+        stored = json.loads(active.options)
+        snapshot = stored['_snapshot']
+        targets = sorted(set(driver_ids))
+        if not targets:
+            raise AppError(422, 'E_VALIDATION', '至少选择一辆车')
+        allowed = {d['id'] for d in current['drivers'] if not d.get('is_placeholder')}
+        if set(targets) - allowed:
+            raise AppError(422, 'E_VALIDATION', '请选择本方案的实际司机', {'driver_ids': sorted(set(targets) - allowed)})
+        orders, departures, pending = route_state(current)
+        if visit_ids is None and not any(orders[did] for did in targets):
+            return current
+        if visit_ids is not None:
+            selected = set(visit_ids)
+            unknown = selected - {v['id'] for v in snapshot['visits']}
+            if unknown:
+                raise AppError(422, 'E_VALIDATION', '停点不属于此方案', {'visit_ids': sorted(unknown)})
+            sources = {did for did, order in orders.items() if selected.intersection(order)}
+            if sources - set(targets):
+                raise AppError(422, 'E_VALIDATION', '请将选中停点的原司机一并纳入优化范围', {'driver_ids': sorted(sources - set(targets))})
+        claim_version(db, active.project_id, header)
+        engine = LocalRoutes(snapshot, departures, stored)
+        bounds = engine.assign(orders, targets, selected, pending) if visit_ids is not None else {}
+        for did in targets:
+            orders[did] = engine.sort(did, orders[did], bounds.get(did))
+        retained = {d['id']: d for d in current['drivers'] if d['id'] not in targets}
+        if visit_ids is None:
+            retained.update({d['id']: d for d in current['drivers'] if not orders[d['id']]})
+        plan = recompute(snapshot, orders, departures, list(pending.values()), current['metrics']['solver_version'], retained=retained)
+        return complete(db, append_version(db, active, snapshot, stored, plan))
+
+
+def refresh_import(db, project, *, is_visits):
+    """Enlist draft creation and additions in the import's existing transaction."""
+    active = db.get(Solution, project.active_solution_id) if project.active_solution_id else None
+    if active is None and not is_visits:
+        return
+    db.flush()
+    drivers = [serialize(d) for d in db.scalars(select(Driver).where(Driver.project_id==project.id).order_by(Driver.seq, Driver.id))]
+    visits = [serialize(v) for v in db.scalars(select(Visit).where(Visit.project_id==project.id, Visit.archived==0).order_by(Visit.id))]
+    snapshot = dict(project=serialize(project), drivers=drivers, visits=visits)
+    stored = json.loads(active.options if active else project.options)
+    if active:
+        current = complete(db, active)
+        orders, departures, pending = route_state(current)
+        retained = {d['id']:d for d in current['drivers']}
+        solver_version = current['metrics']['solver_version']
+        # Keep the values used by existing versioned routes; imported rows are appended.
+        old = stored['_snapshot']
+        old_drivers = {d['id']: d for d in old['drivers']}
+        old_visits = {v['id']: v for v in old['visits']}
+        snapshot['drivers'] = [dict(old_drivers.get(d['id'], d), is_placeholder=d['is_placeholder']) for d in drivers]
+        snapshot['visits'] = [old_visits.get(v['id'], v) for v in visits]
+    else:
+        orders, departures, pending, retained, solver_version = {}, {}, {}, {}, ''
+    for d in drivers:
+        orders.setdefault(d['id'], [])
+    accounted = {vid for route in orders.values() for vid in route}
+    for v in visits:
+        if v['id'] not in accounted:
+            pending.setdefault(v['id'], dict(visit_id=v['id'], reason='not_assigned', detail={}))
+    plan = recompute(snapshot, orders, departures, list(pending.values()), solver_version, retained=retained)
+    hydrate = (active is not None and active.status == 'draft' and not is_visits
+               and db.scalar(select(func.count()).select_from(Solution).where(Solution.project_id == project.id)) == 1)
+    if active is None or hydrate:
+        plan['metrics']['unserved'] = 0  # Draft numeric metrics are zero; unserved list contains real count.
+    if hydrate:
+        # Both initial upload orders yield the same v1, until an actual edit is made.
+        db.execute(delete(Step).where(Step.solution_id == active.id))
+        insert_steps(db, active.id, plan)
+        active.options = json.dumps({**stored, '_snapshot':snapshot, '_timeline':plan['timeline'], '_warnings':plan['warnings']})
+        active.metrics = json.dumps(plan['metrics'])
+        active.fingerprint = plan['fingerprint']
+        return
+    append_version(db, active, snapshot, stored, plan, status='edited' if active else 'draft')
 
 
 def navigate(db, sid, action, header):

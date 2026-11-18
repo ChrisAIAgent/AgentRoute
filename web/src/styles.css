@@ -140,3 +140,15 @@ progress { accent-color: var(--c-primary); }
 .dispatch-table{padding:16px;overflow:auto;background:white}
 .export-page{padding:24px;background:white}
 .download-link{padding:9px 16px;border:1px solid #b7c2c6;border-radius:4px;color:#26383e;text-decoration:none}
+
+.map-panel { isolation:isolate; }
+.map-panel>.modal-backdrop { z-index:550; }
+.map-panel.has-stop-details .map-selection-panel { right:auto; left:10px; top:auto; bottom:22px; max-width:min(480px,calc(100% - 340px)); }
+.stop-details { position:absolute; inset:0 0 0 auto; width:min(320px,75%); z-index:510; box-sizing:border-box; display:flex; flex-direction:column; background:white; box-shadow:var(--shadow-2); overflow:auto; pointer-events:auto; }
+.stop-details header { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid #e0e4e9; }
+.stop-details header strong { overflow-wrap:anywhere; }
+.stop-details dl { display:grid; grid-template-columns:max-content 1fr; gap:10px 12px; padding:6px 14px; }
+.stop-details dt { color:#54616c; }
+.stop-details dd { margin:0; overflow-wrap:anywhere; }
+.stop-details-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:auto; padding:10px 14px; }
+.local-optimize>label { display:flex; align-items:center; gap:6px; margin:6px 0; }

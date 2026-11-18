@@ -28,6 +28,7 @@ def wait_job(client,key):
 
 def test_concurrent_and_input_changed_without_rows(client,project,small_snapshot):
     load_small(client,project,small_snapshot)
+    draft_id=client.get(f"/api/projects/{project['id']}").json()['current_solution']
     entered,release=threading.Event(),threading.Event()
     def delayed(snapshot,options,progress):
         entered.set()
@@ -46,8 +47,8 @@ def test_concurrent_and_input_changed_without_rows(client,project,small_snapshot
     result=wait_job(client,first.json()['job_id'])
     assert result.status_code==409 and result.json()['code']=='E_INPUT_CHANGED'
     with client.app.state.sessions() as db:
-        assert db.scalar(select(func.count()).select_from(Solution))==0
-        assert db.scalar(select(func.count()).select_from(Step))==0
+        assert db.scalar(select(func.count()).select_from(Solution).where(Solution.id!=draft_id))==0
+        assert db.scalar(select(func.count()).select_from(Step).where(Step.solution_id!=draft_id))==0
 
 
 def test_async_persist_activate_and_solution_isolation(client,project,small_snapshot):
@@ -69,7 +70,9 @@ def test_async_persist_activate_and_solution_isolation(client,project,small_snap
     activated=client.post(f'/api/solutions/{ids[0]}/activate',headers={'If-Match':str(detail['version'])})
     assert activated.status_code==200
     assert client.get(f"/api/projects/{project['id']}").json()['current_solution']==ids[0]
-    assert len(client.get(f"/api/projects/{project['id']}/solutions").json()['items'])==2
+    history=client.get(f"/api/projects/{project['id']}/solutions").json()['items']
+    assert len([item for item in history if item['status']=='solved'])==2
+    assert [item['version_no'] for item in history if item['status']=='draft']==[1]
     with client.app.state.sessions() as db:
         earlier=db.get(Solution,ids[0])
         assert earlier.unserved=='[]' and earlier.fingerprint==first['fingerprint']

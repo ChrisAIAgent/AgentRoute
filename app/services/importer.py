@@ -164,6 +164,9 @@ def _commit(db, store, pid, key, header):
             else:
                 values["custom_notes"] = json.dumps(values["custom_notes"], ensure_ascii=False)
             db.add(model(**values))
+        if rows:
+            from app.services.solution_edits import refresh_import
+            refresh_import(db, get_project(db, pid), is_visits=model is Visit)
         result={"imported":len(rows),"blockers":0,"warnings":sum(i["level"]=="warning" for i in issues),
                 "version":get_project(db,pid).version}
         from app.services.idempotency import persist_response

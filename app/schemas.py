@@ -1,3 +1,4 @@
+from typing import Annotated
 from datetime import date
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -88,6 +89,15 @@ class Move(StrictModel):
 
 class StepsPatch(StrictModel):
     moves: list[Move] = Field(min_length=1)
+    optimize: bool = Field(default=False, strict=True)
+
+
+class RouteOptimize(StrictModel):
+    driver_ids: list[Annotated[int, Field(strict=True)]]
+
+
+class AssignOptimize(RouteOptimize):
+    visit_ids: list[Annotated[int, Field(strict=True)]] = Field(min_length=1)
 
 
 class SwapRoute(StrictModel):

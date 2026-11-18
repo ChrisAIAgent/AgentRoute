@@ -17,6 +17,8 @@ import MapSplit from '../components/MapSplit';
 import {mergeSelection} from '../lib/map/geometry';
 import OptimizeDialog from '../components/OptimizeDialog';
 import DispatchTable from '../components/DispatchTable';
+import StopDetails from '../components/StopDetails';
+import StopEditDialog from '../components/StopEditDialog';
 
 const phases:Record<string,string>={starting:'启动求解进程',reading_inputs:'读取输入',matrix_ready:'距离矩阵完成',first_solution:'首解已找到',search_finished:'路线搜索完成',saved:'已保存'};
 const priority:Record<string,number>={unassigned:0,block:1,cell:1,row:2};
@@ -31,6 +33,7 @@ const collision:CollisionDetection=args=>{
 
 function reasonDetail(detail:string|Record<string,unknown>,solution:Solution):string {
   if(typeof detail==='string')return detail;
+  if('drivers' in detail&&'load' in detail)return `货量 ${detail.load}，所选司机余量不足`;
   if('from_driver_id' in detail)return `手动移出：${solution.drivers.find(d=>d.id===detail.from_driver_id)?.name??detail.from_driver_id}，原第 ${detail.previous_position} 站`;
   if(typeof detail.extra_km==='number'&&typeof detail.extra_cost==='number'){
     const driver=solution.drivers.find(d=>d.id===detail.best_driver_id);
@@ -39,7 +42,7 @@ function reasonDetail(detail:string|Record<string,unknown>,solution:Solution):st
   if('max_free_capacity' in detail)return `货量 ${detail.load}，最大剩余容量 ${detail.max_free_capacity}`;
   if('required_minutes' in detail)return `至少需要 ${duration(Number(detail.required_minutes))}，最大剩余班次 ${duration(Number(detail.max_free_minutes))}`;
   if('earliest_arrival' in detail)return `最早到达 ${hhmm(Number(detail.earliest_arrival))}，窗口截止 ${hhmm(Number(detail.tw_end))}；${detail.message??''}`;
-  return String(detail.message??'坐标或数据异常，请核对停点');
+  return String(detail.message??'尚未分配，等待调度');
 }
 
 
@@ -58,6 +61,8 @@ export default function Timeline({project,changed,onError,onExport}:{project:Pro
   const [optimizeOpen,setOptimizeOpen]=useState(false);
   const [view,setView]=useState('timeline'),[reasonsOpen,setReasonsOpen]=useState(false);
   const [activeId,setActiveId]=useState<number|null>(null),[preview,setPreview]=useState<Move|null>(null),[selected,setSelected]=useState<Set<number>>(new Set());
+  const [detailId,setDetailId]=useState<number|null>(null),[editing,setEditing]=useState(false);
+  const [localTargets,setLocalTargets]=useState<Set<number>|null>(null);
   const highlightTimer=useRef<ReturnType<typeof setTimeout>>();
   const animation=useRef({frame:0,last:0,gaps:[] as number[]});
   useEffect(()=>()=>cancelAnimationFrame(animation.current.frame),[]);
@@ -75,7 +80,27 @@ export default function Timeline({project,changed,onError,onExport}:{project:Pro
   useEffect(()=>()=>clearTimeout(highlightTimer.current),[]);
   const busy=plan.busy||starting||!!jobId||!!project.read_only;
   const mapSelect=useCallback((ids:number[],mode:'replace'|'union'|'subtract')=>{clearTimeout(highlightTimer.current);setSelected(previous=>mergeSelection(previous,ids,mode));},[]);
-  useEffect(()=>{const clear=(event:KeyboardEvent)=>{if(event.key==='Escape')mapSelect([],'replace');};window.addEventListener('keydown',clear);return()=>window.removeEventListener('keydown',clear);},[mapSelect]);
+  const openStop=useCallback((id:number)=>{mapSelect([id],'replace');setDetailId(id);},[mapSelect]);
+  const closeStop=()=>setDetailId(null);
+  const owners=new Map(solution?.drivers.flatMap(d=>d.steps.flatMap(s=>s.visit?[[s.visit.id,{driver:d,step:s}] as const]:[])));
+  const detailOwner=detailId==null?undefined:owners.get(detailId);
+  const detailVisit=detailOwner?.step.visit??solution?.unserved.find(u=>u.visit_id===detailId)?.visit;
+  const drivers=solution?.drivers.filter(d=>!d.is_placeholder)??[];
+  const selectedIds=[...selected].filter(id=>owners.has(id)||solution?.unserved.some(u=>u.visit_id===id));
+  const selectedDrivers=[...new Set(selectedIds.flatMap(id=>owners.has(id)?[owners.get(id)!.driver.id]:[]))].sort((a,b)=>a-b);
+  const requiredDrivers=new Set(selectedDrivers);
+  const mixed=selectedIds.some(id=>!owners.has(id));
+  const includesPlaceholder=selectedDrivers.some(id=>!drivers.some(d=>d.id===id));
+  const optimizeDisabled=busy||!selectedIds.length||includesPlaceholder||(mixed&&!drivers.length);
+  const optimizeHint=!selectedIds.length?'先圈选停点':includesPlaceholder?'请先将挂单车停点移出或改派':undefined;
+  const optimizeLabel=!mixed&&selectedDrivers.length?`Optimize ${selectedDrivers.length} ${selectedDrivers.length===1?'driver':'drivers'}`:'Optimize';
+  useEffect(()=>{const clear=(event:KeyboardEvent)=>{
+    if(event.key!=='Escape')return;
+    if(editing){setEditing(false);return;}
+    if(localTargets){setLocalTargets(null);return;}
+    if(detailId!=null){setDetailId(null);return;}
+    mapSelect([],'replace');
+  };window.addEventListener('keydown',clear);return()=>window.removeEventListener('keydown',clear);},[mapSelect,detailId,editing,localTargets]);
   async function deleteSelected(ids:number[]){
     try{
       let version=(await api<Project>(`/projects/${project.id}`)).version;
@@ -118,12 +143,20 @@ export default function Timeline({project,changed,onError,onExport}:{project:Pro
     {plan.busy&&<p role="status">正在保存方案…</p>}
     {jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
     {solution?<><div className="solution-metrics"><span>{solution.drivers.length} 辆车</span><span>{displayDistance(solution.metrics.total_distance_km,settings.distance_unit)}</span><span>{displayDuration(solution.metrics.total_time_min,settings.time_unit)}</span><span>迟到 {solution.metrics.late_count} 单 / {solution.metrics.late_minutes} 分钟</span><span>未分配 {solution.unserved.length}</span></div>
-      {view==='timeline'&&<MapSplit map={<MapPanel project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected}/>}><><DropZone id="unassigned" target={{kind:'unassigned'}} className="unserved"><strong>未分配 ({solution.unserved.length})</strong><button onClick={()=>setReasonsOpen(!reasonsOpen)}>See Unscheduled Reasons</button><button disabled={busy||!solution.unserved.length} onClick={()=>void plan.write('force-schedule-all')}>Force Schedule All</button><div className="unassigned-chips">{solution.unserved.map(u=><DragVisit id={`unassigned-${u.visit_id}`} key={u.visit_id} visitId={u.visit_id} onSelect={select} disabled={busy} selected={selected.has(u.visit_id)} className="unassigned-chip" title={`${u.visit?.name??u.visit_id} · ${u.reason} · ${reasonDetail(u.detail,solution)}`}>{u.visit?.name??u.visit_id}</DragVisit>)}</div>{reasonsOpen&&solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {reasonDetail(u.detail,solution)}</div>)}</DropZone><Gantt distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={select} busy={busy}/></></MapSplit>}
+      {view==='timeline'&&<MapSplit map={<MapPanel project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openStop} details={detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onClose={closeStop} onEdit={()=>setEditing(true)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}/>}><><DropZone id="unassigned" target={{kind:'unassigned'}} className="unserved"><strong>未分配 ({solution.unserved.length})</strong><button onClick={()=>setReasonsOpen(!reasonsOpen)}>See Unscheduled Reasons</button><button disabled={busy||!solution.unserved.length} onClick={()=>void plan.write('force-schedule-all')}>Force Schedule All</button><div className="unassigned-chips">{solution.unserved.map(u=><DragVisit id={`unassigned-${u.visit_id}`} key={u.visit_id} visitId={u.visit_id} onSelect={openStop} disabled={busy} selected={selected.has(u.visit_id)} className="unassigned-chip" title={`${u.visit?.name??u.visit_id} · ${u.reason} · ${reasonDetail(u.detail,solution)}`}>{u.visit?.name??u.visit_id}</DragVisit>)}</div>{reasonsOpen&&solution.unserved.map(u=><div key={u.visit_id}>{u.visit?.name??u.visit_id} · {u.reason} · {reasonDetail(u.detail,solution)}</div>)}</DropZone><Gantt distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={openStop} busy={busy}/></></MapSplit>}
       {view==='dispatch'&&<DispatchTable project={project} solution={solution} changed={changed} onError={onError} onSwap={async(a,b)=>{try{const result=await api<Solution>(`/solutions/${solution.id}/swap-route`,'POST',{driver_a:a,driver_b:b},solution.project_version);plan.accept(result);await changed();}catch(e){onError(e);await plan.reload();}}}/>}
       {view==='matrix'&&<DispatchMatrix solution={solution} selected={selected} onSelect={select} busy={busy}/>}
       <div className="plan-warnings">{solution.warnings.map((w,i)=><p key={i} className="inline-error">{warningText(w)}</p>)}</div>
     </>:<p>尚未生成路线</p>}
-    <div className="solve-actions"><button className="reoptimize" disabled={busy} onClick={()=>setOptimizeOpen(true)}>Reoptimize</button><button className="dispatch-action" onClick={()=>setView('dispatch')}>Dispatch to Drivers</button></div>
+    <div className="solve-actions">{view==='timeline'&&<span title={optimizeHint}><button title={optimizeHint} disabled={optimizeDisabled} onClick={()=>{if(mixed)setLocalTargets(new Set(drivers.map(d=>d.id)));else void plan.write('optimize-routes',{driver_ids:selectedDrivers});}}>{optimizeLabel}</button></span>}<button className="reoptimize" disabled={busy} onClick={()=>setOptimizeOpen(true)}>Reoptimize</button><button className="dispatch-action" onClick={()=>setView('dispatch')}>Dispatch to Drivers</button></div>
+    {localTargets&&<div className="modal-backdrop"><div className="modal local-optimize" role="dialog" aria-modal="true" aria-label="选择参与分配的司机">
+      <h2>选择参与分配的司机</h2><p>{selectedIds.length} 个选中停点。已分配停点的原司机须保留，以便移动停点后重算该路线。</p>
+      {drivers.map(d=><label key={d.id}><input type="checkbox" checked={localTargets.has(d.id)} disabled={requiredDrivers.has(d.id)} onChange={e=>{
+        const checked=e.target.checked;setLocalTargets(previous=>{const next=new Set(previous);if(checked)next.add(d.id);else next.delete(d.id);return next;});
+      }}/>{d.name}{requiredDrivers.has(d.id)?'（原司机）':''}</label>)}
+      <div><button className="primary" disabled={!localTargets.size||busy} onClick={()=>{void plan.write('assign-and-optimize',{visit_ids:selectedIds,driver_ids:[...localTargets]});setLocalTargets(null);}}>分配并优化</button> <button onClick={()=>setLocalTargets(null)}>取消</button></div>
+    </div></div>}
+    {editing&&detailVisit&&solution&&<StopEditDialog key={detailVisit.id} visit={detailVisit} project={{...project,version:solution.project_version}} changed={async()=>{await changed();await plan.reload();}} onError={onError} onClose={()=>setEditing(false)} onOptimize={setJobId}/>}
     {optimizeOpen&&<OptimizeDialog projectId={project.id} onSubmit={options=>void start(options)} onClose={()=>setOptimizeOpen(false)} onError={onError}/>}
     <DragOverlay dropAnimation={null}>{activeId!=null&&<div className="drag-overlay">{activeName??activeId}{preview&&<small>{preview.driver_id==null?'移到未分配':` → ${solution?.drivers.find(d=>d.id===preview.driver_id)?.name} · 第 ${preview.position} 位`}</small>}</div>}</DragOverlay>
   </DndContext>;

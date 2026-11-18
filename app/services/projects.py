@@ -50,14 +50,22 @@ def create_project(db, data):
     return detail(db, project)
 
 
-def claim_version(db, pid, header):
-    get_project(db, pid)
+def expected_version(header):
     if header is None:
         raise AppError(428, "VERSION_REQUIRED", "缺少 If-Match，请刷新后重试")
     try:
-        expected = int(header.strip('"'))
+        return int(header.strip('"'))
     except ValueError:
         raise AppError(422, "E_VALIDATION", "If-Match 必须为项目版本整数")
+
+
+def claim_version(db, pid, header, *, check_only=False):
+    project = get_project(db, pid)
+    expected = expected_version(header)
+    if check_only:
+        if project.version != expected:
+            raise AppError(409, "VERSION_CONFLICT", "方案已被其他窗口修改，请刷新")
+        return
     result = db.execute(update(Project).where(Project.id == pid, Project.version == expected)
                         .values(version=Project.version + 1, updated_at=timestamp()))
     if result.rowcount != 1:

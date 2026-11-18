@@ -63,6 +63,7 @@ def test_solution_and_success_state_share_transaction(client,project,small_snaps
     from app.errors import AppError
     from sqlalchemy import func
     load_small(client,project,small_snapshot)
+    draft_id=client.get(f"/api/projects/{project['id']}").json()['current_solution']
     def fail_finalization(db,snapshot,options,plan,**kwargs):
         save_plan(db,snapshot,options,plan,**kwargs)
         raise AppError(409,'E_TEST_FINALIZATION','simulated interruption')
@@ -70,4 +71,4 @@ def test_solution_and_success_state_share_transaction(client,project,small_snaps
     key=client.post(f"/api/projects/{project['id']}/solve",json={'options':{'time_limit_s':1}}).json()['job_id']
     assert wait_job(client,key).json()['state']=='failed'
     with client.app.state.sessions() as db:
-        assert db.scalar(select(func.count()).select_from(Solution))==0
+        assert db.scalar(select(func.count()).select_from(Solution).where(Solution.id!=draft_id))==0

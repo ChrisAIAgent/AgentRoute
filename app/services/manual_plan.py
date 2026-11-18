@@ -3,11 +3,25 @@ import math
 from app.services.matrix import build_matrix
 from app.services.scheduler import lay_out_route, fingerprint, shift_end
 
+STEP_FIELDS = ('visit_id', 'stop_number', 'seq', 'arrival_min', 'start_min', 'finish_min', 'idle_min', 'distance_m', 'load')
 
-def recompute(snapshot, orders, departures, unserved, solver_version, start_overrides=None):
+
+def retained_layout(driver, previous, visits):
+    steps = [{field: step[field] for field in STEP_FIELDS} for step in previous['steps']]
+    tardiness = [max(0, step['start_min'] - visits[step['visit_id']]['tw_end'])
+                 for step in steps[1:-1] if visits[step['visit_id']]['tw_end'] is not None]
+    returned = steps[-1]['arrival_min']
+    return dict(steps=steps, load=sum(s['load'] or 0 for s in steps),
+                distance_m=sum(s['distance_m'] or 0 for s in steps),
+                late_min=sum(tardiness), late_count=sum(t > 0 for t in tardiness),
+                returned_min=returned, overtime_min=max(0, returned-shift_end(driver)))
+
+
+def recompute(snapshot, orders, departures, unserved, solver_version, start_overrides=None, *, retained=None):
     visits = {v['id']: v for v in snapshot['visits']}
     indices = {v['id']: i for i, v in enumerate(snapshot['visits'])}
-    matrix = build_matrix(snapshot)
+    matrix = None
+    retained = retained or {}
     drivers, warnings = [], []
     distance, total_time, late, late_count, overtime, used = 0.0, 0, 0, 0, 0, 0
     for number, driver in enumerate(snapshot['drivers']):
@@ -15,7 +29,13 @@ def recompute(snapshot, orders, departures, unserved, solver_version, start_over
         departure = departures.get(driver['id'], driver['shift_start'])
         ids = orders[driver['id']]
         overrides = start_overrides.get(driver['id']) if start_overrides else None
-        layout = lay_out_route(driver, ids, visits, indices, matrix, departure, overrides)
+        previous = retained.get(driver['id'])
+        if previous and previous['steps']:
+            layout = retained_layout(driver, previous, visits)
+        else:
+            if matrix is None:
+                matrix = build_matrix(snapshot)
+            layout = lay_out_route(driver, ids, visits, indices, matrix, departure, overrides)
         steps = layout['steps']
         drivers.append(dict(driver, steps=steps, total_load=layout['load'], number_of_stops=len(ids)))
         for step in steps[1:-1]:
@@ -32,8 +52,8 @@ def recompute(snapshot, orders, departures, unserved, solver_version, start_over
         late_count += layout['late_count']
         overtime += layout['overtime_min']
         used += int(bool(ids))
-    start = math.floor((min(min(d['shift_start'], d['steps'][0]['arrival_min']) for d in drivers)-30)/30)*30
-    end = math.ceil((max(max(shift_end(d), d['steps'][-1]['arrival_min']) for d in drivers)+30)/30)*30
+    start = math.floor((min((min(d['shift_start'], d['steps'][0]['arrival_min']) for d in drivers), default=0)-30)/30)*30
+    end = math.ceil((max((max(shift_end(d), d['steps'][-1]['arrival_min']) for d in drivers), default=1440)+30)/30)*30
     return dict(drivers=drivers, unserved=sorted(unserved, key=lambda u:u['visit_id']), warnings=warnings,
                 fingerprint=fingerprint(drivers), timeline=dict(start_min=start, end_min=end, ticks=list(range(start, end+1, 30))),
                 metrics=dict(vehicles_used=used, unserved=len(unserved), total_distance_km=distance/1000,

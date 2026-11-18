@@ -6,7 +6,7 @@ from app.services.pagination import page
 from app.models import Solution
 from app.services.projects import get_project
 from app.services import solutions, solution_edits
-from app.schemas import StepsPatch, SwapRoute
+from app.schemas import AssignOptimize, RouteOptimize, StepsPatch, SwapRoute
 
 router=APIRouter(prefix='/api')
 
@@ -26,7 +26,17 @@ def activate(sid:int,if_match:str|None=Header(None),db=Depends(get_db)):
 
 @router.patch('/solutions/{sid}/steps')
 def move(sid:int,data:StepsPatch,if_match:str|None=Header(None),db=Depends(get_db)):
-    return solution_edits.move(db,sid,[m.model_dump() for m in data.moves],if_match)
+    return solution_edits.move(db, sid, [m.model_dump() for m in data.moves], if_match, optimize=data.optimize)
+
+
+@router.post('/solutions/{sid}/optimize-routes')
+def optimize_routes(sid: int, data: RouteOptimize, if_match: str | None = Header(None), db=Depends(get_db)):
+    return solution_edits.optimize_selection(db, sid, data.driver_ids, if_match)
+
+
+@router.post('/solutions/{sid}/assign-and-optimize')
+def assign_and_optimize(sid: int, data: AssignOptimize, if_match: str | None = Header(None), db=Depends(get_db)):
+    return solution_edits.optimize_selection(db, sid, data.driver_ids, if_match, visit_ids=data.visit_ids)
 
 
 @router.post('/solutions/{sid}/swap-route')
