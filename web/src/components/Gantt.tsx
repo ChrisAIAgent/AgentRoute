@@ -239,8 +239,8 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
             const departure=(first.arrival_min-start_min)*scale,arrival=(last.arrival_min-start_min)*scale;
             return <>
               <span className="route-ribbon" aria-hidden="true" style={{left:departure,width:Math.max(0,arrival-departure)}}/>
-              <span className="route-terminal departure" style={{left:departure}} title={`出发仓 · ${hhmm(first.arrival_min)}`}><CarFront size={17}/></span>
-              <span className="route-terminal arrival" style={{left:arrival}} title={`返回仓 · ${hhmm(last.arrival_min)}`}><Flag size={16} fill="currentColor"/></span>
+              <span className={`route-terminal departure${arrival===departure?" coincident":""}`} style={{left:departure}} title={`出发时间 · ${hhmm(first.arrival_min)}`}><CarFront size={17}/></span>
+              <span className={`route-terminal arrival${arrival===departure?" coincident":""}`} style={{left:arrival}} title={`回仓时间 · ${hhmm(last.arrival_min)}`}><Flag size={16} fill="currentColor"/></span>
             </>;
           })()}
           {blocks.filter(b=>visible(b.left,b.blockWidth)).map(({s,left,blockWidth,compact})=>{

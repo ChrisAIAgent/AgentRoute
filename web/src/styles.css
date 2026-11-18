@@ -392,7 +392,9 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .route-ribbon,.route-terminal { position:absolute; top:calc(var(--gantt-block-top) + var(--h-gantt-block)/2); transform:translateY(-50%); pointer-events:none; background:color-mix(in srgb,var(--driver) 75%,white); }
 .route-ribbon { height:8px; z-index:0; }
 .route-terminal { display:grid; place-items:center; width:var(--h-gantt-block); height:var(--h-gantt-block); border-radius:5px; color:white; box-shadow:inset 0 0 0 1px #0001; z-index:1; }
-.route-terminal.departure { transform:translate(-100%,-50%); }
+.route-terminal { transform:translate(-50%,-50%); pointer-events:auto; }
+.route-terminal.departure.coincident { transform:translate(-100%,-50%); }
+.route-terminal.arrival.coincident { transform:translate(0,-50%); }
 .gantt-block.late { border-color:#aa4900; background:#fff3dc; }
 .gantt-block.visit-selected,.gantt-block.drag-group { background:var(--driver); color:#131b20; }
 .driver-heading button { padding:0 3px; background:transparent; border:0; color:inherit; }
