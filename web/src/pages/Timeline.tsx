@@ -2,7 +2,7 @@ import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'reac
 import {DndContext,DragOverlay,PointerSensor,KeyboardSensor,useSensor,useSensors,pointerWithin,rectIntersection,MeasuringStrategy} from '@dnd-kit/core';
 import type {CollisionDetection,DragEndEvent,DragMoveEvent} from '@dnd-kit/core';
 import {api,ApiError,listAll} from '../api';
-import type {Job,Project,Solution,PlanWarning} from '../types';
+import type {Job,Project,Solution,PlanWarning,RoadRoute} from '../types';
 import Gantt from '../components/Gantt';
 import type {RouteAction} from '../components/Gantt';
 import {reverseMoves} from '../lib/routeOps';
@@ -82,6 +82,8 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   const anchor=useRef<number|null>(null);
   const [detailId,setDetailId]=useState<number|null>(()=>scene.detailId),[editing,setEditing]=useState(false);
   const [localTargets,setLocalTargets]=useState<Set<number>|null>(null);
+  const [roadDriver,setRoadDriver]=useState<number|null>(null),[roadData,setRoadData]=useState<RoadRoute|null>(null);
+  const [roadLoading,setRoadLoading]=useState(false),[roadError,setRoadError]=useState('');
   const highlightTimer=useRef<ReturnType<typeof setTimeout>>();
   const animation=useRef({frame:0,last:0,gaps:[] as number[]});
   useEffect(()=>()=>cancelAnimationFrame(animation.current.frame),[]);
@@ -165,11 +167,23 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   },[solution,plan.accept,plan.reload,changed,onError]);
   // One row action = one versioned edit, so the toolbar Undo reverses exactly that route.
   const routeAction=useCallback((driverId:number,action:RouteAction)=>{
+    if(action==='road'){setRoadDriver(previous=>previous===driverId?null:driverId);return;}
     if(action==='swap'){setSwapFor(driverId);return;}
     if(!solution)return;
     if(action==='reverse'){const moves=reverseMoves(solution,driverId);if(moves)void plan.write('steps',moves);return;}
     void plan.write('optimize-routes',{driver_ids:[driverId]});
   },[solution,plan.write]);
+  // Road geometry is display-only: fetch the saved order of the chosen driver for the current version.
+  // A drag keeps the straight preview (road hidden while activeId!=null); the new version re-fetches on save.
+  useEffect(()=>{
+    if(roadDriver==null||!solution){setRoadData(null);setRoadLoading(false);setRoadError('');return;}
+    if(!solution.drivers.some(d=>d.id===roadDriver)){setRoadDriver(null);return;}
+    let active=true;setRoadLoading(true);setRoadError('');
+    api<RoadRoute>(`/solutions/${solution.id}/drivers/${roadDriver}/road-route`)
+      .then(data=>{if(active){setRoadData(data);setRoadLoading(false);}})
+      .catch(e=>{if(active){setRoadData(null);setRoadLoading(false);setRoadError(e instanceof Error?e.message:String(e));}});
+    return ()=>{active=false;};
+  },[solution?.id,roadDriver]);
   // The lasso needs the whole map: a stop card covering its right third would swallow vertices.
   const changeDrawing=useCallback((value:boolean)=>{if(value){setDetailId(null);setDrawerOpen(false);}setDrawing(value);},[]);
   const owners=new Map(solution?.drivers.flatMap(d=>d.steps.flatMap(s=>s.visit?[[s.visit.id,{driver:d,step:s}] as const]:[])));
@@ -304,7 +318,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     {solution?<>
       {(view==='timeline'||manage)&&<MapSplit projectId={project.id} lasso={drawing} expanded={expanded}
         details={!manage&&detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onDelete={()=>{if(confirm('从项目删除停点 '+detailVisit.name+'？'))void deleteSelected([detailVisit.id]);}} onClose={closeStop} onEdit={()=>setEditing(true)} hidden={hiddenStops.has(detailVisit.id)} onToggleHidden={()=>toggleStop(detailVisit.id)} distanceKm={detailOwner?.step.distance_km} distanceUnit={settings.distance_unit} onLocate={()=>locateStop(detailVisit.id)} onLocateRoute={()=>detailOwner&&locateRoute(detailOwner.driver.id)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}
-        map={<MapPanel ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver}/>}>
+        map={<MapPanel ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver} road={activeId==null&&roadDriver!=null?{driverId:roadDriver,data:roadData?.solution_id===solution.id?roadData:null,loading:roadLoading,error:roadError}:null} onRoadClose={()=>setRoadDriver(null)}/>}>
         <UnservedRail solution={solution} selected={selected} busy={busy} onSelect={openStop} onOpen={()=>setDrawerOpen(!drawerOpen)} drawerOpen={drawerOpen} group={group}/>
         <Gantt ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={(id,shift)=>{openStop(id,shift);if(!shift)requestAnimationFrame(()=>mapRef.current?.locateStop(id));}} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} locks={locks} onToggleLock={toggleLock} savingLock={savingLock} onToggleDriver={toggleDriver} suspended={!!manage} insertion={landing} group={group} onRouteAction={routeAction}/>
         {drawerOpen&&<UnservedDrawer solution={solution} selected={selected} busy={busy} detail={item=>reasonDetail(item.detail,solution)} onSelect={openStop} onClose={()=>setDrawerOpen(false)} onForceAll={()=>void plan.write('force-schedule-all')} group={group}/>}

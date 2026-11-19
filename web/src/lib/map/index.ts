@@ -36,6 +36,7 @@ export class MapAdapter {
   private markerFrame = 0;
   private routeRenderer = L.canvas();
   private routes: L.Polyline[] = [];
+  private roadLine?: L.Polyline;
   private stops: StopMarker[] = [];
   private resize?: ResizeObserver;
   private drawing?: L.Polygon;
@@ -50,6 +51,11 @@ export class MapAdapter {
 
   mount(el: HTMLElement, center: GeoPoint, zoom: number): void {
     this.map = L.map(el, {zoomControl: true}).setView([center.lat, center.lng], zoom);
+    // Road geometry sits above the straight示意 routes (overlayPane 400) but below the pins (markerPane 600),
+    // so the dispatcher still clicks stops through the road line.
+    const roadPane = this.map.createPane('roadRoute');
+    roadPane.style.zIndex = '450';
+    roadPane.style.pointerEvents = 'none';
     const env = (import.meta as ImportMeta & {env: Record<string, string>}).env;
     L.tileLayer(this.tiles.url || env.VITE_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: this.tiles.attribution || env.VITE_TILE_ATTRIBUTION || '&copy; OpenStreetMap contributors',
@@ -258,6 +264,22 @@ export class MapAdapter {
   setSelection(ids: number[]): void {
     this.selected = new Set(ids);
     this.markers.forEach((marker, id) => marker.getElement()?.classList.toggle('map-selected', this.selected.has(id)));
+  }
+
+  /** One driver's OSRM road polyline, in the driver's colour. Empty points clears the layer. */
+  setRoadRoute(points: GeoPoint[], color: string): void {
+    this.roadLine?.remove();
+    this.roadLine = undefined;
+    if (!this.map || points.length < 2) return;
+    this.roadLine = L.polyline(points.map(p => [p.lat, p.lng] as L.LatLngTuple), {
+      color, weight: 4, opacity: 0.9, interactive: false, pane: 'roadRoute',
+      lineCap: 'round', lineJoin: 'round', className: 'road-route-line',
+    }).addTo(this.map);
+  }
+
+  clearRoadRoute(): void {
+    this.roadLine?.remove();
+    this.roadLine = undefined;
   }
 
   fit(): void {

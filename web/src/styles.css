@@ -170,6 +170,19 @@ progress { accent-color: var(--c-primary); }
 .map-selection-panel button { padding:3px 8px; font-size:var(--fs-label); }
 .map-selection-panel label { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
 .map-selection-panel small { margin-left:auto; color:var(--c-text-secondary); }
+/* Road-route readout: top-right under the search box, clear of the lasso tools (left) and selection bar (bottom). */
+.map-road-panel { position:absolute; top:48px; right:10px; z-index:500; width:min(260px,calc(100% - 70px)); padding:6px 8px; display:flex; flex-direction:column; gap:4px; background:var(--c-bg-surface); border:1px solid var(--c-border-strong); border-radius:var(--r-sm); box-shadow:var(--shadow-1); font-size:var(--fs-label); }
+.map-split.has-details .map-road-panel { right:calc(var(--details-w) + 10px); }
+.map-road-panel header { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.map-road-panel header strong { font-size:var(--fs-label); overflow-wrap:anywhere; }
+.map-road-panel header button { flex:0 0 auto; padding:0 6px; font-size:var(--fs-label); line-height:1; }
+.map-road-panel dl { margin:0; display:grid; grid-template-columns:max-content 1fr; gap:2px 10px; }
+.map-road-panel dt { color:var(--c-text-secondary); }
+.map-road-panel dd { margin:0; font-variant-numeric:tabular-nums; }
+.map-road-panel p { margin:0; }
+.map-road-panel small { color:var(--c-text-secondary); font-size:var(--fs-tiny); }
+.map-road-panel .road-error { color:var(--c-danger); }
+.map-road-panel .road-offline { color:var(--c-warning); }
 /* Search sits clear of the lasso tools on the left and slides left of the details card when it opens. */
 .map-search { position:absolute; top:10px; right:10px; z-index:500; width:min(280px,calc(100% - 70px)); display:flex; flex-direction:column; gap:4px; }
 .map-split.has-details .map-search { right:calc(var(--details-w) + 10px); }

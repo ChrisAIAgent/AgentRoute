@@ -3,13 +3,15 @@ import {MapAdapter, type StopMarker, type RouteLine} from '../lib/map';
 import {isStopVisible, type Hidden} from '../lib/visibility';
 import {readScene, saveScene} from '../lib/scene';
 import StopSearch from './StopSearch';
-import type {Project, Solution} from '../types';
+import type {Project, Solution, RoadRoute} from '../types';
 import type {Move} from '../lib/drag';
 
 export interface MapHandle {
   locateStop: (visitId: number) => void;
   locateRoute: (driverId: number) => void;
 }
+
+export interface RoadView {driverId:number;data:RoadRoute|null;loading:boolean;error:string}
 
 interface Props {
   project: Project;
@@ -26,9 +28,11 @@ interface Props {
   hidden: Hidden;
   onLocate: (visitId:number)=>void;
   onShowRoute: (driverId:number)=>void;
+  road: RoadView|null;
+  onRoadClose: ()=>void;
 }
 
-export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute}: Props, ref) {
+export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose}: Props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const adapter = useRef<MapAdapter>();
   const callback = useRef(onSelect);
@@ -113,6 +117,18 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
 
   useEffect(() => adapter.current?.setSelection([...selected]), [selected, solution.id, project.id, project.settings]);
   useEffect(() => {
+    const data = road?.data;
+    if (!data?.geometry) { adapter.current?.clearRoadRoute(); return; }
+    const index = solution.drivers.findIndex(d => d.id === road!.driverId);
+    if (index < 0) { adapter.current?.clearRoadRoute(); return; }
+    const probe = document.createElement('div');
+    probe.className = `driver-${index % 12 + 1}`;
+    document.body.append(probe);
+    const color = getComputedStyle(probe).getPropertyValue('--driver').trim() || getComputedStyle(document.documentElement).getPropertyValue('--c-primary');
+    probe.remove();
+    adapter.current?.setRoadRoute(data.geometry.coordinates.map(([lng, lat]) => ({lat, lng})), color);
+  }, [road?.data, road?.driverId, solution.id, project.id, project.settings]);
+  useEffect(() => {
     adapter.current?.setDrawing(drawing);
     if (!drawing) return;
     // The lasso collapses the gantt, so the canvas grows after this commit; reframe once it has.
@@ -129,6 +145,25 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
       {!drawing && shape > 0 && <small>已保留 {shape} 个顶点，切回圈选可继续编辑</small>}
     </div>
     <StopSearch solution={solution} hidden={hidden} drawing={drawing} onOpen={onStopClick} onLocate={onLocate} onShowRoute={onShowRoute}/>
+    {road && <div className="map-road-panel" role="region" aria-label="道路路线">
+      <header>
+        <strong>{solution.drivers.find(d => d.id === road.driverId)?.name ?? road.driverId} · 道路路线</strong>
+        <button onClick={onRoadClose} aria-label="关闭道路路线">×</button>
+      </header>
+      {road.loading ? <p role="status">正在请求道路路线…</p>
+        : road.error ? <p className="road-error">{road.error}</p>
+        : road.data?.status === 'ok' ? <>
+          <dl>
+            <div><dt>路网预计里程</dt><dd>{road.data.road_km?.toFixed(2)} km</dd></div>
+            <div><dt>当前方案里程</dt><dd>{road.data.plan_distance_km.toFixed(2)} km</dd></div>
+            <div><dt>基准行驶</dt><dd>{Math.round(road.data.base_drive_min ?? 0)} min</dd></div>
+          </dl>
+          <small>来源：OSRM 路网（仅展示，不改求解/底栏/CSV）</small>
+        </>
+        : road.data?.status === 'offline' ? <p className="road-offline">离线：显示站序示意线。{road.data.reason}</p>
+        : road.data?.status === 'unreachable' ? <p className="road-error">OSRM 无法连通{road.data.failed_leg ? `：第 ${road.data.failed_leg.from_index + 1}→${road.data.failed_leg.to_index + 1} 段` : ''}。{road.data.reason}</p>
+        : <p className="road-error">{road.data?.reason ?? '道路路线不可用'}</p>}
+    </div>}
     <div className="map-selection-panel">
       <strong>已选 {selected.size} 个停点</strong>
       <span>无坐标 {missing.length}</span>

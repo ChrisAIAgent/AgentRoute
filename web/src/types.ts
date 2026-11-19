@@ -10,3 +10,13 @@ export interface PlannedDriver extends Driver { steps: Step[]; total_load: numbe
 export interface PlanWarning {code:string;detail?:string;driver_ids?:number[];driver_id?:number;visit_id?:number;load?:number;capacity?:number;late_min?:number;overtime_min?:number}
 export interface Solution { id: number; solution_id:number; project_id:number; project_version:number; version_no: number; version_total:number; can_undo:boolean;can_redo:boolean;can_revert:boolean; fingerprint: string; metrics: { vehicles_used: number; unserved: number; total_distance_km: number; total_time_min: number; late_count: number; late_minutes: number; overtime_minutes: number; solve_ms: number; feasible: boolean; solver: string; solver_version: string }; drivers: PlannedDriver[]; unserved: {visit_id:number;reason:string;detail:string|Record<string,unknown>;visit:Visit}[]; timeline: {start_min:number;end_min:number;ticks:number[]}; warnings:PlanWarning[] }
 export interface Job {job_id:string;state:'queued'|'running'|'cancelling'|'cancelled'|'succeeded'|'failed';progress:{phase:string;done:number;total:number};result?:{solution_id:number;version:number}}
+export interface RoadRouteLeg {distance_m:number;duration_s:number}
+export interface RoadRoute {
+  solution_id:number;driver_id:number;version_no:number;project_version:number;order:number[];
+  plan_distance_km:number;depot:[number,number];endpoint:[number,number];
+  status:'ok'|'offline'|'unreachable'|'error';source:'osrm'|'offline';reason:string|null;
+  geometry:{type:'LineString';coordinates:[number,number][]}|null;
+  road_km:number|null;base_drive_min:number|null;legs:RoadRouteLeg[];
+  waypoints:{location:[number,number];snapped_m:number;name:string}[];
+  failed_leg?:{from_index:number;to_index:number;from:[number,number];to:[number,number];cause:string}|null;
+}

@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from app.config import DATABASE_URL, WEB_DIST
 from app.db import make_engine, migrate
 from app.errors import AppError
-from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance
+from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes
 from app.services.importer import ImportStore
 from app.services.jobs import JobStore
 from app.services.idempotency import IdempotencyStore
@@ -67,7 +67,7 @@ def create_app(database_url=DATABASE_URL):
         return JSONResponse(status_code=422, content={"code": "E_VALIDATION", "message": "输入不合法，请检查字段",
                             "detail": {"errors": [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]}})
 
-    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance):
+    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes):
         application.include_router(module.router)
 
     @application.api_route("/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"], include_in_schema=False)

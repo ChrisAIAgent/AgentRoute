@@ -56,7 +56,7 @@ function ClusterPopover({state,busy,onSelect,onClose}:{state:ClusterState;busy:b
   </div>,document.body);
 }
 
-export type RouteAction='swap'|'reverse'|'optimize';
+export type RouteAction='swap'|'reverse'|'optimize'|'road';
 type MenuState={x:number;y:number;driverId:number;driverName:string;stops:number};
 
 /** Row actions float above the scroll container, which clips anything taller than a 45px row. */
@@ -71,11 +71,12 @@ function RouteMenu({state,busy,onAction,onClose}:{state:MenuState;busy:boolean;o
     document.addEventListener('keydown',key,true);
     return()=>{document.removeEventListener('mousedown',down);document.removeEventListener('keydown',key,true);};
   },[onClose]);
-  const width=184, height=112;
+  const width=184, height=140;
   const left=Math.max(8,Math.min(state.x,window.innerWidth-width-8));
   const top=Math.max(8,Math.min(state.y,window.innerHeight-height-8));
   const run=(action:RouteAction)=>{onAction(state.driverId,action);onClose();};
   return createPortal(<div ref={ref} className="route-menu" style={{left,top}} role="menu" aria-label={`${state.driverName} 路线操作`}>
+    <button role="menuitem" onClick={()=>run('road')}>查看道路路线</button>
     <button role="menuitem" disabled={busy} onClick={()=>run('swap')}>交换整线…</button>
     <button role="menuitem" disabled={busy||state.stops<2} title={state.stops<2?'空车与单站路线不能反序':undefined} onClick={()=>run('reverse')}>反序（保留首末仓）</button>
     <button role="menuitem" disabled={busy||state.stops===0} title={state.stops===0?'空车没有可优化的停点':undefined} onClick={()=>run('optimize')}>单车优化</button>

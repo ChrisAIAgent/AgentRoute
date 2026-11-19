@@ -16,4 +16,9 @@ def retired_placeholder_name(name):
     return RETIRED_PLACEHOLDER_PATTERN in (name or "")
 DATABASE_URL = os.getenv("CHRISDISPATCH_DATABASE_URL", f"sqlite:///{(ROOT / 'data/app.db').as_posix()}")
 WEB_DIST = ROOT / "web/dist"
+# Road routing is an optional internal OSRM service. Empty URL = offline straight-line fallback.
+OSRM_URL = os.getenv("CHRISDISPATCH_OSRM_URL", "").rstrip("/")
+OSRM_PROFILE = os.getenv("CHRISDISPATCH_OSRM_PROFILE", "driving")
+OSRM_TIMEOUT_S = float(os.getenv("CHRISDISPATCH_OSRM_TIMEOUT_S", "8"))
+OSRM_MAX_CONCURRENCY = int(os.getenv("CHRISDISPATCH_OSRM_MAX_CONCURRENCY", "4"))
 COLUMN_ALIASES = json.loads((ROOT / "app/config/column_aliases.json").read_text(encoding="utf-8"))
