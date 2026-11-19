@@ -21,4 +21,6 @@ OSRM_URL = os.getenv("CHRISDISPATCH_OSRM_URL", "").rstrip("/")
 OSRM_PROFILE = os.getenv("CHRISDISPATCH_OSRM_PROFILE", "driving")
 OSRM_TIMEOUT_S = float(os.getenv("CHRISDISPATCH_OSRM_TIMEOUT_S", "8"))
 OSRM_MAX_CONCURRENCY = int(os.getenv("CHRISDISPATCH_OSRM_MAX_CONCURRENCY", "4"))
+# OSRM /table per-request location cap (server max-table-size); larger matrices are chunked.
+OSRM_TABLE_CHUNK = int(os.getenv("CHRISDISPATCH_OSRM_TABLE_CHUNK", "100"))
 COLUMN_ALIASES = json.loads((ROOT / "app/config/column_aliases.json").read_text(encoding="utf-8"))

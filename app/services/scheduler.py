@@ -99,11 +99,17 @@ def build_plan(snapshot, routes, matrix, unserved, options, solve_ms, solver_ver
     if len(set(unserved_ids))!=len(unserved_ids) or assigned.intersection(unserved_ids) or assigned.union(unserved_ids)!=set(visits):
         raise AppError(422,'E_INFEASIBLE','停点去向校验失败，请重新求解')
     warnings=[]
+    if matrix.get('degraded'):
+        warnings.append(dict(code='MATRIX_DEGRADED', mode=matrix.get('mode'), reason=matrix['degraded']))
+    if matrix.get('fallback_cells'):
+        warnings.append(dict(code='MATRIX_FALLBACK_CELLS', count=matrix['fallback_cells']))
     axis_start = math.floor((min(min(d['shift_start'],d['steps'][0]['arrival_min']) for d in drivers)-30)/30)*30
     axis_end = math.ceil((max(max(shift_end(d),d['steps'][-1]['arrival_min']) for d in drivers)+30)/30)*30
     metrics=dict(vehicles_used=used,unserved=len(unserved),total_distance_km=distance/1000,total_time_min=total_time,
                  late_minutes=late,late_count=late_count,overtime_minutes=overtime,solve_ms=solve_ms,
-                 feasible=True,solver='ortools',solver_version=solver_version)
+                 feasible=True,solver='ortools',solver_version=solver_version,
+                 matrix_mode=matrix.get('mode','geometric'),distance_source=matrix.get('source','geometric'),
+                 fallback_cells=matrix.get('fallback_cells',0),degraded=matrix.get('degraded'))
     return dict(drivers=drivers,unserved=sorted(unserved,key=lambda u:u['visit_id']),metrics=metrics,
                 fingerprint=fingerprint(drivers),warnings=warnings,
                 timeline={'start_min':axis_start,'end_min':axis_end,'ticks':list(range(axis_start,axis_end+1,30))})

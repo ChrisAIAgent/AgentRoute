@@ -26,6 +26,14 @@ export default function PlanFooter({solution,distanceUnit,timeUnit,warningText,h
   const assignedLoad=solution.drivers.reduce((sum,d)=>sum+d.total_load,0);
   const total=assigned+solution.unserved.length;
   const warnings=solution.warnings;
+  const metrics=solution.metrics;
+  const modeLabel=metrics.matrix_mode==='retained'?'保留快照':metrics.matrix_mode==='road'
+    ?(metrics.distance_source==='osrm'?(metrics.fallback_cells?`路网OSRM·${metrics.fallback_cells}格回退`:'路网OSRM'):'路网降级·几何')
+    :'几何估算';
+  const modeTitle=metrics.degraded?`路网模式降级：${metrics.degraded}`
+    :metrics.matrix_mode==='road'?'求解、指标与导出统一使用 OSRM 路网有向时长/距离'
+    :metrics.matrix_mode==='retained'?'本版本保留保存时站序快照，里程随快照'
+    :'求解、指标与导出统一使用几何估算（Haversine×系数）';
   return <div className="plan-footer">
     <div className="footer-metrics">
       <span title="方案中的司机趟次数（ADR-021：挂单号按普通车辆计入）">{solution.drivers.length} 辆车</span>
@@ -33,6 +41,7 @@ export default function PlanFooter({solution,distanceUnit,timeUnit,warningText,h
       <span title={`已分配总货量 ${assignedLoad}`}>已分配货量 {assignedLoad}</span>
       <span title="未分配停点数">未分配 {solution.unserved.length}</span>
       <span title="方案总里程">{displayDistance(solution.metrics.total_distance_km,distanceUnit)}</span>
+      <span className="mode-chip" title={modeTitle}>{modeLabel}</span>
       <span title="方案总时长">{displayDuration(solution.metrics.total_time_min,timeUnit)}</span>
       <span title="迟到单数 / 迟到分钟">迟到 {solution.metrics.late_count} 单 · {solution.metrics.late_minutes} 分</span>
       <span className="footer-warning-wrap" ref={pop}>

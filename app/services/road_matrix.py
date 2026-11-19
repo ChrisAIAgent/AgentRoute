@@ -1,0 +1,86 @@
+"""Directed OSRM /table base matrix (B2 road mode): chunked, cached, concurrency-bounded.
+
+Returns (distances_m, durations_s) as N×N directed lists; a None cell means OSRM
+reports the pair unreachable. Transient failures raise RoadMatrixUnavailable so
+the caller can degrade visibly to the geometric estimate.
+"""
+import json
+import threading
+import urllib.request
+import urllib.error
+from collections import OrderedDict
+
+from app.config import OSRM_URL, OSRM_PROFILE, OSRM_TIMEOUT_S, OSRM_MAX_CONCURRENCY, OSRM_TABLE_CHUNK
+
+_cache = OrderedDict()
+_lock = threading.Lock()
+_slots = threading.Semaphore(OSRM_MAX_CONCURRENCY)
+MAX_CACHE = 8
+
+
+class RoadMatrixUnavailable(Exception):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+def chunk_ranges(n, size):
+    return [list(range(start, min(n, start + size))) for start in range(0, n, size)]
+
+
+def _key(points):
+    return (OSRM_URL, OSRM_PROFILE, tuple((round(lat, 6), round(lng, 6)) for lat, lng in points))
+
+
+def _get(url):
+    request = urllib.request.Request(url, headers={'Accept': 'application/json'})
+    with urllib.request.urlopen(request, timeout=OSRM_TIMEOUT_S) as response:
+        return json.loads(response.read().decode('utf-8'))
+
+
+def _table_url(points, sources, destinations):
+    path = ';'.join(f'{lng:.6f},{lat:.6f}' for lat, lng in points)
+    src = 'all' if sources is None else ';'.join(map(str, sources))
+    dst = 'all' if destinations is None else ';'.join(map(str, destinations))
+    return (f'{OSRM_URL}/table/v1/{OSRM_PROFILE}/{path}'
+            f'?sources={src}&destinations={dst}&annotations=distance,duration')
+
+
+def table_matrix(points):
+    """points: ordered [(lat, lng)], all coordinate_ok. Directed (distance, duration) matrices."""
+    key = _key(points)
+    with _lock:
+        if key in _cache:
+            _cache.move_to_end(key)
+            return _cache[key]
+    n = len(points)
+    distances = [[None] * n for _ in range(n)]
+    durations = [[None] * n for _ in range(n)]
+    blocks = chunk_ranges(n, OSRM_TABLE_CHUNK)
+    try:
+        for source_block in blocks:
+            for dest_block in blocks:
+                whole = len(blocks) == 1
+                with _slots:
+                    body = _get(_table_url(points, None if whole else source_block,
+                                           None if whole else dest_block))
+                if body.get('code') != 'Ok':
+                    raise RoadMatrixUnavailable(f'OSRM table 错误：{body.get("code")}')
+                for ri, row in enumerate(body['distances']):
+                    for ci, value in enumerate(row):
+                        distances[source_block[ri]][dest_block[ci]] = value
+                for ri, row in enumerate(body['durations']):
+                    for ci, value in enumerate(row):
+                        durations[source_block[ri]][dest_block[ci]] = value
+    except RoadMatrixUnavailable:
+        raise
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise RoadMatrixUnavailable(f'OSRM 不可达：{exc}')
+    except (ValueError, KeyError) as exc:
+        raise RoadMatrixUnavailable(f'OSRM 响应无效：{exc}')
+    result = (distances, durations)
+    with _lock:
+        _cache[key] = result
+        while len(_cache) > MAX_CACHE:
+            _cache.popitem(last=False)
+    return result

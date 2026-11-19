@@ -69,6 +69,11 @@ def speed_sources(snapshot):
     return sources
 
 
+def matrix_provenance(plan):
+    metrics = plan['metrics']
+    return {key: metrics.get(key) for key in ('matrix_mode', 'distance_source', 'fallback_cells', 'degraded')}
+
+
 def persist(db, snapshot, options, plan, number, status, identity):
     placeholders={d['id'] for d in snapshot['drivers']
                   if d.get('is_placeholder') and not retired_placeholder_name(d.get('name'))}
@@ -76,7 +81,7 @@ def persist(db, snapshot, options, plan, number, status, identity):
         raise AppError(422, 'E_VALIDATION', '占位司机不能分配停点')
     row = Solution(id=identity, project_id=snapshot['project']['id'], version_no=number, status=status, solver='ortools',
                    options=json.dumps({**options, '_snapshot':snapshot, '_timeline':plan['timeline'], '_warnings':plan['warnings'],
-                                       '_speed_sources':speed_sources(snapshot)}),
+                                       '_speed_sources':speed_sources(snapshot), '_matrix':matrix_provenance(plan)}),
                    metrics=json.dumps(plan['metrics']), unserved=json.dumps(plan['unserved']), fingerprint=plan['fingerprint'])
     db.add(row)
     db.flush()
@@ -252,7 +257,8 @@ def refresh_import(db, project, *, is_visits):
         # Both initial upload orders yield the same v1, until an actual edit is made.
         db.execute(delete(Step).where(Step.solution_id == active.id))
         insert_steps(db, active.id, plan)
-        active.options = json.dumps({**stored, '_snapshot':snapshot, '_timeline':plan['timeline'], '_warnings':plan['warnings']})
+        active.options = json.dumps({**stored, '_snapshot':snapshot, '_timeline':plan['timeline'], '_warnings':plan['warnings'],
+                                     '_matrix':matrix_provenance(plan)})
         active.metrics = json.dumps(plan['metrics'])
         active.fingerprint = plan['fingerprint']
         return

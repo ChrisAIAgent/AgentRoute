@@ -364,6 +364,8 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .footer-metrics { flex:1 1 auto; min-width:0; align-self:stretch; display:flex; align-items:center; gap:var(--sp-1); font-size:var(--fs-12); color:var(--c-text-secondary); font-variant-numeric:tabular-nums; }
 .footer-metrics>span:not(.footer-warning-wrap) { flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .footer-metrics>span+span::before { content:'·'; margin-right:var(--sp-1); color:var(--c-border-strong); }
+.footer-metrics>.mode-chip { padding:1px 6px; border:1px solid var(--c-border-strong); border-radius:var(--r-pill); }
+.footer-metrics>.mode-chip::before { content:none; margin-right:0; }
 .footer-warning-wrap { position:relative; flex:0 0 auto; align-self:stretch; display:inline-flex; align-items:center; overflow:visible; }
 .footer-warnings { padding:2px 8px; border-radius:var(--r-pill); font-size:var(--fs-12); color:var(--c-text-secondary); }
 .footer-warnings.has-warnings { border-color:var(--c-warning); background:var(--c-warning-soft); color:var(--c-text); }

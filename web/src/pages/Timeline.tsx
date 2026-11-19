@@ -60,6 +60,8 @@ function warningText(w:PlanWarning):string{
   if(w.code==='OVER_CAPACITY')return `OVER_CAPACITY · 司机 ${w.driver_id} · ${w.load} / ${w.capacity}`;
   if(w.code==='LATE')return `LATE · 停点 ${w.visit_id} · 迟到 ${duration(w.late_min??0)}`;
   if(w.code==='OVERTIME')return `OVERTIME · 司机 ${w.driver_id} · 超班次 ${duration(w.overtime_min??0)}`;
+  if(w.code==='MATRIX_DEGRADED')return `MATRIX_DEGRADED · 路网模式降级为几何估算：${w.reason??''}`;
+  if(w.code==='MATRIX_FALLBACK_CELLS')return `MATRIX_FALLBACK_CELLS · ${w.count??0} 个矩阵格 OSRM 不可达，按几何估算回退`;
   return `${w.code} · ${w.detail??''}`;
 }
 

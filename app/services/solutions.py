@@ -119,6 +119,7 @@ def read_solution(db,sid):
             **metadata,'drivers':list(grouped.values()),'unserved':unserved,
             'timeline':options.get('_timeline'),'warnings':[w for w in warnings if w['code']!='ROUTE_OCCUPANCY_OVERLAP'],
             'speed_sources':options.get('_speed_sources'),
+            'matrix_provenance':options.get('_matrix'),
             'options':{k:v for k,v in options.items() if not k.startswith('_')}}
 
 

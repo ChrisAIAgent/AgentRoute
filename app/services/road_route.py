@@ -1,7 +1,7 @@
 """Optional OSRM road geometry for a saved stop order. Offline-safe, cached, concurrency-bounded.
 
 A-stage scope: read-only display of one driver's road polyline + road km + base drive minutes.
-It never feeds the solver, the footer metrics or the CSV (those stay on the geometric contract).
+It never feeds the solver; footer metrics and CSV follow the matrix mode (B2), not this layer.
 """
 import json
 import threading
@@ -29,8 +29,10 @@ def _get(url):
 
 def _route_url(coordinates):
     path = ';'.join(f'{lng:.6f},{lat:.6f}' for lat, lng in coordinates)
+    # Explicit false: this OSRM build defaults continue_straight to true when omitted, which
+    # forces via-point detours (+6% vs the /table matrix on the B2 sample).
     return (f'{OSRM_URL}/route/v1/{OSRM_PROFILE}/{path}'
-            '?overview=full&geometries=geojson&annotations=distance,duration&steps=false&continue_straight=true')
+            '?overview=full&geometries=geojson&annotations=distance,duration&steps=false&continue_straight=false')
 
 
 def _offline(reason):

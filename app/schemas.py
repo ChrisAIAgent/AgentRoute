@@ -150,6 +150,7 @@ class ProjectSettings(StrictModel):
     tile_url: str = ''
     tile_attribution: str = ''
     road_factor: float = Field(default=DEFAULT_ROAD_FACTOR, ge=1, le=4)
+    matrix_mode: Literal['geometric', 'road'] = 'geometric'
     placeholder_driver_pattern: str = Field(default=DEFAULT_PLACEHOLDER_PATTERN, max_length=200)
     export_prefix: str = 'Routific'
     include_custom_columns: bool = True

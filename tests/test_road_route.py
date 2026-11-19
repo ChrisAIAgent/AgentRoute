@@ -266,3 +266,10 @@ def test_coordinates_restored_then_routes_ok(client, project, monkeypatch):
     monkeypatch.setattr(rr, '_get', lambda url: _ok_body())
     body = client.get(f"/api/solutions/{result['solution_id']}/drivers/{did}/road-route").json()
     assert body['status'] == 'ok' and body['source'] == 'osrm'
+
+
+def test_route_url_pins_continue_straight_false():
+    # The self-hosted OSRM build defaults continue_straight to true when omitted, forcing
+    # via-point detours that diverge from the /table matrix; the parameter must stay explicit.
+    url = rr._route_url([(45.40021, -73.51757), (45.421, -73.518)])
+    assert 'continue_straight=false' in url
