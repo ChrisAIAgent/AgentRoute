@@ -176,7 +176,7 @@ try {
   assert(before.visibleRows >= 6, `>=6 rows on screen, got ${before.visibleRows}`);
   assert.equal(before.distanceLabels, 0, 'mileage off by default');
   assert.equal(before.footerH, 53, 'footer 53px');
-  assert.equal(before.namesClipped, 0, `driver names fit the 190px column: ${JSON.stringify(before.names)}`);
+  assert.equal(before.namesClipped, 0, `driver names fit the driver column: ${JSON.stringify(before.names)}`);
   assert.equal(before.railCount, '未分配 0', 'solved plan starts with an empty rail');
   assert(before.railEmpty, 'zero state shows the done marker');
   result.default = before;

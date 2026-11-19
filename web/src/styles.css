@@ -72,16 +72,14 @@ progress { accent-color: var(--c-primary); }
 .time-heading .hour { font-weight:var(--fw-bold); }
 .gantt-row { display:flex; height:var(--h-gantt-row); border-top:1px solid var(--c-border); }
 .gantt-row.row-hidden .gantt-track { opacity:.35; }
-/* M6-04: one line per driver — color dot, name, lock/hide, Capacity pill, Time pill. */
+/* The name can use two lines while a route keeps the same row height. */
 .gantt-driver { width:var(--w-driver-col); flex-shrink:0; display:flex; align-items:center; gap:1px; position:sticky; left:0; z-index:4; background:var(--c-bg-surface); padding:0 5px; border-right:1px solid var(--c-border); overflow:hidden; }
 .driver-dot { flex:0 0 auto; width:7px; height:7px; border-radius:50%; background:var(--driver); }
-.driver-name { flex:1 1 auto; min-width:0; font-size:var(--fs-label); font-weight:var(--fw-bold); line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.driver-name { flex:1 1 auto; min-width:0; font-size:var(--fs-label); font-weight:var(--fw-bold); line-height:1.2; overflow-wrap:anywhere; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
 .driver-lock { flex:0 0 auto; color:var(--c-text-muted); }
 .driver-eye { flex:0 0 auto; padding:0; border:0; background:none; color:var(--c-text-muted); line-height:0; }
 .driver-eye:hover { background:none; color:var(--c-primary); }
 .driver-eye[aria-pressed=true] { color:var(--c-warning); }
-/* Both icon buttons must fit the 190px column without ellipsising driver names, so the menu
-   keeps a 10px glyph and stretches vertically instead of widening the cell. */
 .driver-menu { flex:0 0 auto; align-self:stretch; display:flex; align-items:center; padding:0; border:0; background:none; color:var(--c-text-muted); line-height:0; }
 .driver-menu:hover { background:none; color:var(--c-primary); }
 .driver-menu[aria-expanded=true] { color:var(--c-dispatch); }
@@ -166,8 +164,16 @@ progress { accent-color: var(--c-primary); }
 .map-selection-panel { position:absolute; left:10px; right:calc(var(--details-w) + 10px); bottom:22px; z-index:500; padding:4px 8px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; background:var(--c-bg-surface); border:1px solid var(--c-border); border-radius:var(--r-sm); box-shadow:var(--shadow-1); font-size:var(--fs-label); }
 .map-selection-panel strong { font-size:var(--fs-label); white-space:nowrap; }
 .map-selection-panel span { white-space:nowrap; color:var(--c-text-secondary); }
-.map-selection-panel select { height:22px; padding:0 4px; font-size:var(--fs-label); }
 .map-selection-panel button { padding:3px 8px; font-size:var(--fs-label); }
+.assign-driver-trigger { max-width:min(185px,100%); gap:6px; }
+.assign-driver-trigger .assign-driver-name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.assign-driver-trigger svg { flex:none; }
+.assign-driver-list { position:fixed; z-index:1100; overflow:auto; padding:4px; background:var(--c-bg-surface); border:1px solid var(--c-border-strong); border-radius:var(--r-md); box-shadow:var(--shadow-2); font-size:var(--fs-label); }
+.assign-driver-option { display:grid; grid-template-columns:8px minmax(0,1fr) auto; align-items:center; gap:8px; min-height:30px; padding:5px 8px; border-radius:var(--r-sm); cursor:pointer; }
+.assign-driver-option:hover,.assign-driver-option[data-active="true"] { background:var(--c-primary-soft); }
+.assign-driver-option[aria-selected="true"] { font-weight:var(--fw-bold); }
+.assign-driver-option .assign-driver-name { overflow-wrap:anywhere; }
+.assign-driver-load { color:var(--c-text-secondary); font-variant-numeric:tabular-nums; text-align:right; }
 .map-selection-panel label { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
 .map-selection-panel small { margin-left:auto; color:var(--c-text-secondary); }
 /* Road-route readout: top-right under the search box, clear of the lasso tools (left) and selection bar (bottom). */

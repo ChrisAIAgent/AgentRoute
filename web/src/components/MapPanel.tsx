@@ -3,6 +3,7 @@ import {MapAdapter, type StopMarker, type RouteLine} from '../lib/map';
 import {isStopVisible, type Hidden} from '../lib/visibility';
 import {readScene, saveScene} from '../lib/scene';
 import StopSearch from './StopSearch';
+import AssignDriverPicker from './AssignDriverPicker';
 import type {Project, Solution, RoadRoute} from '../types';
 import type {Move} from '../lib/drag';
 
@@ -45,7 +46,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   solutionRef.current = solution;
   const fitted = useRef(false);
   const [shape, setShape] = useState(0);
-  const [driver, setDriver] = useState('');
+  const [driverId, setDriverId] = useState<number | null>(null);
   const [optimize, setOptimize] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const readOnly = Boolean(project.read_only);
@@ -53,6 +54,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   const visits = [...solution.drivers.flatMap(d => d.steps.flatMap(s => s.visit ? [s.visit] : [])), ...solution.unserved.flatMap(u => u.visit ? [u.visit] : [])];
   const missing = visits.filter(v => v.lat == null || v.lng == null);
   const missingSelected = missing.filter(v => selected.has(v.id)).length;
+  const driver = solution.drivers.find(d => d.id === driverId);
 
   useImperativeHandle(ref, () => ({
     locateStop(visitId) {
@@ -174,12 +176,9 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
       <strong>已选 {selected.size} 个停点 · 总货量 {visits.reduce((sum,v)=>sum+(selected.has(v.id)?v.load:0),0)}</strong>
       <span>无坐标 {missing.length}</span>
       {missingSelected > 0 && <span>其中 {missingSelected} 个无坐标，不影响改派</span>}
-      <select aria-label="改派司机" value={driver} onChange={e => setDriver(e.target.value)}>
-        <option value="">选择司机</option>
-        {solution.drivers.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
-      </select>
-      <button disabled={Boolean(reason) || !driver} onClick={() => void write(
-        'steps', [...selected].map(visit_id => ({visit_id, driver_id: Number(driver), position: null})), optimize,
+      <AssignDriverPicker drivers={solution.drivers} value={driver?.id ?? null} onChange={setDriverId}/>
+      <button disabled={Boolean(reason) || !driver} onClick={() => driver && void write(
+        'steps', [...selected].map(visit_id => ({visit_id, driver_id: driver.id, position: null})), optimize,
         () => {
           adapter.current?.clearShape();
           onSelect([], 'replace');

@@ -130,7 +130,10 @@ async function demoWorkflow() {
   }
   assert.deepEqual(await browser("[...document.querySelectorAll('.map-selected')].map(e=>+e.dataset.visitId)"),[point.id]);
   const target = small.plan.drivers.find(d=>!d.steps.some(s=>s.visit_id===point.id));
-  await browser(`(()=>{const field=document.querySelector('.map-selection-panel select');field.value='${target.id}';field.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await browser("document.querySelector('.assign-driver-trigger').click()");
+  const option = `.assign-driver-option[data-driver-id="${target.id}"]`;
+  await wait(() => browser(`!!document.querySelector(${JSON.stringify(option)})`), 'driver picker option');
+  await browser(`document.querySelector(${JSON.stringify(option)}).click()`);
   await press('Assign');
   const edited = await wait(async()=>{
     const p=await readApi(`/projects/${demoProject.id}`);

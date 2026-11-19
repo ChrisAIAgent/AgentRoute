@@ -259,7 +259,31 @@ async function assignBatch(targetId, batchIds, prevPlan, meta) {
   // all selected stops must currently be unserved (so no source driver is touched)
   const beforeUnserved = new Set(prevPlan.unserved.map(u => u.visit_id));
   for (const id of batchIds) assert(beforeUnserved.has(id), `stop ${id} not unserved before assign`);
-  await browser(`(()=>{const f=document.querySelector('.map-selection-panel select');f.value='${targetId}';f.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await browser("document.querySelector('.assign-driver-trigger').click()");
+  const choices = await wait(() => browser(`(()=>{
+    const list=document.querySelector('.assign-driver-list');
+    return list && [...list.querySelectorAll('[role=option]')].map(row=>({
+      id:+row.dataset.driverId, name:row.querySelector('.assign-driver-name').textContent,
+      load:+row.querySelector('.assign-driver-load').textContent,
+      color:getComputedStyle(row.querySelector('.driver-dot')).backgroundColor,
+    }));
+  })()`), 'driver picker options');
+  assert.deepEqual(choices.map(({color, ...driver}) => driver), prevPlan.drivers.map(d => ({id:d.id, name:d.name, load:d.total_load})));
+  assert(new Set(choices.map(d => d.color)).size > 1, 'picker uses distinct route colors');
+  if (prevPlan.unserved.length === 79) {
+    await snapshot('01-driver-picker');
+    for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', {type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+    await wait(() => browser("!document.querySelector('.assign-driver-list') && !!document.querySelector('.lasso-mode')"), 'Escape closes picker before lasso');
+    await browser("document.querySelector('.assign-driver-trigger').click()");
+  }
+  const point = await browser(`(()=>{
+    const row=document.querySelector('.assign-driver-option[data-driver-id="${targetId}"]');
+    row.scrollIntoView({block:'nearest'});
+    const rect=row.getBoundingClientRect();
+    return {x:rect.left+rect.width/2,y:rect.top+rect.height/2};
+  })()`);
+  await mouse('mousePressed', point.x, point.y, 1);
+  await mouse('mouseReleased', point.x, point.y);
   await browser(`(()=>{const cb=document.querySelector('.map-selection-panel input[type=checkbox]');if(cb&&!cb.checked)cb.click();})()`);
   const optimizeChecked = await browser("document.querySelector('.map-selection-panel input[type=checkbox]').checked");
   assert.equal(optimizeChecked, true, 'optimize checkbox must be checked');
@@ -383,6 +407,22 @@ try {
   await saveJson('final-solution.json', finalPlan);
   await snapshot('03-final-all-assigned');
   console.log('all assigned:', fp.assigned.length, 'unserved:', fp.unserved.length, 'driversWithStops:', result.driversWithStops);
+  for (const width of [1033, 820]) {
+    await cdp('Emulation.setDeviceMetricsOverride', {width, height: 648, deviceScaleFactor: 1, mobile: false});
+    await wait(() => browser(`(()=>{
+      const gantt=document.querySelector('.gantt-scroll');
+      return window.innerWidth===${width} && gantt.clientWidth>0 && Math.abs(gantt.scrollWidth-gantt.clientWidth)<=2;
+    })()`), `timeline fits ${width}px`);
+    const names = await browser(`[...document.querySelectorAll('.gantt-row')].map(row=>{
+      const name=row.querySelector('.driver-name');
+      return {id:+row.dataset.driverId,name:name.textContent,load:+row.querySelector('.pill-capacity').textContent,
+        clipped:name.scrollWidth>name.clientWidth+1||name.scrollHeight>name.clientHeight+1};
+    })`);
+    assert.deepEqual(names, finalPlan.drivers.map(d=>({id:d.id,name:d.name,load:d.total_load,clipped:false})));
+    await snapshot(`03-loads-${width}`);
+  }
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1400, height: 980, deviceScaleFactor: 1, mobile: false});
+  await sleep(200);
 
   // ---- cross-car gantt drag + undo (M6 batch 2 acceptance on the 79-stop sample) ----
   result.stage = 'cross-car';

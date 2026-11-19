@@ -12,7 +12,7 @@ import {readScene,saveScene} from '../lib/scene';
 import {useHorizontalViewport} from '../hooks/useHorizontalViewport';
 import {DragVisit,DropZone} from './DragParts';
 
-const DRIVER_COL=cssPx('--w-driver-col',190), MIN_WIDTH=cssPx('--w-block-min',5), BLOCK_TOP=cssPx('--gantt-block-top',9);
+const DRIVER_COL=cssPx('--w-driver-col',220), MIN_WIDTH=cssPx('--w-block-min',5), BLOCK_TOP=cssPx('--gantt-block-top',9);
 const HEADER_H=cssPx('--h-gantt-header',28), ROW_H=cssPx('--h-gantt-row',45);
 
 
@@ -195,7 +195,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
     },
   }),[rows,rowIndex,scale,start_min]);
   return <div ref={attach} className={`gantt-scroll ${expanded?'expanded':''}`}><div className="gantt" style={{width:DRIVER_COL+width}}>
-    <div className="gantt-axis"><div className="driver-heading">Driver · Capacity · Time <button title="切换路线时段与完整班次" aria-pressed={fullShift} onClick={()=>setFullShift(!fullShift)}>↔</button><button title="切换全览与两倍缩放" aria-pressed={zoom>1} onClick={()=>setZoom(zoom===1?2:1)}>{zoom===1?"＋":"全览"}</button></div><div className="time-heading" style={{width}}>{ticks.filter(t=>t%labelStep===0&&visible((t-start_min)*scale)).map(t=><span key={t} className={t%60===0?'hour':''} style={{left:(t-start_min)*scale}}>{hhmm(t)}</span>)}</div></div>
+    <div className="gantt-axis"><div className="driver-heading">Driver · Load · Time <button title="切换路线时段与完整班次" aria-pressed={fullShift} onClick={()=>setFullShift(!fullShift)}>↔</button><button title="切换全览与两倍缩放" aria-pressed={zoom>1} onClick={()=>setZoom(zoom===1?2:1)}>{zoom===1?"＋":"全览"}</button></div><div className="time-heading" style={{width}}>{ticks.filter(t=>t%labelStep===0&&visible((t-start_min)*scale)).map(t=><span key={t} className={t%60===0?'hour':''} style={{left:(t-start_min)*scale}}>{hhmm(t)}</span>)}</div></div>
     {rows.map(({d,blocks,clusters,z,colorClass})=>{
       const over=solution.warnings.some(w=>w.code==='OVER_CAPACITY'&&w.driver_id===d.id);
       const overtime=solution.warnings.some(w=>w.code==='OVERTIME'&&w.driver_id===d.id);
@@ -205,7 +205,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
       const loadPercent=d.capacity?d.total_load/d.capacity*100:0;
       const end=d.shift_end+(d.shift_end<d.shift_start?1440:0);
       const timePercent=d.steps.length?(d.steps.at(-1)!.arrival_min-d.steps[0].arrival_min)/Math.max(1,end-d.shift_start)*100:0;
-      const capacityTitle=`货量 ${d.total_load}/${d.capacity||'不限'}（${loadPercent.toFixed(1)}%）${over?' · OVER_CAPACITY':''}`;
+      const capacityTitle=`已分配货量 ${d.total_load} · 容量 ${d.capacity || '不限'}${d.capacity ? `（${loadPercent.toFixed(1)}%）` : ''}${over?' · OVER_CAPACITY':''}`;
       const timeTitle=`班次占用 ${timePercent.toFixed(1)}% · ${hhmm(d.shift_start)}–${hhmm(d.shift_end)}${overtime?' · OVERTIME':''}`;
       const landing=insertion?.driverId===d.id?insertion:null;
       const edgeBefore=landing&&landing.gap>0?landing.base[landing.gap-1]:undefined;
@@ -220,7 +220,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
           <button className="driver-eye route-lock" disabled={busy||savingLock||!locks.has(d.id)} aria-pressed={locks.get(d.id)??false} aria-label={`${locks.get(d.id)?'解锁':'锁定'} ${d.name}`} title={locks.get(d.id)?'解锁路线':'锁定路线'} onClick={()=>onToggleLock(d.id)}>{locks.get(d.id)?<Lock size={13}/>:<Unlock size={13}/>}</button>
           <button className="driver-eye" aria-pressed={hidden} aria-label={hidden?`显示 ${d.name} 路线`:`隐藏 ${d.name} 路线`} title={hidden?'显示路线（圈选重新命中）':'隐藏路线（圈选不再命中）'} onClick={()=>onToggleDriver?.(d.id)}>{hidden?<EyeOff size={12}/>:<Eye size={12}/>}</button>
           {onRouteAction&&!d.is_placeholder&&<button className="driver-menu" aria-label={`${d.name} 路线操作`} aria-haspopup="menu" aria-expanded={menu?.driverId===d.id} onClick={event=>{const r=event.currentTarget.getBoundingClientRect();setMenu(previous=>previous?.driverId===d.id?null:{x:r.right-184,y:r.bottom+4,driverId:d.id,driverName:d.name,stops:stopCount});}}><MoreHorizontal size={10}/></button>}
-          <span className={`pill pill-capacity${over?' pill-danger':''}${empty?' pill-empty':''}`} title={capacityTitle}>{over&&<AlertTriangle size={9} aria-hidden="true"/>}{empty?'—':`${loadPercent.toFixed(0)}%`}</span>
+          <span className={`pill pill-capacity${over?' pill-danger':''}${empty?' pill-empty':''}`} title={capacityTitle}>{over&&<AlertTriangle size={9} aria-hidden="true"/>}{d.total_load}</span>
           <span className={`pill pill-time${overtime?' pill-danger':''}`} title={timeTitle}>{overtime&&<AlertTriangle size={9} aria-hidden="true"/>}{`${timePercent.toFixed(0)}%`}</span>
         </div>
         <DropZone id={`row-${d.id}`} target={{kind:'row',driverId:d.id,startMin:start_min,endMin:end_min}} className="gantt-track" style={{width}}>
