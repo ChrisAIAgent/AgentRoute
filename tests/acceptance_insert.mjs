@@ -285,6 +285,82 @@ try {
     for(const [i,id] of picked.entries()){const b=await blockBox(id,0.5);await click(b.x,b.y,i?2:0);}
   }
   await clearSelection();
+  // Verify both assigned-only Optimize controls and the mixed-selection dialog.
+  result.stage = 'local-optimize';
+  const watchOptimize = () => browser(`(()=>{
+    const fetchApi=window.fetch;
+    window.localOptimizeRequests=[];
+    window.fetch=async (...args)=>{
+      const path=String(args[0]);
+      const started=performance.now();
+      const response=await fetchApi(...args);
+      if(/\\/(optimize-routes|assign-and-optimize|steps)$/.test(path) && args[1]?.body){
+        window.localOptimizeRequests.push({path, status:response.status, ms:performance.now()-started,
+          body:JSON.parse(args[1].body)});
+      }
+      return response;
+    };
+  })()`);
+  const driver = sample[0];
+  const fields = (driver, plan) => plan.drivers.find(d=>d.id===driver.id).steps.map(({id, solution_id, ...step})=>step);
+  const sameOtherDrivers = (before, after) => {
+    for (const other of before.drivers.filter(d=>d.id!==driver.id)) assert.deepEqual(fields(other, after), fields(other, before));
+  };
+  const checkWrite = async (before, action, expectedOrder) => {
+    const after = await wait(async()=>{const state=await currentSolution(pid);return state.id!==before.id && state;}, action);
+    const request = await wait(()=>browser('window.localOptimizeRequests.at(-1)'), 'Optimize request recorded');
+    assert(request.path.endsWith('/'+action) && request.status===200);
+    assert.deepEqual(request.body.driver_ids, [driver.id]);
+    assert.deepEqual(orderOf(after,driver.id).sort((a,b)=>a-b), [...expectedOrder].sort((a,b)=>a-b));
+    sameOtherDrivers(before, after);
+    await reload();
+    assert.deepEqual(orderOf(await currentSolution(pid),driver.id), orderOf(after,driver.id));
+    await snapshot('local-optimize-'+action+'-'+after.id);
+    await undoTo(pid,before.id);
+    return {request, solutionId:after.id, undo:true, refreshed:true};
+  };
+  result.localOptimize = {};
+  await watchOptimize();
+  await showRows([driver.id]);
+  await browser(`document.querySelector('.gantt-row[data-driver-id="${driver.id}"] .driver-menu').click()`);
+  await press('单车优化');
+  result.localOptimize.menu = await checkWrite(plan, 'optimize-routes', orderOf(plan, driver.id));
+  await watchOptimize();
+  await showRows([driver.id]);
+  await browser(`document.querySelector('.gantt-row[data-driver-id="${driver.id}"] .gantt-block').click()`);
+  await press('Optimize 1 driver');
+  result.localOptimize.footer = await checkWrite(plan, 'optimize-routes', orderOf(plan, driver.id));
+  await clearSelection();
+  const moved = orderOf(plan,driver.id).at(-1);
+  const draft = await moveOut(pid,[moved]);
+  await watchOptimize();
+  await browser(`document.querySelector('.rail-chip[data-visit-id="${moved}"]').click()`);
+  await press('Optimize');
+  const index = draft.drivers.findIndex(d=>d.id===driver.id);
+  await browser(`document.querySelectorAll('.local-optimize input').forEach((box,i)=>{if(i!==${index}&&box.checked)box.click();})`);
+  await snapshot('local-optimize-target');
+  await press('分配并优化');
+  result.localOptimize.mixed = await checkWrite(draft, 'assign-and-optimize', orderOf(plan,driver.id));
+  assert.deepEqual(result.localOptimize.mixed.request.body.visit_ids, [moved]);
+  await clearSelection();
+  await watchOptimize();
+  await browser(`document.querySelector('.rail-chip[data-visit-id="${moved}"]').click()`);
+  await browser("document.querySelector('.assign-driver-trigger').click()");
+  await wait(()=>browser(`!!document.querySelector('.assign-driver-option[data-driver-id="${driver.id}"]')`), 'driver option');
+  await browser(`document.querySelector('.assign-driver-option[data-driver-id="${driver.id}"]').click()`);
+  await browser("document.querySelector('.map-selection-panel input[type=checkbox]').click()");
+  await press('Assign');
+  const assigned = await wait(async()=>{const state=await currentSolution(pid);return state.id!==draft.id && state;}, 'Assign without optimize');
+  const patch = await wait(()=>browser('window.localOptimizeRequests.at(-1)'), 'Assign request recorded');
+  assert(patch.path.endsWith('/steps') && patch.status===200 && patch.body.optimize===false);
+  assert.deepEqual(orderOf(assigned, driver.id), [...orderOf(draft, driver.id),moved]);
+  for (const other of draft.drivers.filter(d=>d.id!==driver.id)) {
+    assert.deepEqual(orderOf(assigned, other.id), visitIds(other));
+  }
+  await undoTo(pid,draft.id);
+  result.localOptimize.manualAssign = {request:patch, undo:true};
+  await undoTo(pid,plan.id);
+  await clearSelection();
   // ===== INS-02 cross-car middle insertion, three independent first-release attempts =====
   result.stage = 'cross-car';
   const real = plan.drivers.filter(d => !d.is_placeholder);

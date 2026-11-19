@@ -1,7 +1,25 @@
 """Deterministic local VRPTW insertion and fixed-membership TSP search."""
+from itertools import islice
+
 from app.schemas import SolveWeights
 from app.services.matrix import build_matrix
 from app.services.scheduler import lay_out_route, shift_end
+
+
+def reversals(order):
+    for left in range(len(order)-1):
+        for right in range(left+2, len(order)+1):
+            yield order[:left] + order[left:right][::-1] + order[right:]
+
+
+def relocations(order):
+    for width in range(1, min(3, len(order)-1)+1):
+        for begin in range(len(order)-width+1):
+            block = order[begin:begin+width]
+            remaining = order[:begin] + order[begin+width:]
+            for gap in range(len(remaining)+1):
+                if gap != begin:
+                    yield remaining[:gap] + block + remaining[gap:]
 
 
 class LocalRoutes:
@@ -17,7 +35,8 @@ class LocalRoutes:
     def score(self, did, sequence):
         driver = self.drivers[did]
         departure = self.departures.get(did, driver['shift_start'])
-        result = lay_out_route(driver, sequence, self.visits, self.indices, self.matrix, departure)
+        result = lay_out_route(driver, sequence, self.visits, self.indices, self.matrix, departure,
+                               collect_steps=False)
         cost = (result['distance_m'] / 1000 * self.weights.distance
                 + result['late_min'] * self.weights.late
                 + result['overtime_min'] * self.weights.overtime
@@ -35,23 +54,77 @@ class LocalRoutes:
     def sort(self, did, order, latest=None):
         if len(order) < 2:
             return order
-        # Compare against the existing order; inserting a seed never worsens it.
+        original = tuple(order)
+        # Score each full permutation at most once during this request.
+        scores = {}
+
+        def score(route):
+            if route not in scores:
+                scores[route] = self.cost(did, route, latest)
+            return scores[route]
+
         seed = []
         for vid in sorted(order, key=self.priority):
             _, _, seed = self.insertion(did, seed, vid)
-        best_cost, best = min((self.cost(did, order, latest), order), (self.cost(did, seed, latest), seed))
-        # Fixed pass count, no wall-clock cutoff or random tie-breaking.
+        window_seed = tuple(seed)
+        legacy = min((original, window_seed), key=lambda route: (score(route), route))
+        legacy_cost = score(legacy)
+        # Include the previous algorithm's result even on routes that exhaust the new budget.
         for _ in range(2):
-            candidate_cost, candidate = best_cost, best
-            for i in range(len(best)-1):
-                for j in range(i+1, len(best)):
-                    route = best[:i] + best[i:j+1][::-1] + best[j+1:]
-                    score = self.cost(did, route, latest)
-                    if score < candidate_cost:
-                        candidate_cost, candidate = score, route
-            if candidate_cost >= best_cost:
+            cost, candidate = min(
+                ((self.cost(did, route, latest), route) for route in reversals(legacy)),
+                key=lambda result: result[0],
+            )
+            if cost >= legacy_cost:
                 break
-            best_cost, best = candidate_cost, candidate
+            legacy_cost, legacy = cost, candidate
+        scores[legacy] = legacy_cost
+
+        start = self.indices[('depot', did)]
+        travel = self.matrix.get('vehicle_travel', {}).get(did, self.matrix['travel'])
+
+        def nearest(first=()):
+            sequence = list(first)
+            remaining = set(original).difference(first)
+            previous = self.indices[sequence[-1]] if sequence else start
+            while remaining:
+                vid = min(remaining, key=lambda vid: (travel[previous][self.indices[vid]], vid))
+                sequence.append(vid)
+                remaining.remove(vid)
+                previous = self.indices[vid]
+            return tuple(sequence)
+
+        farthest = min(original, key=lambda vid: (-travel[start][self.indices[vid]], vid))
+        seeds = dict.fromkeys((legacy, original, window_seed, nearest(), nearest((farthest,))))
+        best = original if score(original) == score(legacy) else legacy
+        # Bound candidate visits, including cache hits, to keep both order and latency predictable.
+        budget = (4_400 if len(order) <= 30 else 5_000) // len(seeds)
+        for seed in seeds:
+            candidate = self._improve(seed, score, budget)
+            if score(candidate) < score(best):
+                best = candidate
+        return list(best)
+
+    @staticmethod
+    def _improve(seed, score, budget):
+        best = seed
+        while budget:
+            before = best
+            for neighborhood in (reversals, relocations):
+                if not budget:
+                    break
+                best_cost = score(best)
+                # Reserve part of each round for relocations on large routes.
+                limit = (budget+1)//2 if neighborhood is reversals else budget
+                for route in islice(neighborhood(best), limit):
+                    budget -= 1
+                    candidate_cost = score(route)
+                    if candidate_cost < best_cost:
+                        best, best_cost = route, candidate_cost
+                        if neighborhood is relocations:
+                            break
+            if best == before:
+                break
         return best
 
     def priority(self, vid):
