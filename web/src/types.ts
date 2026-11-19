@@ -14,9 +14,10 @@ export interface RoadRouteLeg {distance_m:number;duration_s:number}
 export interface RoadRoute {
   solution_id:number;driver_id:number;version_no:number;project_version:number;order:number[];
   plan_distance_km:number;depot:[number,number];endpoint:[number,number];
-  status:'ok'|'offline'|'unreachable'|'error';source:'osrm'|'offline';reason:string|null;
+  status:'ok'|'offline'|'unreachable'|'error'|'missing_coords';source:'osrm'|'offline';reason:string|null;
   geometry:{type:'LineString';coordinates:[number,number][]}|null;
   road_km:number|null;base_drive_min:number|null;legs:RoadRouteLeg[];
   waypoints:{location:[number,number];snapped_m:number;name:string}[];
+  missing?:{kind:'stop'|'depot';label:string;index:number|null;visit_id:number|null;name:string|null}[];
   failed_leg?:{from_index:number;to_index:number;from:[number,number];to:[number,number];cause:string}|null;
 }

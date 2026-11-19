@@ -183,6 +183,7 @@ progress { accent-color: var(--c-primary); }
 .map-road-panel small { color:var(--c-text-secondary); font-size:var(--fs-tiny); }
 .map-road-panel .road-error { color:var(--c-danger); }
 .map-road-panel .road-offline { color:var(--c-warning); }
+.map-road-panel .road-missing { margin:0; padding-left:16px; max-height:72px; overflow:auto; color:var(--c-danger); }
 /* Search sits clear of the lasso tools on the left and slides left of the details card when it opens. */
 .map-search { position:absolute; top:10px; right:10px; z-index:500; width:min(280px,calc(100% - 70px)); display:flex; flex-direction:column; gap:4px; }
 .map-split.has-details .map-search { right:calc(var(--details-w) + 10px); }

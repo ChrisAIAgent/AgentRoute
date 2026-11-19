@@ -175,3 +175,94 @@ def test_service_transient_offline_is_not_cached(monkeypatch):
     state['down'] = False
     # OSRM recovered: the same coordinate sequence must re-fetch, not replay the cached outage.
     assert rr.road_route(coords)['status'] == 'ok'
+
+
+def _save_route(client, project, specs, driver_kwargs=None):
+    """One driver, depot -> specs -> depot. Coordinates are frozen into the saved snapshot."""
+    with client.app.state.sessions() as db:
+        d = Driver(project_id=project['id'], seq=1, name='D1', person_key='P1', capacity=30,
+                   shift_start=480, shift_end=1200, start_address='depot', **(driver_kwargs or {}))
+        db.add(d)
+        vs = [Visit(project_id=project['id'], name=n, lat=lat, lng=lng, duration_min=10, load=3,
+                    tw_start=540, tw_end=1100) for n, lat, lng in specs]
+        db.add_all(vs)
+        db.commit()
+        did, ids = d.id, [v.id for v in vs]
+        snapshot, options = capture_inputs(db, project['id'], {})
+        plan = recompute(snapshot, {did: ids}, {did: 540}, [], 'test')
+        result = save_plan(db, snapshot, options, plan)
+    return result['solution_id'], did, ids
+
+
+def _no_osrm(monkeypatch):
+    monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(rr, '_get', lambda url: pytest.fail('OSRM must not be called for an incomplete route'))
+
+
+def test_missing_middle_stop_refuses_whole_route(client, project, monkeypatch):
+    _no_osrm(monkeypatch)
+    sid, did, ids = _save_route(client, project, [('A', 45.401, -73.518), ('B', None, -73.517), ('C', 45.403, -73.516)])
+    before = client.get(f"/api/projects/{project['id']}/solutions").json()['total']
+    body = client.get(f"/api/solutions/{sid}/drivers/{did}/road-route").json()
+    assert body['status'] == 'missing_coords' and body['source'] == 'offline'
+    assert body['geometry'] is None and body['road_km'] is None and body['base_drive_min'] is None
+    assert body['order'] == ids, 'the planned order still includes the gap stop'
+    assert body['missing'] == [{'kind': 'stop', 'label': '第 2 站 B', 'index': 2, 'visit_id': ids[1], 'name': 'B'}]
+    assert body['reason'] == '第 2 站 B缺少坐标，无法计算完整道路路线'
+    solution = client.get(f"/api/solutions/{sid}").json()
+    driver = next(d for d in solution['drivers'] if d['id'] == did)
+    assert body['plan_distance_km'] == pytest.approx(sum(st['distance_m'] or 0 for st in driver['steps']) / 1000)
+    assert client.get(f"/api/projects/{project['id']}/solutions").json()['total'] == before
+
+
+def test_missing_start_depot_labels_both_depots(client, project, monkeypatch):
+    _no_osrm(monkeypatch)
+    sid, did, _ = _save_route(client, project, [('A', 45.401, -73.518)],
+                              driver_kwargs={'start_lat': 45.5, 'start_lng': None})
+    body = client.get(f"/api/solutions/{sid}/drivers/{did}/road-route").json()
+    assert body['status'] == 'missing_coords'
+    assert [(m['kind'], m['label']) for m in body['missing']] == [('depot', '出发仓'), ('depot', '返回仓')]
+    assert body['reason'] == '2 处停点/仓库缺少坐标，无法计算完整道路路线'
+
+
+def test_missing_end_depot_only(client, project, monkeypatch):
+    _no_osrm(monkeypatch)
+    sid, did, _ = _save_route(client, project, [('A', 45.401, -73.518)],
+                              driver_kwargs={'end_lat': 45.6, 'end_lng': None, 'end_address': 'end'})
+    body = client.get(f"/api/solutions/{sid}/drivers/{did}/road-route").json()
+    assert body['status'] == 'missing_coords'
+    assert [(m['kind'], m['label']) for m in body['missing']] == [('depot', '返回仓')]
+
+
+def test_multiple_missing_lists_stop_numbers_and_orders(client, project, monkeypatch):
+    _no_osrm(monkeypatch)
+    sid, did, ids = _save_route(client, project, [('A', 45.401, -73.518), ('B', None, -73.517),
+                                                  ('C', 45.403, None), ('D', 45.404, -73.515)])
+    body = client.get(f"/api/solutions/{sid}/drivers/{did}/road-route").json()
+    assert body['status'] == 'missing_coords'
+    assert [(m['index'], m['name'], m['visit_id']) for m in body['missing']] == [(2, 'B', ids[1]), (3, 'C', ids[2])]
+    assert body['reason'] == '2 处停点/仓库缺少坐标，无法计算完整道路路线'
+
+
+def test_same_address_distinct_orders_still_route(client, project, monkeypatch):
+    monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(rr, '_get', lambda url: _ok_body(distance=0.0, duration=0.0))
+    sid, did, ids = _save_route(client, project, [('A', 45.4, -73.5), ('B', 45.4, -73.5)])
+    body = client.get(f"/api/solutions/{sid}/drivers/{did}/road-route").json()
+    assert body['status'] == 'ok' and body['order'] == ids
+
+
+def test_coordinates_restored_then_routes_ok(client, project, monkeypatch):
+    _no_osrm(monkeypatch)
+    sid, did, ids = _save_route(client, project, [('A', 45.401, -73.518), ('B', None, -73.517)])
+    assert client.get(f"/api/solutions/{sid}/drivers/{did}/road-route").json()['status'] == 'missing_coords'
+    with client.app.state.sessions() as db:
+        visit = db.get(Visit, ids[1])
+        visit.lat, visit.lng = 45.402, -73.517
+        db.commit()
+        snapshot, options = capture_inputs(db, project['id'], {})
+        plan = recompute(snapshot, {did: ids}, {did: 540}, [], 'test')
+        result = save_plan(db, snapshot, options, plan)
+    monkeypatch.setattr(rr, '_get', lambda url: _ok_body())
+    body = client.get(f"/api/solutions/{result['solution_id']}/drivers/{did}/road-route").json()
+    assert body['status'] == 'ok' and body['source'] == 'osrm'

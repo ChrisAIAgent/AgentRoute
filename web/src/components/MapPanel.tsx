@@ -160,6 +160,12 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
           </dl>
           <small>来源：OSRM 路网（仅展示，不改求解/底栏/CSV）</small>
         </>
+        : road.data?.status === 'missing_coords' ? <>
+          <p className="road-error">{road.data.reason}</p>
+          <ul className="road-missing">{(road.data.missing ?? []).map((m, i) => <li key={i}>{m.label} 缺少坐标</li>)}</ul>
+          <dl><div><dt>当前方案里程</dt><dd>{road.data.plan_distance_km.toFixed(2)} km</dd></div></dl>
+          <small>几何估算保留；缺坐标未请求 OSRM，不显示整车路网里程/行驶时间</small>
+        </>
         : road.data?.status === 'offline' ? <p className="road-offline">离线：显示站序示意线。{road.data.reason}</p>
         : road.data?.status === 'unreachable' ? <p className="road-error">OSRM 无法连通{road.data.failed_leg ? `：第 ${road.data.failed_leg.from_index + 1}→${road.data.failed_leg.to_index + 1} 段` : ''}。{road.data.reason}</p>
         : <p className="road-error">{road.data?.reason ?? '道路路线不可用'}</p>}
