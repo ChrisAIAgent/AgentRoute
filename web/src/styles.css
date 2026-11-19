@@ -437,3 +437,23 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .gantt-driver .route-lock { flex:0 0 18px; } .gantt-driver .route-lock[aria-pressed="true"] { color:var(--c-primary); }
 
 .gantt-block strong { font-weight:500; }
+.route-ribbon.route-wait { height:8px; pointer-events:auto; background:repeating-linear-gradient(90deg,var(--driver) 0 5px,#fff 5px 10px) center/100% 3px no-repeat white; }
+.driver-drop-actions { position:absolute; inset:1px; display:grid; grid-template-columns:1fr 1fr; align-items:stretch; z-index:2; background:white; } .driver-drop-actions>div {display:grid;place-content:center;text-align:center;border:1px dashed #80a6ad;border-radius:4px;color:#244b57;font-size:11px} .driver-drop-actions>.drop-over { background:#dbf5ed;border-color:#277966 }
+.draw-mode .lasso-shape {pointer-events:visiblePainted;cursor:move}
+.draw-mode .lasso-handle {pointer-events:all;cursor:grab}
+.lasso-mode .map-selection-panel {left:auto;right:12px;bottom:24px;width:min(330px,85%);padding:14px;gap:8px;border-radius:10px;box-shadow:0 4px 20px #19374022}
+.lasso-mode .map-selection-panel strong {width:100%;font-weight:650;color:#214e54}
+.gantt-axis {background:#eef3f4}
+.gantt-driver {font-variant-numeric:tabular-nums}
+.stop-details {box-shadow:-2px 0 12px #25434b12}
+button:focus-visible {outline:2px solid #168080;outline-offset:2px}
+
+.navigation {background:#24363b}
+.timeline-toolbar {background:#f8fafb;border-radius:6px 6px 0 0}
+.stop-details header {background:#f3f7f7;border-bottom-color:#cddada}
+.stop-details dt {font-size:.9em;color:#50656a}
+.plan-footer {border-top:2px solid #c0d2d2}
+.footer-metrics {font-variant-numeric:tabular-nums}
+/* Paint the map and its markers within their own viewport during pan and zoom. */
+.map-canvas { contain:strict; isolation:isolate }
+.map-canvas:not(.draw-mode) .lasso-handle {pointer-events:none}

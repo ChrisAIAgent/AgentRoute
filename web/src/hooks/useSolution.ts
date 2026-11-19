@@ -19,8 +19,8 @@ export function useSolution(project:Project,onError:(e:unknown)=>void){
     else if(mounted.current){current.current=null;setSolution(null);}
   },[project.id,accept]);
   useEffect(()=>{mounted.current=true;void reload().catch(onErrorRef.current).finally(()=>{if(mounted.current)setLoading(false);});return()=>{mounted.current=false;};},[reload]);
-  async function write(action:EditAction,payload?:EditPayload,optimize=false,onSaved?:()=>void){
-    const s=current.current;if(!s||writing.current)return;
+  async function write(action:EditAction,payload?:EditPayload,optimize=false,onSaved?:()=>void,expected?:Solution){
+    const s=expected??current.current;if(!s||writing.current)return;
     writing.current=true;
     setBusy(true);setError('');
     try{

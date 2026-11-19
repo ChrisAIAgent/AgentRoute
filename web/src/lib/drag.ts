@@ -1,7 +1,7 @@
 import type { Solution, Step } from '../types';
 
 export interface Move { visit_id:number; driver_id:number|null; position?:number|null }
-export interface DropTarget {kind:'row'|'block'|'cell'|'unassigned'; driverId?:number; visitId?:number; after?:boolean; axis?:'y'; startMin?:number; endMin?:number; float?:boolean}
+export interface DropTarget {kind:'best'|'optimize'|'row'|'block'|'cell'|'unassigned'; driverId?:number; visitId?:number; after?:boolean; axis?:'y'; startMin?:number; endMin?:number; float?:boolean}
 
 /** Position in the COMPLETE target route after removing the moving visit. */
 export function insertPosition(fullIds:number[],movingId:number,targetId?:number,after=false):number {
@@ -61,13 +61,13 @@ export function shiftRange(solution:Solution,anchor:number,click:number):number[
 /** A selection spanning several rows only moves the grabbed stop's own row, in its original order. */
 export function dragGroup(solution:Solution,selected:Set<number>,grabbed:number):number[] {
   if(!selected.has(grabbed))return [grabbed];
-  const owner=sourceDriver(solution,grabbed);
-  const order=owner==null?solution.unserved.map(u=>u.visit_id):routeIds(solution.drivers.find(d=>d.id===owner));
-  const group=order.filter(id=>selected.has(id)&&sourceDriver(solution,id)===owner);
+  const order=[...solution.drivers.flatMap(routeIds),...solution.unserved.map(u=>u.visit_id)];
+  const group=order.filter(id=>selected.has(id));
   return group.length?group:[grabbed];
 }
 
 export interface Landing {
+  mode?:'best'|'optimize';
   driverId:number|null;
   /** Gap in the target route once the whole group is removed; drives both the preview line and the moves. */
   gap:number;
@@ -122,6 +122,7 @@ export function landingLabel(solution:Solution,landing:Landing):string {
   if(landing.driverId==null)return `${count}移到未分配`;
   const driver=solution.drivers.find(d=>d.id===landing.driverId);
   const name=(id:number)=>driver?.steps.find(s=>s.visit_id===id)?.visit?.name??String(id);
+  if(landing.mode)return count+(driver?.name??'')+' · '+(landing.mode==='best'?'最佳插入':'放入并优化该车');
   const {base,gap}=landing;
   const where=!base.length?'空车首位':gap===0?`在 ${name(base[0])} 前`
     :gap>=base.length?`在 ${name(base[base.length-1])} 后（末尾）`

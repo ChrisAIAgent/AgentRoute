@@ -235,11 +235,21 @@ export async function exerciseMap({browser,cdp,sleep,wait}) {
   await browser("document.querySelector('.leaflet-control-zoom-in').click()");
   await sleep(650);
   await browser(`${drawing}.click()`);
+  // The drawing workspace expands the map before Leaflet recalculates its
+  // screen coordinates. Sample a pin only after its screen position settles.
+  let prior='';
+  await wait(async()=>{
+    const position=await browser("(()=>{const e=document.querySelector('.map-stop');if(!e)return '';const r=e.getBoundingClientRect();return [r.x,r.y,document.querySelector('.map-canvas').clientHeight].join(',')})()");
+    const stable=position && position===prior;
+    prior=position;
+    if(!stable)await sleep(120);
+    return stable;
+  },'drawing workspace settled');
   const shape = await browser(`(()=>{
     const map=document.querySelector('.map-canvas').getBoundingClientRect();
     const markers=[...document.querySelectorAll('.map-stop')].map(e=>{
       const r=e.getBoundingClientRect();
-      return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};
+      return {x:Math.round(r.x+r.width/2),y:Math.round(e.closest('.dispatch-marker').getBoundingClientRect().bottom)};
     });
     return markers.find(p=>p.x>map.left+80 && p.x<map.right-42 && p.y>map.top+95 && p.y<map.bottom-42
       && [-32,32].every(dx=>[-32,32].every(dy=>{

@@ -198,6 +198,93 @@ try {
   result.project = {id: pid, solutionId: plan.id, versionNo: plan.version_no};
   await snapshot('01-solved');
 
+  await browser("document.querySelector('.leaflet-control-zoom-in').click()");
+  await wait(()=>browser("!!document.querySelector('.leaflet-zoom-anim')"),'animated map zoom in');
+  await wait(()=>browser("!document.querySelector('.leaflet-zoom-anim')"),'map zoom in completed');
+  await browser("document.querySelector('.leaflet-control-zoom-out').click()");
+  await wait(()=>browser("!!document.querySelector('.leaflet-zoom-anim')"),'animated map zoom out');
+  await wait(()=>browser("!document.querySelector('.leaflet-zoom-anim')"),'map zoom out completed');
+  await sleep(350);
+  await press('圈选');
+  const corners=await browser(`(()=>{
+    const map=document.querySelector('.map-canvas').getBoundingClientRect();
+    for(const pin of document.querySelectorAll('.dispatch-marker:has(.map-stop)')){
+      const r=pin.getBoundingClientRect(), x=r.x+r.width/2, y=r.bottom;
+      const points=[[-55,-65],[55,-65],[0,75]].map(([dx,dy])=>({x:x+dx,y:y+dy}));
+      if(points.every(p=>p.x>map.left+10&&p.x<map.right-10&&p.y>map.top+100&&p.y<map.bottom-35
+        && !document.elementFromPoint(p.x,p.y)?.closest('.map-tools,.map-selection-panel,.leaflet-control,.stop-search')))return points;
+    }
+  })()`);
+  assert(corners,'visible stop for polygon acceptance');
+  for(const p of corners)await click(p.x,p.y);
+  assert(await browser("!!document.querySelector('.lasso-start') && !!document.querySelector('.lasso-outline') && !document.querySelector('.lasso-shape')"),'open outline and marked start before closing');
+  await snapshot('ui-open-outline');
+  await click(corners[0].x,corners[0].y);
+  await wait(()=>browser("document.querySelectorAll('.lasso-handle').length===6"),'editable polygon');
+  const checkSelection=async()=>{
+    const ids=await browser("[...document.querySelectorAll('.dispatch-marker.map-selected')].map(el=>+el.dataset.visitId)");
+    const total=plan.drivers.flatMap(d=>d.steps).filter(s=>ids.includes(s.visit_id)).reduce((sum,s)=>sum+s.visit.load,0);
+    const text=await browser("document.querySelector('.map-selection-panel strong').textContent");
+    assert(text.includes(`已选 ${ids.length} 个停点 · 总货量 ${total}`));
+    return ids;
+  };
+  const initial=await checkSelection();
+  assert(initial.length>0);
+  await drag(corners[1],{x:corners[0].x-25,y:corners[1].y+10});
+  const edited=await checkSelection();
+  assert.notDeepEqual(edited,initial,'moving polygon handle must update selected stops');
+  await snapshot('ui-polygon');
+  const escapeDrawing=async()=>{
+    for(const type of ['keyDown','keyUp'])await cdp('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await wait(()=>browser("!document.querySelector('.lasso-mode,.lasso-shape,.lasso-outline,.map-selected') && !!document.querySelector('.gantt-scroll')"),'Escape exits drawing');
+  };
+  await escapeDrawing();
+  await press('圈选');
+  await escapeDrawing();
+  const axis=await browser("(()=>{const e=document.querySelector('.gantt-scroll');return [e.clientWidth,e.scrollWidth]})()");
+  assert(axis[1]<=axis[0]+4,JSON.stringify(axis));
+  const waits=await browser("[...document.querySelectorAll('.route-wait')].map(el=>el.title)");
+  assert(waits.length && waits.every(t=>t.includes('等待')));
+  await snapshot('ui-overview');
+  await saveJson('visual-checks',{axis,waits,initial});
+  // Real modified clicks and pointer drops on two different source rows.
+  const sample=loaded(plan,2).slice(0,2);
+  await showRows(sample.map(d=>d.id));
+  const picked=[];
+  for(const driver of sample){
+    for(const id of orderOf(plan,driver.id)){
+      const box=await blockBox(id,0.5);
+      if(box?.exposed){await click(box.x,box.y,picked.length?2:0);picked.push(id);break;}
+    }
+  }
+  assert.equal(picked.length,2);
+  assert.equal(await browser("document.querySelectorAll('.gantt-block.visit-selected').length"),2);
+  for(const mode of ['best','optimize']){
+    const target=sample[1], original=orderOf(plan,target.id);
+    const source=await blockBox(picked[0],0.5);
+    await mouse('mousePressed',source.x,source.y,1);
+    await mouse('mouseMoved',source.x+8,source.y,1);
+    await sleep(200);
+    const box=await browser(`(()=>{const el=document.querySelector('.gantt-row[data-driver-id="${target.id}"] .driver-drop-actions>div:${mode==='best'?'first':'last'}-child');const r=el.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+    await mouse('mouseMoved',box.x,box.y,1);await sleep(500);
+    const hover=await hoverState();
+    assert(hover.overlay.includes(mode==='best'?'最佳插入':'优化该车'));
+    await snapshot('ui-'+mode);
+    await mouse('mouseReleased',box.x,box.y,0);
+    const after=await wait(async()=>{const s=await currentSolution(pid);return s.id!==plan.id?s:null},mode);
+    const order=orderOf(after,target.id);
+    assert.deepEqual([...order].sort(),[...new Set([...original,...picked])].sort());
+    if(mode==='best'){
+      assert.equal(order.indexOf(picked[1]),order.indexOf(picked[0])+1);
+      assert.deepEqual(order.filter(id=>!picked.includes(id)),original.filter(id=>!picked.includes(id)));
+    }
+    for(const d of plan.drivers.filter(d=>d.id!==target.id))assert.deepEqual(orderOf(after,d.id),orderOf(plan,d.id).filter(id=>!picked.includes(id)));
+    await undoTo(pid,plan.id);
+    plan=await currentSolution(pid);
+    await clearSelection();
+    for(const [i,id] of picked.entries()){const b=await blockBox(id,0.5);await click(b.x,b.y,i?2:0);}
+  }
+  await clearSelection();
   // ===== INS-02 cross-car middle insertion, three independent first-release attempts =====
   result.stage = 'cross-car';
   const real = plan.drivers.filter(d => !d.is_placeholder);
@@ -508,7 +595,7 @@ try {
   await clearSelection();
   const hiddenRoute = loaded(plan, 3).find(d => d.id !== filterVictim.id);
   assert(hiddenRoute, 'a loaded route to hide');
-  await browser(`document.querySelector('.gantt-row[data-driver-id="${hiddenRoute.id}"] .driver-eye').click()`);
+  await browser(`document.querySelector('.gantt-row[data-driver-id="${hiddenRoute.id}"] .driver-eye:not(.route-lock)').click()`);
   await sleep(300);
   assert.equal(await browser(`document.querySelector('.gantt-row[data-driver-id="${hiddenRoute.id}"]').classList.contains('row-hidden')`), true, 'the eye toggle hides the route');
   const hiddenOrder = orderOf(plan, hiddenRoute.id);
@@ -571,7 +658,7 @@ try {
   assert.deepEqual(orderOf(filterUndone, fSource.id), sOrder, 'Undo restores the source route under the filter');
   await toggleEmpty(false);
   await sleep(300);
-  await browser(`document.querySelector('.gantt-row[data-driver-id="${hiddenRoute.id}"] .driver-eye').click()`);
+  await browser(`document.querySelector('.gantt-row[data-driver-id="${hiddenRoute.id}"] .driver-eye:not(.route-lock)').click()`);
   await sleep(250);
   await undoTo(pid, preFilter.id);
   console.log('FILTERS OK', JSON.stringify({moving: fMoving, from: fSource.id, to: fTarget.id, anchors: [fPair.a, fPair.b], rowsShown: filteredRows, othersUnchanged}));

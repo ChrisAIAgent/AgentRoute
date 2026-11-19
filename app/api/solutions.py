@@ -6,7 +6,7 @@ from app.services.pagination import page
 from app.models import Solution
 from app.services.projects import get_project
 from app.services import solutions, solution_edits
-from app.schemas import AssignOptimize, RouteOptimize, StepsPatch, SwapRoute
+from app.schemas import BestInsert, AssignOptimize, RouteOptimize, StepsPatch, SwapRoute
 
 router=APIRouter(prefix='/api')
 
@@ -22,6 +22,11 @@ def read(sid:int,db=Depends(get_db)):
 @router.post('/solutions/{sid}/activate')
 def activate(sid:int,if_match:str|None=Header(None),db=Depends(get_db)):
     return solution_edits.activate(db,sid,if_match)
+
+
+@router.post('/solutions/{sid}/best-gap')
+def best_gap(sid:int, data:BestInsert, if_match:str|None=Header(None), db=Depends(get_db)):
+    return solution_edits.best_gap(db, sid, data.visit_ids, data.driver_ids[0], if_match)
 
 
 @router.patch('/solutions/{sid}/steps')

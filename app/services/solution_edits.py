@@ -118,6 +118,26 @@ def complete(db, row):
     return read_solution(db, row.id)
 
 
+def best_gap(db, sid, group, did, header):
+    row = require_solution(db, sid)
+    claim_active(db, row, header, check_only=True)
+    stored = json.loads(row.options)
+    current = complete(db, row)
+    routes = {d['id']: [s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in current['drivers']}
+    moving = set(group)
+    known = {v['id'] for v in stored['_snapshot']['visits']}
+    if did not in routes or len(moving) != len(group) or not moving <= known:
+        raise AppError(422, 'E_VALIDATION', '停点或司机无效')
+    departures = {d['id']: d['steps'][0]['arrival_min'] for d in current['drivers'] if d['steps']}
+    engine = LocalRoutes(stored['_snapshot'], departures, stored)
+    original = routes[did]
+    base = [v for v in original if v not in moving]
+    def rank(i):
+        candidate = base[:i] + group + base[i:]
+        return engine.cost(did, candidate), candidate != original, i
+    return {'gap': min(range(len(base) + 1), key=rank)}
+
+
 def move(db, sid, moves, header, *, optimize=False):
     with transaction(db):
         row = require_solution(db, sid)

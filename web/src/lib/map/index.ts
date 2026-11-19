@@ -1,6 +1,6 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import {selectPolygon, type GeoPoint} from './geometry';
+import {mergeSelection,selectPolygon, type GeoPoint} from './geometry';
 
 export interface StopMarker extends GeoPoint {
   id: number;
@@ -26,8 +26,25 @@ export interface MapHooks {
   onView?: (view: MapView) => void;
 }
 
-const CLOSE_RADIUS = 10;
+const CLOSE_RADIUS = 14;
 const PAN_THRESHOLD = 3;
+
+// Pan the marker pane as one layer. Leaflet retains each icon's projected
+// position for hit testing; individual pins need no composited transform.
+declare module 'leaflet' { interface Marker { update(): this } }
+class StopPin extends L.Marker {
+  update(): this {
+    super.update();
+    const icon=this.getElement();
+    if(icon){
+      const point=L.DomUtil.getPosition(icon);
+      icon.style.left=point.x+'px';
+      icon.style.top=point.y+'px';
+      icon.style.transform='none';
+    }
+    return this;
+  }
+}
 
 export class MapAdapter {
   private map?: L.Map;
@@ -39,7 +56,10 @@ export class MapAdapter {
   private roadLine?: L.Polyline;
   private stops: StopMarker[] = [];
   private resize?: ResizeObserver;
+  private closed = false;
+  private selectionAtDrawStart=new Set<number>();
   private drawing?: L.Polygon;
+  private outline?: L.Polyline;
   private vertices: L.CircleMarker[] = [];
   private points: GeoPoint[] = [];
   private mode: 'replace' | 'union' | 'subtract' = 'replace';
@@ -50,7 +70,12 @@ export class MapAdapter {
   constructor(private onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void, private tiles: {url?:string; attribution?:string} = {}, private onStopClick?: (id:number)=>void, private hooks: MapHooks = {}) {}
 
   mount(el: HTMLElement, center: GeoPoint, zoom: number): void {
-    this.map = L.map(el, {zoomControl: true}).setView([center.lat, center.lng], zoom);
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.map = L.map(el, {
+      zoomControl: true, zoomAnimation: !reduceMotion, markerZoomAnimation: false,
+      wheelPxPerZoomLevel: 160, wheelDebounceTime: 100,
+    }).setView([center.lat, center.lng], zoom);
+    this.map.createPane('lasso').style.zIndex = '625';
     // Road geometry sits above the straight示意 routes (overlayPane 400) but below the pins (markerPane 600),
     // so the dispatcher still clicks stops through the road line.
     const roadPane = this.map.createPane('roadRoute');
@@ -74,8 +99,7 @@ export class MapAdapter {
     let pressing = false;
     let moved = false;
     let origin: {x: number; y: number} | null = null;
-    // Closing the polygon exits draw mode asynchronously, so the closing click would otherwise reach
-    // the marker underneath with enabled=false and stray-select it (docs/11 §8.3: hits are the polygon's).
+    // Suppress the click beneath the closing vertex or an edited handle.
     let swallowClick = false;
     const point = (event: PointerEvent) => {
       const r = el.getBoundingClientRect();
@@ -86,11 +110,23 @@ export class MapAdapter {
       return {lat: geo.lat, lng: geo.lng};
     };
     const paint = (preview?: GeoPoint) => {
-      if (!this.drawing) this.drawing = L.polygon([], {weight: 2, fillOpacity: 0.08, interactive: false, className: 'lasso-shape'}).addTo(this.map!);
-      this.drawing.setLatLngs([...this.points, ...(preview ? [preview] : [])].map(p => [p.lat, p.lng] as L.LatLngTuple));
+      const coordinates = [...this.points, ...(preview ? [preview] : [])].map(p => [p.lat, p.lng] as L.LatLngTuple);
+      if (this.closed) {
+        this.outline?.remove();
+        this.outline = undefined;
+        if (!this.drawing) this.drawing = L.polygon([], {pane: 'lasso', color: '#245966', weight: 3, fillOpacity: 0.15, interactive: false, className: 'lasso-shape'}).addTo(this.map!);
+        this.drawing.setLatLngs(coordinates);
+      } else {
+        if (!this.outline) this.outline = L.polyline([], {pane: 'lasso', color: '#245966', weight: 3, interactive: false, className: 'lasso-outline'}).addTo(this.map!);
+        this.outline.setLatLngs(coordinates);
+      }
       if (preview) return;
       this.vertices.forEach(vertex => vertex.remove());
-      this.vertices = this.points.map(p => L.circleMarker([p.lat, p.lng], {radius: 4, weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false, className: 'lasso-vertex'}).addTo(this.map!));
+      this.vertices = this.points.map((p,i) => L.circleMarker([p.lat, p.lng], {
+        pane: 'lasso', radius: i === 0 ? 8 : 4, weight: i === 0 ? 3 : 2, color: '#245966',
+        fillColor: i === 0 ? '#a0f2db' : '#fff', fillOpacity: 1, interactive: false,
+        className: i === 0 ? 'lasso-vertex lasso-start' : 'lasso-vertex',
+      }).addTo(this.map!));
       this.hooks.onShape?.(this.points.length);
     };
     const finish = () => {
@@ -105,19 +141,74 @@ export class MapAdapter {
         elapsed_ms: performance.now() - began,
       }));
       this.onSelect(selected, this.points.length < 3 ? 'replace' : this.mode);
-      this.clearShape();
-      this.hooks.onDrawingEnd?.();
+      this.closed = true;
+      paint();
+      handles();
+    };
+    let editing: number | null = null;
+    let initial: GeoPoint[] = [];
+    let start: GeoPoint;
+    const handles = () => {
+      this.vertices.forEach(v=>v.remove());
+      this.vertices=[];
+      this.points.forEach((p,i)=>{
+        const next=this.points[(i+1)%this.points.length];
+        for(const [location,mid] of [[p,false],[{lat:(p.lat+next.lat)/2,lng:(p.lng+next.lng)/2},true]] as const){
+          const marker=L.circleMarker(location,{pane:'lasso',radius:mid?4:6,color:'#245966',fillColor:'#fff',fillOpacity:1,className:'lasso-handle'}).addTo(this.map!);
+          const element=marker.getElement();
+          element?.setAttribute('data-index',String(i));
+          element?.setAttribute('data-mid',String(mid));
+          this.vertices.push(marker);
+        }
+      });
+    };
+    const editDown = (event:PointerEvent) => {
+      if(!this.enabled||!this.closed)return;
+      const target=event.target as Element;
+      if(!target.closest('.lasso-handle,.lasso-shape'))return;
+      editing=target.hasAttribute('data-index')?Number(target.getAttribute('data-index')):-1;
+      start=geoAt(point(event));
+      if(target.getAttribute('data-mid')==='true')this.points.splice(++editing,0,start);
+      initial=this.points.map(p=>({...p}));
+      this.map!.dragging.disable();
+      el.setPointerCapture(event.pointerId);
+      event.stopImmediatePropagation();
+      event.preventDefault();
+    };
+    let editFrame=0;
+    const refreshEdit=()=>{
+      editFrame=0;
+      this.drawing?.setLatLngs(this.points.map(p=>[p.lat,p.lng] as L.LatLngTuple));
+      handles();
+      const hits=selectPolygon(this.stops.filter(s=>!s.depot),this.points);
+      this.onSelect([...mergeSelection(this.selectionAtDrawStart,hits,this.mode)],'replace');
+    };
+    const editMove=(event:PointerEvent)=>{
+      if(editing===null)return;
+      const here=geoAt(point(event));
+      this.points=initial.map((p,i)=>editing===-1?{lat:p.lat+here.lat-start.lat,lng:p.lng+here.lng-start.lng}:editing===i?here:p);
+      if(!editFrame)editFrame=requestAnimationFrame(refreshEdit);
+    };
+    const editUp=()=>{
+      if(editing===null)return;
+      if(editFrame){cancelAnimationFrame(editFrame);refreshEdit();}
+      editing=null;
+      this.map?.dragging.enable();
+      swallowClick=true;
     };
     const down = (event: PointerEvent) => {
       swallowClick = false;
-      if (!this.enabled || event.button !== 0 || (event.target as Element).closest('.leaflet-control')) return;
+      if (this.closed || !this.enabled || event.button !== 0 || (event.target as Element).closest('.leaflet-control')) return;
       pressing = true;
       moved = false;
       origin = point(event);
-      if (!this.points.length) this.mode = event.altKey ? 'subtract' : event.shiftKey ? 'union' : 'replace';
+      if (!this.points.length){
+        this.selectionAtDrawStart=new Set(this.selected);
+        this.mode=event.altKey?'subtract':event.shiftKey?'union':'replace';
+      }
     };
     const move = (event: PointerEvent) => {
-      if (!this.enabled) return;
+      if (this.closed || !this.enabled) return;
       const p = point(event);
       if (pressing) {
         if (origin && Math.hypot(p.x - origin.x, p.y - origin.y) > PAN_THRESHOLD) moved = true;
@@ -137,8 +228,8 @@ export class MapAdapter {
           return;
         }
       }
+      if (this.points.length >= 200) return;
       this.points.push(geoAt(p));
-      if (this.points.length > 200) this.points.shift();
       paint();
     };
     const cancel = () => {
@@ -150,7 +241,7 @@ export class MapAdapter {
       if (!this.enabled) return;
       event.preventDefault();
       event.stopPropagation();
-      if (this.points.length >= 3) finish();
+      if (!this.closed && this.points.length >= 3) finish();
     };
     const clickGuard = (event: MouseEvent) => {
       if (!swallowClick) return;
@@ -159,8 +250,15 @@ export class MapAdapter {
       event.stopPropagation();
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && this.points.length) this.clearShape();
+      if (event.key !== 'Escape' || !this.enabled || event.defaultPrevented) return;
+      this.clearShape();
+      this.onSelect([], 'replace');
+      this.hooks.onDrawingEnd?.();
     };
+    el.addEventListener('pointerdown', editDown, true);
+    el.addEventListener('pointermove', editMove, true);
+    el.addEventListener('pointerup', editUp, true);
+    el.addEventListener('pointercancel', editUp, true);
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
@@ -176,6 +274,11 @@ export class MapAdapter {
     el.addEventListener('pointerdown', control);
     this.map.on('dragstart', adjusted);
     this.cleanup = () => {
+      cancelAnimationFrame(editFrame);
+      el.removeEventListener('pointerdown', editDown, true);
+      el.removeEventListener('pointermove', editMove, true);
+      el.removeEventListener('pointerup', editUp, true);
+      el.removeEventListener('pointercancel', editUp, true);
       el.removeEventListener('pointerdown', down);
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
@@ -191,9 +294,12 @@ export class MapAdapter {
   }
 
   clearShape(): void {
+    this.closed=false;
     this.points = [];
     this.drawing?.remove();
     this.drawing = undefined;
+    this.outline?.remove();
+    this.outline = undefined;
     this.vertices.forEach(vertex => vertex.remove());
     this.vertices = [];
     this.hooks.onShape?.(0);
@@ -207,7 +313,7 @@ export class MapAdapter {
     if (enabled) this.map?.doubleClickZoom.disable();
     else this.map?.doubleClickZoom.enable();
     this.map?.getContainer().classList.toggle('draw-mode', enabled);
-    if (!enabled && this.drawing) this.drawing.setLatLngs(this.points.map(p => [p.lat, p.lng] as L.LatLngTuple));
+    if (!enabled && this.outline) this.outline.setLatLngs(this.points.map(p => [p.lat, p.lng] as L.LatLngTuple));
   }
 
   setStops(stops: StopMarker[], rendered: () => void): void {
@@ -237,7 +343,7 @@ export class MapAdapter {
     html.style.backgroundColor = stop.color;
     html.style.setProperty('--pin', stop.color);
     // docs/11 §8.3: hits are judged at the pin tip, so the tip anchors the coordinate, not the circle centre.
-    const marker = L.marker([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker',
+    const marker = new StopPin([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker',
       iconSize: stop.depot ? [28, 28] : [28, 34], iconAnchor: stop.depot ? [14, 14] : [14, 34]})});
     marker.bindTooltip(stop.name);
     marker.on('click', event => {
@@ -285,7 +391,7 @@ export class MapAdapter {
   fit(): void {
     if (!this.stops.length) return;
     this.map?.invalidateSize({pan: false});
-    this.map?.fitBounds(L.latLngBounds(this.stops.map(s => [s.lat, s.lng] as L.LatLngTuple)), {padding: [12, 12], maxZoom: 13});
+    this.map?.fitBounds(L.latLngBounds(this.stops.map(s => [s.lat, s.lng] as L.LatLngTuple)), {padding: [12, 12], maxZoom: 13, animate: false});
   }
 
   /** Reframe only while the dispatcher has not steered the map themselves (e.g. the lasso expands the canvas). */

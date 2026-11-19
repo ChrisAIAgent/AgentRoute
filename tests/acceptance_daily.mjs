@@ -272,7 +272,7 @@ async function assignBatch(targetId, batchIds, prevPlan, meta) {
   }, 'assigned solution', 30000);
   currentSolutionId = after.id;
   await wait(() => browser(`document.querySelectorAll('.map-stop.unassigned-marker').length===${after.unserved.length}`), 'map after assign', 20000);
-  await wait(() => browser(`!!${button('Assign')}`), 'idle after assign').catch(() => {});
+  await wait(() => browser("!document.querySelector('.lasso-mode,.lasso-shape,.lasso-outline,.map-selected') && !!document.querySelector('.gantt-scroll')"), 'Assign restores timeline and clears selection');
   return {after, optimizeChecked, meta};
 }
 
@@ -386,6 +386,7 @@ try {
 
   // ---- cross-car gantt drag + undo (M6 batch 2 acceptance on the 79-stop sample) ----
   result.stage = 'cross-car';
+  await browser("document.querySelector('.map-tools button[aria-pressed=true]')?.click()");
   await wait(() => browser("!document.querySelector('.footer-actions .reoptimize').disabled"), 'idle before cross-car drag', 30000);
   const beforeDrag = await planNow();
   const source = await browser(`(()=>{const gs=document.querySelector('.gantt-scroll').getBoundingClientRect();

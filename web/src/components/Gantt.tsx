@@ -14,7 +14,7 @@ import {DragVisit,DropZone} from './DragParts';
 
 const DRIVER_COL=cssPx('--w-driver-col',190), MIN_WIDTH=cssPx('--w-block-min',5), BLOCK_TOP=cssPx('--gantt-block-top',9);
 const HEADER_H=cssPx('--h-gantt-header',28), ROW_H=cssPx('--h-gantt-row',45);
-const MIN_SCALE=0.8;
+
 
 export interface GanttHandle {
   scrollToVisit: (visitId:number)=>void;
@@ -26,7 +26,7 @@ type ClusterState={x:number;y:number;items:Step[];driverId:number;driverName:str
 /** Every stop in an overlap cluster keeps an independent select / details / drag path,
  *  even when later blocks fully occlude earlier ones (hover z-index alone is not enough).
  *  Overlapping blocks are only a few pixels wide, so the popover also names the edge explicitly. */
-function ClusterPopover({state,busy,onSelect,onClose}:{state:ClusterState;busy:boolean;onSelect:(id:number,shift?:boolean)=>void;onClose:()=>void}){
+function ClusterPopover({state,busy,onSelect,onClose}:{state:ClusterState;busy:boolean;onSelect:(id:number,shift?:boolean,toggle?:boolean)=>void;onClose:()=>void}){
   const ref=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     // Pressing a drag source must not dismiss the popover: it is the drop target for that drag.
@@ -44,7 +44,7 @@ function ClusterPopover({state,busy,onSelect,onClose}:{state:ClusterState;busy:b
   return createPortal(<div ref={ref} className={`cluster-popover ${state.colorClass}`} style={{left,top}} role="dialog" aria-label={`${state.driverName} 重叠停点`}>
     <header><span>{state.driverName} · {state.items.length} 个重叠停点</span><button onClick={onClose} aria-label="关闭">×</button></header>
     {state.items.map(s=><div key={s.visit_id} className="cluster-row">
-      <DragVisit id={`cluster-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:state.driverId,visitId:s.visit_id!,axis:'y',float:true}} className="cluster-item" disabled={busy} onSelect={(id,shift)=>{onSelect(id,shift);onClose();}} attributes={{'data-visit-id':s.visit_id}} title={`${s.visit?.name??s.visit_id} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 货量 ${s.load}`}>
+      <DragVisit id={`cluster-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:state.driverId,visitId:s.visit_id!,axis:'y',float:true}} className="cluster-item" disabled={busy} onSelect={(id,shift,toggle)=>{onSelect(id,shift,toggle);if(!toggle)onClose();}} attributes={{'data-visit-id':s.visit_id}} title={`${s.visit?.name??s.visit_id} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 货量 ${s.load}`}>
         <span className="seq">{s.stop_number}</span>
         <span className="meta"><strong>{s.visit?.name??s.visit_id}</strong><small>{hhmm(s.start_min)}–{hhmm(s.finish_min)} · {s.load}</small></span>
       </DragVisit>
@@ -84,13 +84,14 @@ function RouteMenu({state,busy,onAction,onClose}:{state:MenuState;busy:boolean;o
 }
 
 interface Props {
-  projectId:number;solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number,shift?:boolean)=>void;busy:boolean;distanceUnit?:string;
+  projectId:number;solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number,shift?:boolean,toggle?:boolean)=>void;busy:boolean;distanceUnit?:string;
   locks:Map<number,boolean>;onToggleLock:(id:number)=>void;savingLock:boolean;
   showDistance?:boolean;hideEmpty?:boolean;hiddenDrivers?:Set<number>;onToggleDriver?:(id:number)=>void;suspended?:boolean;
   insertion?:Landing|null;group?:number[];onRouteAction?:(driverId:number,action:RouteAction)=>void;
 }
 
 export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,locks,onToggleLock,savingLock,suspended=false,insertion=null,group=[],onRouteAction}:Props,ref) {
+  const [zoom,setZoom]=useState(1);
   const [fullShift,setFullShift]=useState(false);
   const bounds=useMemo(()=>{
     const times=solution.drivers.filter(d=>d.steps.some(s=>s.visit_id!=null)).flatMap(d=>[d.steps[0].arrival_min,d.steps[d.steps.length-1].arrival_min]);
@@ -103,8 +104,8 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
   const span=Math.max(1,end_min-start_min);
   const viewport=useHorizontalViewport();
   // M6-02: one runtime scale shared by ticks, blocks, time windows and (via track rect) drag landing.
-  const available=Math.max(240,viewport.width-DRIVER_COL);
-  const scale=Math.max(MIN_SCALE,available/span);
+  const available=Math.max(1,viewport.width-DRIVER_COL-2);
+  const scale=available*zoom/span;
   const width=span*scale;
   // M6-02: keep HH:MM labels legible at narrow widths by thinning label density, not the shared scale.
   const labelStep=[30,60,120,180,240,360].find(s=>s*scale>=38)??360;
@@ -194,7 +195,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
     },
   }),[rows,rowIndex,scale,start_min]);
   return <div ref={attach} className={`gantt-scroll ${expanded?'expanded':''}`}><div className="gantt" style={{width:DRIVER_COL+width}}>
-    <div className="gantt-axis"><div className="driver-heading">Driver · Capacity · Time <button title="切换路线时段与完整班次" aria-pressed={fullShift} onClick={()=>setFullShift(!fullShift)}>↔</button></div><div className="time-heading" style={{width}}>{ticks.filter(t=>t%labelStep===0&&visible((t-start_min)*scale)).map(t=><span key={t} className={t%60===0?'hour':''} style={{left:(t-start_min)*scale}}>{hhmm(t)}</span>)}</div></div>
+    <div className="gantt-axis"><div className="driver-heading">Driver · Capacity · Time <button title="切换路线时段与完整班次" aria-pressed={fullShift} onClick={()=>setFullShift(!fullShift)}>↔</button><button title="切换全览与两倍缩放" aria-pressed={zoom>1} onClick={()=>setZoom(zoom===1?2:1)}>{zoom===1?"＋":"全览"}</button></div><div className="time-heading" style={{width}}>{ticks.filter(t=>t%labelStep===0&&visible((t-start_min)*scale)).map(t=><span key={t} className={t%60===0?'hour':''} style={{left:(t-start_min)*scale}}>{hhmm(t)}</span>)}</div></div>
     {rows.map(({d,blocks,clusters,z,colorClass})=>{
       const over=solution.warnings.some(w=>w.code==='OVER_CAPACITY'&&w.driver_id===d.id);
       const overtime=solution.warnings.some(w=>w.code==='OVERTIME'&&w.driver_id===d.id);
@@ -212,7 +213,10 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
       return <div key={d.id} className={`gantt-row ${colorClass}${hidden?' row-hidden':''}`} data-driver-id={d.id} data-empty={empty?'1':'0'}>
         <div className={`gantt-driver ${over?'over-capacity':''}${landing?' drop-target':''}`} title={`${d.name} · ${d.number_of_stops} 停 · ${capacityTitle} · ${timeTitle}`}>
           <span className="driver-dot" aria-hidden="true"/>
-          <strong className="driver-name">{d.name}</strong>
+          {group.length && !locks.get(d.id) ? <div className="driver-drop-actions">
+            <DropZone id={`best-${d.id}`} target={{kind:'best',driverId:d.id}}>{d.name} · 最佳插入</DropZone>
+            <DropZone id={`optimize-${d.id}`} target={{kind:'optimize',driverId:d.id}}>放入并优化该车</DropZone>
+          </div> : <strong className="driver-name">{d.name}</strong>}
           <button className="driver-eye route-lock" disabled={busy||savingLock||!locks.has(d.id)} aria-pressed={locks.get(d.id)??false} aria-label={`${locks.get(d.id)?'解锁':'锁定'} ${d.name}`} title={locks.get(d.id)?'解锁路线':'锁定路线'} onClick={()=>onToggleLock(d.id)}>{locks.get(d.id)?<Lock size={13}/>:<Unlock size={13}/>}</button>
           <button className="driver-eye" aria-pressed={hidden} aria-label={hidden?`显示 ${d.name} 路线`:`隐藏 ${d.name} 路线`} title={hidden?'显示路线（圈选重新命中）':'隐藏路线（圈选不再命中）'} onClick={()=>onToggleDriver?.(d.id)}>{hidden?<EyeOff size={12}/>:<Eye size={12}/>}</button>
           {onRouteAction&&!d.is_placeholder&&<button className="driver-menu" aria-label={`${d.name} 路线操作`} aria-haspopup="menu" aria-expanded={menu?.driverId===d.id} onClick={event=>{const r=event.currentTarget.getBoundingClientRect();setMenu(previous=>previous?.driverId===d.id?null:{x:r.right-184,y:r.bottom+4,driverId:d.id,driverName:d.name,stops:stopCount});}}><MoreHorizontal size={10}/></button>}
@@ -240,8 +244,12 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
             const departure=(first.arrival_min-start_min)*scale,arrival=(last.arrival_min-start_min)*scale;
             return <>
               <span className="route-ribbon" aria-hidden="true" style={{left:departure,width:Math.max(0,arrival-departure)}}/>
-              <span className={`route-terminal departure${arrival===departure?" coincident":""}`} style={{left:departure}} title={`出发时间 · ${hhmm(first.arrival_min)}`}><CarFront size={17}/></span>
-              <span className={`route-terminal arrival${arrival===departure?" coincident":""}`} style={{left:arrival}} title={`回仓时间 · ${hhmm(last.arrival_min)}`}><Flag size={16} fill="currentColor"/></span>
+              {d.steps.filter(s=>s.start_min!=null&&s.start_min>s.arrival_min).map(s=>{
+                const minutes=s.start_min!-s.arrival_min;
+                return <span key={s.id} className="route-ribbon route-wait" style={{left:(s.arrival_min-start_min)*scale,width:minutes*scale}} title={`预计抵达 ${hhmm(s.arrival_min)} · 开始服务 ${hhmm(s.start_min!)} · 等待 ${minutes} 分钟`}/>;
+              })}
+              <span className={`route-terminal departure${arrival===departure?" coincident":""}`} style={{left:`clamp(14px,${departure}px,calc(100% - 14px))`}} title={`出发时间 · ${hhmm(first.arrival_min)}`}><CarFront size={17}/></span>
+              <span className={`route-terminal arrival${arrival===departure?" coincident":""}`} style={{left:`clamp(14px,${arrival}px,calc(100% - 14px))`}} title={`回仓时间 · ${hhmm(last.arrival_min)}`}><Flag size={16} fill="currentColor"/></span>
             </>;
           })()}
           {blocks.filter(b=>visible(b.left,b.blockWidth)).map(({s,left,blockWidth,compact})=>{

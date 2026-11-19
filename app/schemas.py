@@ -100,6 +100,10 @@ class AssignOptimize(RouteOptimize):
     visit_ids: list[Annotated[int, Field(strict=True)]] = Field(min_length=1)
 
 
+class BestInsert(AssignOptimize):
+    driver_ids: list[Annotated[int, Field(strict=True)]] = Field(min_length=1, max_length=1)
+
+
 class SwapRoute(StrictModel):
     driver_a: int
     driver_b: int

@@ -19,7 +19,7 @@ interface Props {
   selected: Set<number>;
   onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void;
   busy: boolean;
-  write: (action: 'steps', moves: Move[], optimize?:boolean) => Promise<void>;
+  write: (action: 'steps', moves: Move[], optimize?:boolean, onSaved?:()=>void) => Promise<void>;
   onStopClick: (id:number)=>void;
   onRendered: (solutionId:number)=>void;
   onDelete: (ids: number[]) => Promise<void>;
@@ -140,8 +140,8 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
     <div ref={host} className="map-canvas" aria-label="配送地图"/>
     <div className="map-tools">
       <button aria-pressed={drawing} onClick={() => onDrawingChange(!drawing)}>{drawing ? '停止圈选' : '圈选'}</button>
-      {shape > 0 && <button onClick={() => adapter.current?.clearShape()} aria-label="清除已绘顶点">Clear</button>}
-      {drawing && <small>单击落顶点，按住左键拖动平移；点回起点或双击闭合，Esc 清空</small>}
+      {shape > 0 && <button onClick={() => {adapter.current?.clearShape();onSelect([],'replace');}} aria-label="清除已绘顶点">Clear</button>}
+      {drawing && <small>单击落顶点，按住左键拖动平移；点回起点或双击闭合，Esc 退出圈选</small>}
       {!drawing && shape > 0 && <small>已保留 {shape} 个顶点，切回圈选可继续编辑</small>}
     </div>
     <StopSearch solution={solution} hidden={hidden} drawing={drawing} onOpen={onStopClick} onLocate={onLocate} onShowRoute={onShowRoute}/>
@@ -171,18 +171,25 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
         : <p className="road-error">{road.data?.reason ?? '道路路线不可用'}</p>}
     </div>}
     <div className="map-selection-panel">
-      <strong>已选 {selected.size} 个停点</strong>
+      <strong>已选 {selected.size} 个停点 · 总货量 {visits.reduce((sum,v)=>sum+(selected.has(v.id)?v.load:0),0)}</strong>
       <span>无坐标 {missing.length}</span>
       {missingSelected > 0 && <span>其中 {missingSelected} 个无坐标，不影响改派</span>}
       <select aria-label="改派司机" value={driver} onChange={e => setDriver(e.target.value)}>
         <option value="">选择司机</option>
         {solution.drivers.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
       </select>
-      <button disabled={Boolean(reason) || !driver} onClick={() => void write('steps', [...selected].map(visit_id => ({visit_id, driver_id: Number(driver), position: null})), optimize)}>Assign</button>
+      <button disabled={Boolean(reason) || !driver} onClick={() => void write(
+        'steps', [...selected].map(visit_id => ({visit_id, driver_id: Number(driver), position: null})), optimize,
+        () => {
+          adapter.current?.clearShape();
+          onSelect([], 'replace');
+          if (drawing) onDrawingChange(false);
+        },
+      )}>Assign</button>
       <label><input type="checkbox" checked={optimize} onChange={e=>setOptimize(e.target.checked)}/>分配后优化该车路线</label>
       <button disabled={Boolean(reason)} onClick={() => void write('steps', [...selected].map(visit_id => ({visit_id, driver_id: null})))}>移出全部</button>
       <button disabled={Boolean(reason)} onClick={() => setDeleting(true)}>删除全部</button>
-      <button onClick={() => onSelect([], 'replace')}>清空选择</button>
+      <button onClick={() => {adapter.current?.clearShape();onSelect([], 'replace');}}>清空选择</button>
       <small>{reason || (!driver ? '选择改派司机' : '')}</small>
     </div>
     {deleting && <div className="modal-backdrop"><div className="modal" role="dialog" aria-label="删除停点确认">

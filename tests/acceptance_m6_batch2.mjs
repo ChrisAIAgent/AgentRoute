@@ -505,19 +505,22 @@ try {
   await click(first.x, first.y);
   await sleep(500);
   const closed = await probe();
-  assert(!closed.lasso, 'closing the polygon exits draw mode');
-  assert.equal(closed.vertices, 0, 'shape cleared after closing');
+  assert(closed.lasso, 'closing the polygon leaves the editing workspace open');
+  assert(await browser("document.querySelectorAll('.lasso-handle').length===10"), 'closed polygon exposes editable handles');
   assert(closed.selectedMarkers > 0, 'lasso selected stops');
-  assert.equal(closed.ratio, adjusted.ratio, `split restored to the manual ratio: ${closed.ratio} vs ${adjusted.ratio}`);
-  assert(Math.abs(closed.mapH - adjusted.mapH) <= 1, `map height restored: ${closed.mapH} vs ${adjusted.mapH}`);
-  assert(closed.timelineH > 0, 'gantt visible again');
+  await press('停止圈选');
+  const restoredSplit = await probe();
+  assert.equal(restoredSplit.ratio, adjusted.ratio, `split restored to the manual ratio: ${restoredSplit.ratio} vs ${adjusted.ratio}`);
+  assert(Math.abs(restoredSplit.mapH - adjusted.mapH) <= 1, `map height restored: ${restoredSplit.mapH} vs ${adjusted.mapH}`);
+  assert(restoredSplit.timelineH > 0, 'gantt visible again');
   await snapshot('08-lasso-exit');
   const lassoIds = await browser("[...document.querySelectorAll('.map-selected')].map(e=>+e.dataset.visitId).sort((a,b)=>a-b)");
-  result.lasso = {verticesBeforeClose: 5, panDelta, selected: closed.selectedMarkers, ids: lassoIds, ratioRestored: closed.ratio, mapRestored: closed.mapH, handHint};
+  result.lasso = {verticesBeforeClose: 5, panDelta, selected: closed.selectedMarkers, ids: lassoIds, ratioRestored: restoredSplit.ratio, mapRestored: restoredSplit.mapH, handHint};
   console.log('LASSO OK', JSON.stringify({pan: Math.round(panDelta), selected: closed.selectedMarkers, ratio: closed.ratio}));
 
-  // Escape clears the shape without leaving draw mode
+  // Escape clears the shape and returns to the timeline.
   result.stage = 'lasso-escape';
+  await press('清空选择');
   await press('圈选'); await sleep(350);
   await click(at(0.3, 0.3).x, at(0.3, 0.3).y);
   await click(at(0.6, 0.35).x, at(0.6, 0.35).y);
@@ -527,8 +530,9 @@ try {
   await sleep(250);
   const escaped = await probe();
   assert.equal(escaped.vertices, 0, 'Escape clears the shape');
-  assert(escaped.lasso, 'Escape keeps draw mode active');
+  assert(!escaped.lasso, 'Escape exits draw mode');
   // double click closes the polygon
+  await press('圈选'); await sleep(350);
   await click(at(0.3, 0.3).x, at(0.3, 0.3).y);
   await click(at(0.65, 0.3).x, at(0.65, 0.3).y);
   await click(at(0.6, 0.6).x, at(0.6, 0.6).y);
@@ -536,9 +540,10 @@ try {
   await dblclick(dbl.x, dbl.y);
   await sleep(450);
   const dblClosed = await probe();
-  assert(!dblClosed.lasso, 'double click closes and exits');
-  assert.equal(dblClosed.vertices, 0, 'shape cleared after double click');
-  result.lassoEscape = {cleared: true, stillDrawing: escaped.lasso, dblclickClosed: !dblClosed.lasso, dblSelected: dblClosed.selectedMarkers};
+  assert(dblClosed.lasso, 'double click keeps the editing workspace open');
+  assert(await browser("!!document.querySelector('.lasso-shape')"), 'double click closes the shape');
+  await press('停止圈选');
+  result.lassoEscape = {cleared: true, stillDrawing: escaped.lasso, dblclickClosed: true, dblSelected: dblClosed.selectedMarkers};
   console.log('LASSO ESC/DBL OK', JSON.stringify(result.lassoEscape));
 
   // ===== ADR-023: a hidden route is outside the lasso hit set =====
@@ -548,7 +553,7 @@ try {
   const adrPlan = await currentSolution(pid);
   const hideDriver = adrPlan.drivers.filter(d => !d.is_placeholder && visitIds(d).length > 3)[0];
   const hiddenIds = visitIds(hideDriver);
-  await browser(`document.querySelector('.gantt-row[data-driver-id="${hideDriver.id}"] .driver-eye').click()`);
+  await browser(`document.querySelector('.gantt-row[data-driver-id="${hideDriver.id}"] .driver-eye:not(.route-lock)').click()`);
   await sleep(500);
   const afterHide = await probe();
   assert.equal(afterHide.hiddenRows, 1, 'route row dimmed');
@@ -578,7 +583,8 @@ try {
   // the plan itself is untouched by hiding
   const adrAfter = await currentSolution(pid);
   assert.deepEqual(ownership(adrAfter), ownership(adrPlan), 'hiding a route does not change ownership');
-  await browser(`document.querySelector('.gantt-row[data-driver-id="${hideDriver.id}"] .driver-eye').click()`);
+  await press('停止圈选');
+  await browser(`document.querySelector('.gantt-row[data-driver-id="${hideDriver.id}"] .driver-eye:not(.route-lock)').click()`);
   await sleep(400);
   assert.equal((await probe()).markers, 300, 'unhiding restores every marker');
   result.adr023 = {hiddenDriver: hideDriver.id, hiddenStops: hiddenIds.length, selected: adrSelected.length, leaked, ownershipUnchanged: true};

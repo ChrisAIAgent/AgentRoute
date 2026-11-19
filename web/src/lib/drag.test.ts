@@ -67,10 +67,10 @@ describe('shift range and group drag',()=>{
     expect(shiftRange(s,10,30)).toBeNull();
     expect(shiftRange(s,90,10)).toBeNull();
   });
-  it('moves the grabbed row subset in route order, never another row',()=>{
+  it('moves all selected visits in route order across drivers',()=>{
     const s=plan({1:[10,20,30,40],2:[50,60]},[90,91]);
     expect(dragGroup(s,new Set([40,20,30]),20)).toEqual([20,30,40]);
-    expect(dragGroup(s,new Set([20,50]),50)).toEqual([50]);
+    expect(dragGroup(s,new Set([20,50]),50)).toEqual([20,50]);
     expect(dragGroup(s,new Set([20,30]),99)).toEqual([99]);
     expect(dragGroup(s,new Set([91,90]),90)).toEqual([90,91]);
   });
