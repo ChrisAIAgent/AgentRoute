@@ -118,6 +118,7 @@ def read_solution(db,sid):
             'can_revert':first_solved is not None and first_solved!=solution.id,
             **metadata,'drivers':list(grouped.values()),'unserved':unserved,
             'timeline':options.get('_timeline'),'warnings':[w for w in warnings if w['code']!='ROUTE_OCCUPANCY_OVERLAP'],
+            'speed_sources':options.get('_speed_sources'),
             'options':{k:v for k,v in options.items() if not k.startswith('_')}}
 
 

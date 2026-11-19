@@ -7,6 +7,8 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
   const [version,setVersion] = useState(project.version);
   const [editing,setEditing] = useState<Driver | null>(null);
   const [rests,setRests] = useState<{start:number;end:number}[]>([]);
+  const [speedKmh,setSpeedKmh] = useState('');
+  const [speedPct,setSpeedPct] = useState('100');
   const [busy,setBusy] = useState(false);
   useEffect(() => {
     listAll<Driver>(`/projects/${project.id}/drivers`).then(setItems).catch(onError);
@@ -73,6 +75,7 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
     try {
       const result = await api<{item:Driver;version:number}>(`/drivers/${editing.id}`, 'PATCH', {
         speed_kmh:number('speed_kmh'),
+        speed_factor:String(form.get('speed_factor_pct') ?? '').trim() ? Number(form.get('speed_factor_pct'))/100 : null,
         end_address:String(form.get('end_address') ?? '') || null,
         end_lat:number('end_lat'),
         end_lng:number('end_lng'),
@@ -102,12 +105,14 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
     <div className="table-scroll"><table className="roster"><thead><tr><th scope="col">选择</th>{['司机','发车地址','班次','容量','操作'].map(label=><th key={label}>{label}</th>)}</tr></thead>
       <tbody>{items.map(d=><tr key={d.id}><td><input type="checkbox" aria-label={`选择 ${d.name}`} checked={selected.includes(d.id)} disabled={busy} onChange={()=>toggle(d.id)}/></td><td>{d.name}</td><td>{d.start_address}</td>
         <td>{hhmm(d.shift_start)}–{hhmm(d.shift_end)}</td><td>{d.capacity||'不限'}</td>
-        <td><button onClick={()=>{setEditing(d);setRests(typeof d.breaks==='string'?JSON.parse(d.breaks):d.breaks??[]);}}>编辑</button>
+        <td><button onClick={()=>{setEditing(d);setRests(typeof d.breaks==='string'?JSON.parse(d.breaks):d.breaks??[]);setSpeedKmh(d.speed_kmh==null?'':String(d.speed_kmh));setSpeedPct(d.speed_factor==null?'100':String(Number((d.speed_factor*100).toFixed(2))));}}>编辑</button>
         <button disabled={busy} onClick={()=>void remove([d.id])}>删除</button></td></tr>)}</tbody></table></div>
     <p>{items.length} 趟次</p>
     {editing && <div className="modal-backdrop"><form role="dialog" aria-label="司机约束" className="modal" onSubmit={save}>
       <h2>{editing.name}</h2><p>{editing.person_key} · 第 {editing.trip_seq} 趟 · 车牌 {editing.plate||"—"} · 电话 {editing.phone||"—"}</p>
-      <label>速度（km/h）<input name="speed_kmh" type="number" min="1" max="150" defaultValue={editing.speed_kmh ?? 40}/></label>
+      <label>速度（km/h，留空按基准 40）<input name="speed_kmh" type="number" min="1" max="150" step="any" placeholder="40" value={speedKmh} onChange={event=>setSpeedKmh(event.target.value)}/></label>
+      <label>速度倍率（%，100=正常，留空同 100）<input name="speed_factor_pct" type="number" min="10" max="190" step="any" placeholder="100" value={speedPct} onChange={event=>setSpeedPct(event.target.value)}/></label>
+      {speedKmh.trim()!=='' && speedPct.trim()!=='' && Number(speedPct)!==100 && <p className="danger">同时设置了绝对速度与倍率：求解按绝对速度（km/h）优先，倍率不生效。</p>}
       <label>终点地址<input name="end_address" defaultValue={editing.end_address ?? ''}/></label>
       <label>终点纬度<input name="end_lat" type="number" step="any" defaultValue={editing.end_lat ?? ''}/></label>
       <label>终点经度<input name="end_lng" type="number" step="any" defaultValue={editing.end_lng ?? ''}/></label>

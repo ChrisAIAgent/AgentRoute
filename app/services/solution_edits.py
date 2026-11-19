@@ -60,13 +60,23 @@ def insert_steps(db, solution_id, plan):
         db.execute(Step.__table__.insert(), step_rows)
 
 
+def speed_sources(snapshot):
+    sources = {}
+    for d in snapshot['drivers']:
+        kmh, ratio = d.get('speed_kmh'), d.get('speed_factor')
+        effective = 'kmh' if kmh is not None else 'factor' if ratio not in (None, 1) else 'default'
+        sources[str(d['id'])] = {'speed_kmh': kmh, 'speed_factor': ratio, 'effective': effective}
+    return sources
+
+
 def persist(db, snapshot, options, plan, number, status, identity):
     placeholders={d['id'] for d in snapshot['drivers']
                   if d.get('is_placeholder') and not retired_placeholder_name(d.get('name'))}
     if any(d['id'] in placeholders and d['number_of_stops'] for d in plan['drivers']):
         raise AppError(422, 'E_VALIDATION', '占位司机不能分配停点')
     row = Solution(id=identity, project_id=snapshot['project']['id'], version_no=number, status=status, solver='ortools',
-                   options=json.dumps({**options, '_snapshot':snapshot, '_timeline':plan['timeline'], '_warnings':plan['warnings']}),
+                   options=json.dumps({**options, '_snapshot':snapshot, '_timeline':plan['timeline'], '_warnings':plan['warnings'],
+                                       '_speed_sources':speed_sources(snapshot)}),
                    metrics=json.dumps(plan['metrics']), unserved=json.dumps(plan['unserved']), fingerprint=plan['fingerprint'])
     db.add(row)
     db.flush()

@@ -13,7 +13,8 @@ def settings_for(project):
 
 def needs_extended(snapshot, options):
     return bool(options.get('driver_ids') or options.get('ignore_capacity') or options.get('relax_shift')
-                or settings_for(snapshot['project']) or any(d.get('is_placeholder') or d.get('locked') or d.get('speed_kmh') or d.get('end_address')
+                or settings_for(snapshot['project']) or any(d.get('is_placeholder') or d.get('locked') or d.get('speed_kmh')
+                or (d.get('speed_factor') or 1) != 1 or d.get('end_address')
                 or d.get('breaks') not in (None, '[]', []) for d in snapshot['drivers']))
 
 

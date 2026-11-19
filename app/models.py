@@ -51,6 +51,8 @@ class Driver(Base):
     locked = Column(Integer, nullable=False, default=0)
     breaks = Column(Text, nullable=False, default='[]')
     speed_kmh = Column(Float)
+    # Routific legacy Driving Speed: NULL = 100% = Normal. Never derived from speed_kmh (docs/16 §5).
+    speed_factor = Column(Float)
     end_address = Column(Text)
     end_lat = Column(Float)
     end_lng = Column(Float)

@@ -119,6 +119,7 @@ class DriverPatch(StrictModel):
     locked: bool | None = None
     breaks: list[Break] | None = None
     speed_kmh: float | None = Field(default=None, gt=0, le=150)
+    speed_factor: float | None = Field(default=None, ge=0.1, le=1.9)
     end_address: str | None = None
     end_lat: float | None = Field(default=None, ge=-90, le=90)
     end_lng: float | None = Field(default=None, ge=-180, le=180)

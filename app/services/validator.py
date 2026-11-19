@@ -76,11 +76,19 @@ def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), plac
                     row[field] = integer(value)
                 elif field in ("lat", "start_lat", "lng", "start_lng", "end_lat", "end_lng"):
                     row[field] = coordinate(value, 90 if field.endswith("lat") else 180)
-                elif field in ('speed_kmh', 'driving_speed_ratio'):
-                    speed = float(value) * (40 if field == 'driving_speed_ratio' else 1)
+                elif field == 'speed_kmh':
+                    speed = float(value)
                     if not math.isfinite(speed) or not 0 < speed <= 150:
-                        raise ValueError('速度应在 0–150km/h；Driving Speed 按 40km/h 的倍率解释')
+                        raise ValueError('速度应在 0–150km/h')
                     row['speed_kmh'] = speed
+                elif field == 'driving_speed_ratio':
+                    raw_speed = text(value)
+                    percent = raw_speed.endswith('%')
+                    number = float(raw_speed[:-1] if percent else raw_speed)
+                    factor = number / 100 if percent else number
+                    if not math.isfinite(factor) or not 0.1 <= factor <= 1.9:
+                        raise ValueError('Driving Speed 应为 0.1–1.9 的倍率（100%=1）或 10%–190%')
+                    row['speed_factor'] = factor
                 elif field == "types":
                     row[field] = ", ".join(part.strip() for part in text(value).split(",") if part.strip())
                 else:
@@ -112,6 +120,8 @@ def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), plac
                     row['breaks'] = json.dumps([{'start':begin, 'end':end}])
             if row.get('end_address') and row['end_address'] != row.get('start_address') and row.get('end_lat') is None:
                 issue('warning', 'end_address', '终点不同于起点，请在司机编辑中补终点坐标后求解')
+            if row.get('speed_kmh') is not None and row.get('speed_factor') not in (None, 1):
+                issue('warning', 'driving_speed_ratio', '同时设置了绝对速度与 Driving Speed 倍率：求解按绝对速度（km/h）优先，倍率不生效')
             name = row.get("name", "")
             row["person_key"] = name
             row["is_placeholder"] = int(bool(placeholder_pattern and re.search(placeholder_pattern, name)
