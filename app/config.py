@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# ADR-025: offline/geometric fallback calibration only; matrix_mode=road measures via OSRM /table.
 DEFAULT_ROAD_FACTOR = 1.50
 # ADR-008 time estimation is independent of the reported distance calibration.
 TRAVEL_TIME_FACTOR = 1.30
