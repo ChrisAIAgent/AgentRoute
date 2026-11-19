@@ -205,6 +205,8 @@ progress { accent-color: var(--c-primary); }
 .map-depot { color:#333; }
 .unassigned-marker { background:white!important; color:#666; border-color:#888; }
 .map-selected span { outline:2px solid #222; transform:scale(1.25); }
+/* 600+ DOM pins: cache the marker pane as one composited layer so panning translates a raster instead of repainting every pin shadow per frame. */
+.leaflet-marker-pane { will-change: transform; }
 .settings-form { max-width:1000px; }
 .settings-form fieldset { margin-bottom:16px; display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; padding:16px; background:white; border:1px solid var(--c-border); }
 .settings-form label { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; }
