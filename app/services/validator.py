@@ -124,6 +124,8 @@ def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), plac
                 issue('warning', 'driving_speed_ratio', '同时设置了绝对速度与 Driving Speed 倍率：求解按绝对速度（km/h）优先，倍率不生效')
             name = row.get("name", "")
             row["person_key"] = name
+            if row.get('shift_start') == 660 and row.get('shift_end') == 1439:
+                issue('info', 'shift_end', '检测到默认占位班次 11:00–23:59（约 13 小时）；若实际工时较短，建议修正以避免高估运力')
             row["is_placeholder"] = int(bool(placeholder_pattern and re.search(placeholder_pattern, name)
                                              and not retired_placeholder_name(name)))
             if row["is_placeholder"]:

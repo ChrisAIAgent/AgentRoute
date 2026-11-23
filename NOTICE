@@ -1,0 +1,68 @@
+ChrisDispatch
+Copyright (c) 2026 ChrisDispatch
+
+This product includes third-party software. The following components are
+distributed under their respective licenses. Full license texts are available
+in each package's distribution.
+
+-------------------------------------------------------------------------------
+Python dependencies
+-------------------------------------------------------------------------------
+
+FastAPI                       MIT License
+uvicorn                       BSD 3-Clause License
+SQLAlchemy                    MIT License
+Alembic                       MIT License
+openpyxl                      MIT License
+python-multipart              Apache License 2.0
+pytest                        MIT License
+httpx                         BSD 3-Clause License
+tzdata                        Apache License 2.0
+
+Google OR-Tools 9.15          Apache License 2.0
+  Copyright (c) Google LLC
+  https://github.com/google/or-tools
+  Includes protocol buffers and Abseil (Apache License 2.0).
+
+-------------------------------------------------------------------------------
+Frontend dependencies
+-------------------------------------------------------------------------------
+
+React 18                      MIT License
+React DOM 18                  MIT License
+Leaflet 1.9                   BSD 2-Clause License
+dnd-kit (@dnd-kit/core,
+         @dnd-kit/utilities)  MIT License
+lucide-react                  ISC License
+TypeScript                    Apache License 2.0
+Vite                          MIT License
+Vitest                        MIT License
+
+-------------------------------------------------------------------------------
+Runtime services
+-------------------------------------------------------------------------------
+
+OSRM (Open Source Routing Machine)   BSD 2-Clause License
+  Used as an optional routing backend. Distributed as a separate service
+  container; not linked into this codebase.
+
+OpenStreetMap data                   Open Database License (ODbL) 1.0
+  Map data used by OSRM. Any redistribution of derived databases must comply
+  with ODbL attribution and share-alike terms.
+
+Caddy                                Apache License 2.0
+  Optional reverse proxy in the deployment compose file.
+
+-------------------------------------------------------------------------------
+Notes
+-------------------------------------------------------------------------------
+
+1. This NOTICE file is provided for attribution purposes. It does not modify
+   the terms of the MIT license under which ChrisDispatch itself is released.
+
+2. No third-party source code has been copied into this repository. All
+   third-party components are consumed as installed dependencies or as
+   separate services.
+
+3. Business data, customer addresses, order records and driver rosters are
+   NOT part of this repository and are NOT covered by the project license.

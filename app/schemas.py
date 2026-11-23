@@ -4,7 +4,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import re
 
-from app.config import DEFAULT_PLACEHOLDER_PATTERN, DEFAULT_ROAD_FACTOR
+from app.config import DEFAULT_MATRIX_MODE, DEFAULT_PLACEHOLDER_PATTERN, DEFAULT_ROAD_FACTOR
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -120,6 +120,7 @@ class Break(StrictModel):
 
 
 class DriverPatch(StrictModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
     locked: bool | None = None
     breaks: list[Break] | None = None
     speed_kmh: float | None = Field(default=None, gt=0, le=150)
@@ -154,7 +155,13 @@ class ProjectSettings(StrictModel):
     tile_url: str = ''
     tile_attribution: str = ''
     road_factor: float = Field(default=DEFAULT_ROAD_FACTOR, ge=1, le=4)
-    matrix_mode: Literal['geometric', 'road'] = 'geometric'
+    matrix_mode: Literal['geometric', 'road'] = DEFAULT_MATRIX_MODE
+
+    @field_validator('matrix_mode')
+    @classmethod
+    def use_road_matrix(cls, value):
+        # Accept legacy settings payloads and normalize them to the current policy.
+        return DEFAULT_MATRIX_MODE
     placeholder_driver_pattern: str = Field(default=DEFAULT_PLACEHOLDER_PATTERN, max_length=200)
     export_prefix: str = 'Routific'
     include_custom_columns: bool = True

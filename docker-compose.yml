@@ -1,0 +1,52 @@
+# ChrisDispatch single-tenant stack for a 2C2G Ubuntu VPS.
+# Public surface = Caddy only (80/443, basic auth + TLS). app and osrm stay on the internal network.
+# OSRM uses the PRE-BUILT MLD index uploaded to ./data/osrm — never preprocess on 2G (it OOMs).
+services:
+  app:
+    build: .
+    image: chrisdispatch-app:latest
+    environment:
+      CHRISDISPATCH_DATABASE_URL: sqlite:////app/data/app.db
+      CHRISDISPATCH_OSRM_URL: http://osrm:5000
+    volumes:
+      - ./data:/app/data
+    expose:
+      - "8080"
+    depends_on:
+      - osrm
+    restart: unless-stopped
+    # main ~150 MiB + up to 2 solver subprocesses ~600 MiB (docs/06 ADR). 2G swap buffers peaks.
+    mem_limit: 900m
+
+  osrm:
+    image: osrm/osrm-backend:latest
+    command: osrm-routed --algorithm mld --max-table-size 100 /data/quebec.osrm
+    volumes:
+      - ./data/osrm:/data:ro
+    expose:
+      - "5000"
+    restart: unless-stopped
+    # Measured RSS ~710 MiB stable under /table 100 + /route full (mmap index, reclaimable).
+    mem_limit: 1g
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/certs:/etc/caddy/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      AUTH_USER: ${AUTH_USER}
+      AUTH_HASH: ${AUTH_HASH}
+      DOMAIN: ${DOMAIN:-:443}
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

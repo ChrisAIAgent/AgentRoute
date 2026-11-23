@@ -56,24 +56,7 @@ class ImportStore:
 
     def _parse(self, job, filename, content, mapping, existing):
         try:
-            if filename.lower().endswith(".xlsx"):
-                workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
-                try:
-                    raw = self._read_rows(job, workbook.active.values)
-                finally:
-                    workbook.close()
-            else:
-                decoded = None
-                for encoding in ("utf-8-sig", "gbk"):
-                    try:
-                        decoded = content.decode(encoding)
-                        job["encoding"] = encoding
-                        break
-                    except UnicodeDecodeError:
-                        pass
-                if decoded is None:
-                    raise ValueError("无法识别 CSV 编码，请另存为 UTF-8 或 GBK")
-                raw = self._read_rows(job, csv.reader(io.StringIO(decoded, newline="")))
+            raw = self.read_file(job, filename, content)
             targets = ALIASES[job["kind"]]
             if job['kind']=='visits' and job['defaults']:
                 for field,key in [('duration_min','default_duration_min'),('load','default_load')]:
@@ -102,7 +85,30 @@ class ImportStore:
         except Exception as exc:
             job.update(state="failed", error=f"文件解析失败：{exc}；请检查格式后重新上传")
 
-    def _read_rows(self, job, values):
+    @staticmethod
+    def read_file(job, filename, content):
+        if filename.lower().endswith(".xlsx"):
+            workbook = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+            try:
+                raw = ImportStore._read_rows(job, workbook.active.values)
+            finally:
+                workbook.close()
+        else:
+            decoded = None
+            for encoding in ("utf-8-sig", "gbk"):
+                try:
+                    decoded = content.decode(encoding)
+                    job["encoding"] = encoding
+                    break
+                except UnicodeDecodeError:
+                    pass
+            if decoded is None:
+                raise ValueError("无法识别 CSV 编码，请另存为 UTF-8 或 GBK")
+            raw = ImportStore._read_rows(job, csv.reader(io.StringIO(decoded, newline="")))
+        return raw
+
+    @staticmethod
+    def _read_rows(job, values):
         values = iter(values)
         columns = [text(x) for x in next(values)]
         if not any(columns) or len({x for x in columns if x}) != len([x for x in columns if x]):

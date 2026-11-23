@@ -10,7 +10,12 @@ from regression_exports import from_baseline,compare
 
 GOLDEN = Path(__file__).parent/'fixtures/golden'
 
+# 契约基线含真实配送数据，不随仓库分发（.gitignore）。缺失时跳过，避免新克隆环境误报。
+requires_golden = pytest.mark.skipif(
+    not list(GOLDEN.glob('Routific solution*.csv')), reason='本地契约基线缺失，跳过回放')
 
+
+@requires_golden
 def test_columns_encoding_and_business_fields():
     for path in GOLDEN.glob('Routific solution*.csv'):
         project,plan,_,_ = from_baseline(path)

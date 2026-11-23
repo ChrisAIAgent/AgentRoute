@@ -7,8 +7,72 @@ from app.errors import AppError
 from app.schemas import ImportCommit
 from app.services import importer
 from app.services.projects import get_project
+from app.api.events import publish_project
+from app.services.validator import coordinate, integer, text
 
 router = APIRouter(prefix="/api/projects/{pid}/imports")
+lab_router = APIRouter(prefix="/api/lab/planning")
+
+
+def read_planning_sheet(file, kind, fields):
+    filename = file.filename or ""
+    if not filename.lower().endswith((".xlsx", ".csv")):
+        raise AppError(422, "E_VALIDATION", "请选择 XLSX 或 CSV 文件")
+    content = file.file.read(20 * 1024 * 1024 + 1)
+    if len(content) > 20 * 1024 * 1024:
+        raise AppError(413, "FILE_TOO_LARGE", "文件超过 20 MB")
+    metadata = {}
+    try:
+        rows = importer.ImportStore.read_file(metadata, filename, content)
+    except Exception as exc:
+        raise AppError(422, "E_VALIDATION", "无法读取表格，请检查文件格式和表头") from exc
+
+    headers = {column.casefold(): column for column in metadata["columns"]}
+    aliases = importer.ALIASES[kind]
+    columns = {field: next((headers[name.casefold()] for name in aliases[field]
+                            if name.casefold() in headers), None)
+               for field in fields}
+    return rows, columns
+
+
+@lab_router.post("/preview-drivers")
+def preview_planning_drivers(file: UploadFile = File(...)):
+    rows, columns = read_planning_sheet(file, "drivers", ("name", "plate"))
+    if columns["name"] is None:
+        raise AppError(422, "E_VALIDATION", "司机表需要司机名列")
+    drivers = {}
+    for _, row in rows:
+        name = text(row.get(columns["name"]))
+        plate = text(row.get(columns["plate"]))
+        if name:
+            drivers[(name.casefold(), plate.casefold())] = dict(name=name, plate=plate)
+    if not drivers:
+        raise AppError(422, "E_VALIDATION", "表格没有可用的司机姓名")
+    return {"drivers": list(drivers.values())}
+
+
+@lab_router.post("/preview-stops")
+def preview_planning_stops(file: UploadFile = File(...)):
+    rows, columns = read_planning_sheet(file, "visits", ("lat", "lng", "load", "name"))
+    if not columns["lat"] or not columns["lng"]:
+        raise AppError(422, "E_VALIDATION", "停点表需要纬度和经度列")
+
+    stops = []
+    missing_coordinates = missing_load = 0
+    for line, row in rows:
+        try:
+            lat = coordinate(row.get(columns["lat"]), 90)
+            lng = coordinate(row.get(columns["lng"]), 180)
+        except (TypeError, ValueError):
+            missing_coordinates += 1
+            continue
+        try:
+            load = integer(row.get(columns["load"]))
+        except (TypeError, ValueError):
+            load = None
+            missing_load += 1
+        stops.append(dict(id=line, lat=lat, lng=lng, name=text(row.get(columns["name"])), load=load))
+    return dict(stops=stops, missing_coordinates=missing_coordinates, missing_load=missing_load)
 
 @router.post("/preview", status_code=202)
 async def preview(pid: int, request: Request, kind: str = Form(...), file: UploadFile = File(...),
@@ -34,6 +98,8 @@ def status(pid: int, key: str, request: Request, db=Depends(get_db)):
 @router.post("/commit")
 def commit(pid: int, data: ImportCommit, request: Request, if_match: str | None = Header(None),
            idempotency_key: str | None = Header(None), db=Depends(get_db)):
-    return request.app.state.idempotency.execute(idempotency_key,f'{pid}:imports/commit',
+    result = request.app.state.idempotency.execute(idempotency_key,f'{pid}:imports/commit',
         {'body':data.model_dump(mode='json'),'if_match':if_match},200,
         lambda: importer.commit(db, request.app.state.imports, pid, data.import_id, if_match))
+    publish_project(request, pid)
+    return result

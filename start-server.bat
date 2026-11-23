@@ -18,11 +18,14 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 
-if not exist "web\dist\index.html" (
-  echo [WARN] web\dist is missing - the UI returns 503 until you build it:
-  echo   cd web ^&^& npm ci ^&^& npm run build
-  echo.
-)
+rem Ensure web\dist is fresh: rebuild only if missing or stale vs source.
+rem Best-effort (needs npm); never hard-fails the launch. See scripts\ensure_web_build.py.
+.venv\Scripts\python.exe scripts\ensure_web_build.py
+
+rem Start the prepared local container, or use the supplied OSRM service URL.
+if not defined CHRISDISPATCH_OSRM_URL set "CHRISDISPATCH_OSRM_URL=http://127.0.0.1:5000"
+.venv\Scripts\python.exe scripts\start_osrm.py
+if errorlevel 1 echo [WARN] Starting ChrisDispatch with geometric fallback available.
 
 rem Pick an idle port, avoiding common/major ports (scripts\free_port.py).
 set "PORT="

@@ -19,8 +19,11 @@ def change(db, did, status, header):
     driver = db.get(Driver, did)
     if driver is None or driver.archived:
         raise AppError(404, 'E_NOT_FOUND', '司机不存在')
-    claim_version(db, driver.project_id, header)
+    pid = driver.project_id
+    claim_version(db, pid, header)
     driver.dispatch_status = status
     driver.dispatch_updated_at = timestamp()
     db.commit()
-    return read(db, driver.project_id)
+    result = read(db, pid)
+    result['project_id'] = pid
+    return result

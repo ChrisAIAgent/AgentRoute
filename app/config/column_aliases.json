@@ -2,7 +2,7 @@
   "drivers": {
     "name": ["Driver Name", "司机名称", "司机名"],
     "phone": ["Phone", "电话"],
-    "plate": ["Plate", "车牌"],
+    "plate": ["Plate", "车牌", "车牌号"],
     "capacity": ["Capacity", "容量"],
     "types": ["Types", "类型"],
     "shift_start": ["Shift Start", "班次开始"],

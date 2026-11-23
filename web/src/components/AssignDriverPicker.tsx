@@ -2,6 +2,7 @@ import {useEffect, useId, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {ChevronDown} from 'lucide-react';
 import type {PlannedDriver} from '../types';
+import {driverColorClass} from '../lib/driverColors';
 
 interface Props {
   drivers: PlannedDriver[];
@@ -69,7 +70,7 @@ export default function AssignDriverPicker({drivers, value, onChange}: Props) {
         event.preventDefault();
         show(selected ? undefined : event.key === 'ArrowDown' ? 'first' : 'last');
       }}>
-      {selected && <span className={`driver-dot driver-${selectedIndex % 12 + 1}`} aria-hidden="true"/>}
+      {selected && <span className={`driver-dot ${driverColorClass(selectedIndex)}`} aria-hidden="true"/>}
       <span className="assign-driver-name">{selected?.name ?? '选择司机'}</span>
       <ChevronDown size={13} aria-hidden="true"/>
     </button>
@@ -97,7 +98,7 @@ export default function AssignDriverPicker({drivers, value, onChange}: Props) {
         {drivers.map((driver, index) => <div key={driver.id} id={`${id}-${driver.id}`} role="option"
           aria-selected={index === selectedIndex} aria-label={`${driver.name}，已分配货量 ${driver.total_load}`}
           data-active={index === active} data-driver-id={driver.id}
-          className={`assign-driver-option driver-${index % 12 + 1}`}
+          className={`assign-driver-option ${driverColorClass(index)}`}
           onMouseDown={event => event.preventDefault()} onClick={() => choose(index)}>
           <span className="driver-dot" aria-hidden="true"/>
           <span className="assign-driver-name">{driver.name}</span>

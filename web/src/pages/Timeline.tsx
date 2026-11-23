@@ -2,11 +2,11 @@ import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'reac
 import {DndContext,DragOverlay,PointerSensor,KeyboardSensor,useSensor,useSensors,pointerWithin,rectIntersection,MeasuringStrategy} from '@dnd-kit/core';
 import type {CollisionDetection,DragEndEvent,DragMoveEvent} from '@dnd-kit/core';
 import {api,ApiError,listAll} from '../api';
-import type {Job,Project,Solution,PlanWarning,RoadRoute} from '../types';
+import type {Job,Project,Solution,PlanWarning,RoadRoute,RoadRoutes} from '../types';
 import Gantt from '../components/Gantt';
 import type {RouteAction} from '../components/Gantt';
 import {reverseMoves} from '../lib/routeOps';
-import TimelineToolbar from '../components/TimelineToolbar';
+import TimelineToolbar, {PlanHistory} from '../components/TimelineToolbar';
 import DispatchMatrix from '../components/DispatchMatrix';
 import {hhmm,duration} from '../lib/time';
 import {dragGroup,resolveLanding,landingLabel,shiftRange} from '../lib/drag';
@@ -66,9 +66,9 @@ function warningText(w:PlanWarning):string{
 }
 
 export default function Timeline({project,changed,inputKey,onError,onExport,manage,manageTitle='',onBack}:{project:Project;changed:()=>Promise<void>;inputKey:number;onError:(e:unknown)=>void;onExport:()=>void;manage?:ReactNode;manageTitle?:string;onBack?:()=>void}){
-  const plan=useSolution(project,onError),{solution}=plan;
   const settings=JSON.parse(project.settings||'{}');
   const scene=useMemo(()=>readScene(project.id),[project.id]);
+  const [hoveredStop,setHoveredStop]=useState<number|null>(null);
   const mapRef=useRef<MapHandle>(null),ganttRef=useRef<GanttHandle>(null);
   const [jobId,setJobId]=useState<string|null>(()=>localStorage.getItem(`solve-${project.id}`)),[job,setJob]=useState<Job|null>(null);
   const [renderingSolutionId, setRenderingSolutionId] = useState<number | null>(null);
@@ -83,9 +83,13 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   const [group,setGroup]=useState<number[]>([]);
   const anchor=useRef<number|null>(null);
   const [detailId,setDetailId]=useState<number|null>(()=>scene.detailId),[editing,setEditing]=useState(false);
+  const plan=useSolution(project,onError,activeId!=null||editing||drawing||starting||!!jobId);
+  const {solution}=plan;
   const [localTargets,setLocalTargets]=useState<Set<number>|null>(null);
   const [roadDriver,setRoadDriver]=useState<number|null>(null),[roadData,setRoadData]=useState<RoadRoute|null>(null);
   const [roadLoading,setRoadLoading]=useState(false),[roadError,setRoadError]=useState('');
+  const [roadOverlay,setRoadOverlay]=useState<RoadRoute[]|null>(null);
+  const [showRoads,setShowRoads]=useState(true);
   const highlightTimer=useRef<ReturnType<typeof setTimeout>>();
   const animation=useRef({frame:0,last:0,gaps:[] as number[]});
   useEffect(()=>()=>cancelAnimationFrame(animation.current.frame),[]);
@@ -166,6 +170,10 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     void plan.reload().catch(onError);
   },[inputKey,plan.reload,onError]);
   const locateStop=useCallback((id:number)=>{mapRef.current?.locateStop(id);ganttRef.current?.scrollToVisit(id);},[]);
+  const openMapStop=useCallback((id:number)=>{
+    openStop(id);
+    ganttRef.current?.scrollToVisit(id);
+  },[openStop]);
   const locateRoute=useCallback((driverId:number)=>{mapRef.current?.locateRoute(driverId);ganttRef.current?.scrollToDriver(driverId);},[]);
   const [swapFor,setSwapFor]=useState<number|null>(null);
   const swapRoutes=useCallback(async(a:number,b:number)=>{
@@ -192,6 +200,16 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
       .catch(e=>{if(active){setRoadData(null);setRoadLoading(false);setRoadError(e instanceof Error?e.message:String(e));}});
     return ()=>{active=false;};
   },[solution?.id,roadDriver]);
+  // Default map overlay: every driver's road geometry for the current version, fetched once and
+  // cached in state so toggling the overlay or isolating a driver never re-requests OSRM.
+  useEffect(()=>{
+    if(!solution){setRoadOverlay(null);return;}
+    let active=true;
+    api<RoadRoutes>(`/solutions/${solution.id}/road-routes`)
+      .then(data=>{if(active)setRoadOverlay(data.drivers);})
+      .catch(()=>{if(active)setRoadOverlay(null);});
+    return ()=>{active=false;};
+  },[solution?.id]);
   // The lasso needs the whole map: a stop card covering its right third would swallow vertices.
   const changeDrawing=useCallback((value:boolean)=>{if(value){setDetailId(null);setDrawerOpen(false);}setDrawing(value);},[]);
   const owners=new Map(solution?.drivers.flatMap(d=>d.steps.flatMap(s=>s.visit?[[s.visit.id,{driver:d,step:s}] as const]:[])));
@@ -270,9 +288,43 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     void poll();
     return () => { active = false; clearTimeout(timer); };
   }, [jobId, key, plan.accept]);
+  const visibleStops = '.gantt-block[data-visit-id],.rail-chip[data-visit-id]';
+  function captureStopPositions() {
+    return new Map(Array.from(document.querySelectorAll<HTMLElement>(visibleStops), el => [
+      el.dataset.visitId,
+      {rect: el.getBoundingClientRect(), label: el.textContent, onRail: el.classList.contains('rail-chip')},
+    ] as const));
+  }
+  function animateStopMovement(before: ReturnType<typeof captureStopPositions>, dragged?: number[]) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    for (const el of document.querySelectorAll<HTMLElement>(visibleStops)) {
+      const previous = before.get(el.dataset.visitId);
+      const next = el.getBoundingClientRect();
+      const dx = previous ? previous.rect.left - next.left : 0;
+      const dy = previous ? previous.rect.top - next.top : 0;
+      const switchedRail = previous && previous.onRail !== el.classList.contains('rail-chip');
+      const moved = Math.abs(dx) + Math.abs(dy) > 1;
+      if (moved && !switchedRail) {
+        el.animate([{translate: `${dx}px ${dy}px`}, {translate: '0 0'}], {duration: 440, easing: 'ease-out'});
+      }
+      const changed = !previous || switchedRail || moved || previous.label !== el.textContent
+        || Math.abs(previous.rect.width - next.width) > 1;
+      if (dragged ? dragged.includes(Number(el.dataset.visitId)) : changed) {
+        el.animate([{outline:'3px solid #176ad8',outlineOffset:'1px'},{outline:'0px solid transparent',outlineOffset:'0px'}],{duration:650});
+      }
+    }
+  }
+  function navigateHistory(action: 'undo' | 'redo' | 'revert-to-solved') {
+    if (action === 'revert-to-solved' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      void plan.write(action);
+      return;
+    }
+    const before = captureStopPositions();
+    void plan.write(action, undefined, false, () => requestAnimationFrame(() => animateStopMovement(before)));
+  }
   useEffect(()=>{
     const keyboard=(e:KeyboardEvent)=>{if((e.target as HTMLElement).closest('input,textarea,select')||busy||activeId!=null||!solution)return;
-      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();const action=e.shiftKey?'redo':'undo';if(action==='undo'?solution.can_undo:solution.can_redo)void plan.write(action);}
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();const action=e.shiftKey?'redo':'undo';if(action==='undo'?solution.can_undo:solution.can_redo)navigateHistory(action);}
     };
     window.addEventListener('keydown',keyboard);return()=>window.removeEventListener('keydown',keyboard);
   },[solution,busy,activeId,plan.write]);
@@ -327,42 +379,84 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   </section>;
   // dnd-kit's default 20% band covers the last fully visible driver row, so resting on it scrolls
   // the row out from under the pointer and the drop lands on nothing.
+  const update = plan.externalUpdate;
+  const changedStops = useMemo(()=>{
+    if(!update)return [];
+    const previous = new Map(update.before?.drivers.flatMap(d=>d.steps.map(s=>[s.visit_id,`${d.id}:${s.stop_number}:${s.start_min}`] as const)));
+    return update.after.drivers.flatMap(d=>d.steps.filter(s=>s.visit_id!=null &&
+      previous.get(s.visit_id)!==`${d.id}:${s.stop_number}:${s.start_min}`).map(s=>s.visit_id!));
+  },[update]);
+  useEffect(()=>{
+    if(!update || update.after.id!==solution?.id || !changedStops.length ||
+       window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const ids=new Set(changedStops.map(String));
+    const seen=new WeakSet<HTMLElement>();
+    const animations: Animation[]=[];
+    const root=document.querySelector('.map-split');
+    if(!root)return;
+    const highlight=()=>{
+      for(const el of root.querySelectorAll<HTMLElement>('.gantt-block[data-visit-id],.dispatch-marker[data-visit-id]')){
+        if(!ids.has(el.dataset.visitId??'') || seen.has(el))continue;
+        seen.add(el);
+        const target=el.querySelector('.map-stop')??el;
+        animations.push(target.animate([
+          {outline:'3px solid #137cb4',outlineOffset:'3px',filter:'drop-shadow(0 0 5px #1388ef)'},
+          {outline:'2px solid #137cb4',outlineOffset:'6px',offset:.65},
+          {outline:'0px solid transparent',outlineOffset:'8px',filter:'none'},
+        ],{duration:2400,easing:'ease-out'}));
+      }
+    };
+    highlight();
+    const observer=new MutationObserver(highlight);
+    observer.observe(root,{childList:true,subtree:true});
+    const timer=window.setTimeout(()=>observer.disconnect(),1400);
+    return ()=>{window.clearTimeout(timer);observer.disconnect();animations.forEach(animation=>animation.cancel());};
+  },[update,solution?.id,changedStops]);
+  const agent = plan.agentActivity;
+  const saved = solution?.drivers.reduce((n,d)=>n+d.steps.filter(s=>s.visit_id!=null).length,0) ?? 0;
+  const total = saved + (solution?.unserved.length??0);
+  const agentPhases = {preparing:'准备分单',assigning:'分配停点',optimizing:'调整单车路线',completed:'已完成，可接手',paused:'已暂停'};
+  const running = agent && ['preparing','assigning','optimizing'].includes(agent.phase);
+  const activityTitle = agent
+    ? [`Agent ${agentPhases[agent.phase]}`,agent.driver,agent.batches ? `第 ${agent.batch}/${agent.batches} 批` : ''].filter(Boolean).join(' · ')
+    : '外部方案已同步';
+  const activity = (agent || update) && <div className={`agent-activity${running?' is-running':''}`} title={[activityTitle,agent?.note].filter(Boolean).join(' · ')} role="status" aria-live="polite">
+    <div key={`${solution?.id}:${activityTitle}`} className="agent-activity-message">
+      <span className="agent-activity-dot" aria-hidden="true"/>
+      <span>{activityTitle}</span>
+    </div>
+    <small>{saved}/{total} 站 · v{solution?.version_no??'—'}{update?.after.id===solution?.id && changedStops.length>0 ? ` · 已更新 ${changedStops.length} 站` : ''}</small>
+    <progress value={saved} max={Math.max(total,1)} aria-label="已分配停点"/>
+  </div>;
+  const history = <PlanHistory activity={activity} canUndo={solution?.can_undo} canRedo={solution?.can_redo}
+    canRevert={solution?.can_revert} busy={busy} act={navigateHistory}/>;
   return <DndContext sensors={sensors} collisionDetection={collision} measuring={measuring} autoScroll={{threshold:{x:0.05,y:0.06}}}
     onDragStart={e=>{gapCache.current.clear();startFrames();const id=Number(e.active.data.current?.visitId);setActiveId(id);setGroup(solution?dragGroup(solution,selected,id):[id]);setLanding(null);}}
     onDragMove={e=>{const m=candidate(e);setLanding(old=>JSON.stringify(old)===JSON.stringify(m)?old:m);}}
     onDragOver={e=>{if(e.over){const m=candidate(e as DragMoveEvent);setLanding(m);}else setLanding(null);}}
     onDragCancel={()=>{stopFrames();clear();}} onDragEnd={async e=>{stopFrames();const released=performance.now();
-      const before=new Map(Array.from(document.querySelectorAll<HTMLElement>('.gantt-block[data-visit-id]'),el=>[el.dataset.visitId,el.getBoundingClientRect()]));
+      const before = captureStopPositions();
       let m=candidate(e);
       const optimize=m?.mode==='optimize';
       if(m?.mode==='best'){
         try{m=atGap(m,(await bestGap(m)).gap);}catch(error){clear();if(error instanceof ApiError&&error.status===409){setError('方案已被其他窗口修改');await plan.reload();}else onError(error);return;}
       }
       console.debug('dispatch-target',JSON.stringify({over:e.over?.id??null,group:m?.group??[],moves:m?.moves??[],changed:m?.changed??false}));clear();if(solution&&m&&(m.changed||optimize))void plan.write('steps',m.moves,optimize,()=>requestAnimationFrame(()=>{
-      if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-      for(const el of document.querySelectorAll<HTMLElement>('.gantt-block[data-visit-id]')){
-        const prev=before.get(el.dataset.visitId);
-        if(!prev)continue;
-        const next=el.getBoundingClientRect(), dx=prev.left-next.left, dy=prev.top-next.top;
-        if(Math.abs(dx)+Math.abs(dy)>1)el.animate([{translate:`${dx}px ${dy}px`},{translate:'0 0'}],{duration:440,easing:'ease-out'});
-      }
-      for(const id of m.group){
-        const block=document.querySelector('.gantt-block[data-visit-id="'+id+'"],.rail-chip[data-visit-id="'+id+'"]');
-        block?.animate([{outline:'3px solid #176ad8',outlineOffset:'1px'},{outline:'0px solid transparent',outlineOffset:'0px'}],{duration:650});
-      }
+      animateStopMovement(before, m.group);
     }),solution).then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>console.debug('dispatch-drop',JSON.stringify({stable_ms:performance.now()-released})))));}}>
     <TimelineToolbar tabs={<div className="plan-tabs" role="tablist">{[['timeline','TIMELINE'],['dispatch','DISPATCH'],['matrix','矩阵（增强）']].map(([key,label])=><button role="tab" aria-selected={view===key} key={key} onClick={()=>setView(key)}>{label}</button>)}</div>}
-      onExport={onExport} expanded={expanded} setExpanded={setExpanded} canUndo={solution?.can_undo} canRedo={solution?.can_redo} canRevert={solution?.can_revert} busy={busy} act={action=>void plan.write(action)}
+      onExport={onExport} expanded={expanded} setExpanded={setExpanded}
       showDistance={showDistance} onShowDistance={setShowDistance}/>
     {(error||plan.error)&&<ViewState kind="error" hint="请检查当前方案，刷新后再试。">{plan.error||error}</ViewState>}
     {plan.busy&&<p role="status">正在保存方案…</p>}
     {renderingSolutionId!=null?<p role="status">方案渲染中…</p>:jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
     {solution?<>
-      {(view==='timeline'||manage)&&<MapSplit projectId={project.id} lasso={drawing} expanded={expanded}
+      {(view!=='timeline'||manage)&&history}
+      {(view==='timeline'||manage)&&<MapSplit projectId={project.id} lasso={drawing} expanded={expanded} history={manage?undefined:history}
         details={!manage&&detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onDelete={()=>{if(confirm('从项目删除停点 '+detailVisit.name+'？'))void deleteSelected([detailVisit.id]);}} onClose={closeStop} onEdit={()=>setEditing(true)} hidden={hiddenStops.has(detailVisit.id)} onToggleHidden={()=>toggleStop(detailVisit.id)} distanceKm={detailOwner?.step.distance_km} distanceUnit={settings.distance_unit} onLocate={()=>locateStop(detailVisit.id)} onLocateRoute={()=>detailOwner&&locateRoute(detailOwner.driver.id)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}
-        map={<MapPanel ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver} road={activeId==null&&roadDriver!=null?{driverId:roadDriver,data:roadData&&roadData.solution_id===solution.id&&roadData.driver_id===roadDriver?roadData:null,loading:roadLoading,error:roadError}:null} onRoadClose={()=>setRoadDriver(null)}/>}>
+        map={<MapPanel hovered={activeId==null&&!drawing?hoveredStop:null} onHover={setHoveredStop} ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openMapStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver} road={activeId==null&&roadDriver!=null?{driverId:roadDriver,data:roadData&&roadData.solution_id===solution.id&&roadData.driver_id===roadDriver?roadData:null,loading:roadLoading,error:roadError}:null} onRoadClose={()=>setRoadDriver(null)} overlayDrivers={activeId==null&&showRoads?roadOverlay:null} showRoads={showRoads} onShowRoadsChange={setShowRoads}/>}>
         <UnservedRail solution={solution} selected={selected} busy={busy} onSelect={openStop} onOpen={()=>setDrawerOpen(!drawerOpen)} drawerOpen={drawerOpen} group={group}/>
-        <Gantt ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={(id,shift,toggle)=>{openStop(id,shift,toggle);if(!shift&&!toggle)requestAnimationFrame(()=>mapRef.current?.locateStop(id));}} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} locks={locks} onToggleLock={toggleLock} savingLock={savingLock} onToggleDriver={toggleDriver} suspended={!!manage} insertion={previewKey?(preview?.key===previewKey?preview.location:null):landing?.mode==='optimize'?null:landing} group={group} onRouteAction={routeAction}/>
+        <Gantt hovered={activeId==null&&!drawing?hoveredStop:null} onHover={setHoveredStop} ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={(id,shift,toggle)=>{openStop(id,shift,toggle);if(!shift&&!toggle)requestAnimationFrame(()=>mapRef.current?.locateStop(id));}} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} locks={locks} onToggleLock={toggleLock} savingLock={savingLock} onToggleDriver={toggleDriver} suspended={!!manage} insertion={previewKey?(preview?.key===previewKey?preview.location:null):landing?.mode==='optimize'?null:landing} group={group} onRouteAction={routeAction}/>
         {drawerOpen&&<UnservedDrawer solution={solution} selected={selected} busy={busy} detail={item=>reasonDetail(item.detail,solution)} onSelect={openStop} onClose={()=>setDrawerOpen(false)} onForceAll={()=>void plan.write('force-schedule-all')} group={group}/>}
         {managePanel}
       </MapSplit>}

@@ -118,6 +118,7 @@ def test_null_pair_falls_back_per_cell_with_warning(monkeypatch):
     _fake_osrm(monkeypatch, points, null_pairs=((1, 2),))
     result = build_matrix(snapshot)
     assert result['source'] == 'osrm' and result['fallback_cells'] == 1
+    monkeypatch.setattr(matrix_service, 'OSRM_URL', '')
     geo = build_matrix(_snapshot(mode='geometric'))
     assert result['metres'][1][2] == geo['metres'][1][2]
     assert result['travel'][1][2] == geo['travel'][1][2]
@@ -144,7 +145,7 @@ def test_timeout_degrades_and_does_not_stick(monkeypatch):
     assert up['source'] == 'osrm' and up['degraded'] is None
 
 
-def test_cache_isolates_modes_and_hits_road(monkeypatch):
+def test_legacy_geometric_setting_uses_cached_road_matrix(monkeypatch):
     snapshot = _snapshot()
     points = [(v['lat'], v['lng']) for v in snapshot['visits']] + [(45.40021, -73.51757)]
     record = []
@@ -154,7 +155,7 @@ def test_cache_isolates_modes_and_hits_road(monkeypatch):
     again = build_matrix(snapshot)
     assert again is road and len(record) == calls
     geo = build_matrix(_snapshot(mode='geometric'))
-    assert geo['metres'] != road['metres']
+    assert geo is road and len(record) == calls
 
 
 def test_chunked_table_assembles_full_matrix(monkeypatch):
@@ -183,6 +184,7 @@ def test_invalid_coordinate_row_falls_back(monkeypatch):
     points = [(45.411, -73.518), (45.40021, -73.51757)]
     _fake_osrm(monkeypatch, points)
     result = build_matrix(snapshot)
+    monkeypatch.setattr(matrix_service, 'OSRM_URL', '')
     geo = build_matrix(_snapshot(visits=visits, mode='geometric'))
     assert result['fallback_cells'] == 4  # row+col of the invalid point, off-diagonal
     assert result['metres'][1] == geo['metres'][1]
@@ -293,8 +295,7 @@ def test_settings_roundtrip_and_solve_export_consistency(client, project, small_
         started = client.post(f'/api/projects/{pid}/solve', json={'options': {'time_limit_s': 1}})
         geo_job = _wait_job(client, started.json()['job_id'])
         geo_plan = client.get(f"/api/solutions/{geo_job.json()['result']['solution_id']}").json()
-        assert geo_plan['metrics']['distance_source'] == 'geometric'
-        assert geo_plan['metrics']['total_distance_km'] != plan['metrics']['total_distance_km']
+        assert geo_plan['metrics']['distance_source'] == 'osrm'
     finally:
         server.shutdown()
         server.server_close()

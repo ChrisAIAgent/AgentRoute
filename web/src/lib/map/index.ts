@@ -13,6 +13,7 @@ export interface StopMarker extends GeoPoint {
 export interface RouteLine {
   points: GeoPoint[];
   color: string;
+  driverId?: number;
 }
 
 export interface MapView {
@@ -21,6 +22,8 @@ export interface MapView {
 }
 
 export interface MapHooks {
+  onStopHover?: (id: number | null) => void;
+  onPolygon?: (points: GeoPoint[]) => void;
   onDrawingEnd?: () => void;
   onShape?: (vertices: number) => void;
   onView?: (view: MapView) => void;
@@ -54,6 +57,7 @@ export class MapAdapter {
   private routeRenderer = L.canvas();
   private routes: L.Polyline[] = [];
   private roadLine?: L.Polyline;
+  private overlayLines: L.Polyline[] = [];
   private stops: StopMarker[] = [];
   private resize?: ResizeObserver;
   private closed = false;
@@ -64,7 +68,10 @@ export class MapAdapter {
   private points: GeoPoint[] = [];
   private mode: 'replace' | 'union' | 'subtract' = 'replace';
   private enabled = false;
+  private drawingTool: 'polygon' | 'rectangle' | 'ellipse' = 'polygon';
   private pristine = true;
+  private restoreShape?: () => void;
+  private planningRegions?: L.LayerGroup;
   private cleanup?: () => void;
 
   constructor(private onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void, private tiles: {url?:string; attribution?:string} = {}, private onStopClick?: (id:number)=>void, private hooks: MapHooks = {}) {}
@@ -144,6 +151,7 @@ export class MapAdapter {
       this.closed = true;
       paint();
       handles();
+      this.hooks.onPolygon?.(this.points);
     };
     let editing: number | null = null;
     let initial: GeoPoint[] = [];
@@ -175,6 +183,7 @@ export class MapAdapter {
       event.stopImmediatePropagation();
       event.preventDefault();
     };
+    this.restoreShape=()=>{paint();handles();};
     let editFrame=0;
     const refreshEdit=()=>{
       editFrame=0;
@@ -182,6 +191,7 @@ export class MapAdapter {
       handles();
       const hits=selectPolygon(this.stops.filter(s=>!s.depot),this.points);
       this.onSelect([...mergeSelection(this.selectionAtDrawStart,hits,this.mode)],'replace');
+      this.hooks.onPolygon?.(this.points);
     };
     const editMove=(event:PointerEvent)=>{
       if(editing===null)return;
@@ -214,6 +224,13 @@ export class MapAdapter {
         if (origin && Math.hypot(p.x - origin.x, p.y - origin.y) > PAN_THRESHOLD) moved = true;
         return;
       }
+      if (this.drawingTool !== 'polygon' && this.points.length === 1) {
+        const first = this.map!.latLngToContainerPoint([this.points[0].lat, this.points[0].lng]);
+        const coordinates = shapePoints(first, p).map(v => [v.lat, v.lng] as L.LatLngTuple);
+        if (!this.drawing) this.drawing = L.polygon([], {pane:'lasso', color:'#245966', weight:3, fillOpacity:0.15, interactive:false, className:'lasso-shape'}).addTo(this.map!);
+        this.drawing.setLatLngs(coordinates);
+        return;
+      }
       if (this.points.length) paint(geoAt(p));
     };
     const up = (event: PointerEvent) => {
@@ -221,6 +238,18 @@ export class MapAdapter {
       pressing = false;
       const p = point(event);
       if (moved || (origin && Math.hypot(p.x - origin.x, p.y - origin.y) > PAN_THRESHOLD)) return;
+      if (this.drawingTool !== 'polygon') {
+        if (!this.points.length) {
+          this.points = [geoAt(p)];
+          paint();
+        } else {
+          const first = this.map!.latLngToContainerPoint([this.points[0].lat, this.points[0].lng]);
+          if (Math.abs(p.x-first.x) <= PAN_THRESHOLD || Math.abs(p.y-first.y) <= PAN_THRESHOLD) return;
+          this.points = shapePoints(first, p);
+          finish();
+        }
+        return;
+      }
       if (this.points.length >= 3) {
         const first = this.map!.latLngToContainerPoint([this.points[0].lat, this.points[0].lng]);
         if (Math.hypot(first.x - p.x, first.y - p.y) < CLOSE_RADIUS) {
@@ -236,6 +265,14 @@ export class MapAdapter {
       pressing = false;
       moved = false;
       origin = null;
+    };
+    const shapePoints = (a: {x:number;y:number}, b: {x:number;y:number}): GeoPoint[] => {
+      if (this.drawingTool === 'rectangle') return [a, {x:b.x,y:a.y}, b, {x:a.x,y:b.y}].map(geoAt);
+      const center = {x:(a.x+b.x)/2, y:(a.y+b.y)/2};
+      return Array.from({length:48}, (_, i) => {
+        const angle = 2 * Math.PI * i / 48;
+        return geoAt({x:center.x + (b.x-a.x)/2 * Math.cos(angle), y:center.y + (b.y-a.y)/2 * Math.sin(angle)});
+      });
     };
     const doubleClick = (event: MouseEvent) => {
       if (!this.enabled) return;
@@ -275,22 +312,49 @@ export class MapAdapter {
     this.map.on('dragstart', adjusted);
     this.cleanup = () => {
       cancelAnimationFrame(editFrame);
-      el.removeEventListener('pointerdown', editDown, true);
+        el.removeEventListener('pointerdown', editDown, true);
       el.removeEventListener('pointermove', editMove, true);
       el.removeEventListener('pointerup', editUp, true);
       el.removeEventListener('pointercancel', editUp, true);
       el.removeEventListener('pointerdown', down);
-      el.removeEventListener('pointermove', move);
-      el.removeEventListener('pointerup', up);
-      el.removeEventListener('pointercancel', cancel);
-      el.removeEventListener('pointerleave', cancel);
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+        el.removeEventListener('pointercancel', cancel);
+        el.removeEventListener('pointerleave', cancel);
       el.removeEventListener('dblclick', doubleClick, true);
       el.removeEventListener('click', clickGuard, true);
       window.removeEventListener('keydown', escape);
       el.removeEventListener('wheel', adjusted);
-      el.removeEventListener('pointerdown', control);
+        el.removeEventListener('pointerdown', control);
       this.map?.off('dragstart', adjusted);
     };
+  }
+
+  editPolygon(points: GeoPoint[]): void {
+    this.clearShape();
+    this.setDrawing(true);
+    if (!points.length) return;
+    this.points = [...points];
+    this.closed = true;
+    this.restoreShape?.();
+  }
+
+  showRegions(regions: {points: GeoPoint[]; number: number; label: string; editing: boolean}[]): void {
+    if (!this.map) return;
+    this.planningRegions?.remove();
+    this.planningRegions = L.layerGroup().addTo(this.map);
+    for (const region of regions) {
+      if (region.points.length < 3) continue;
+      const label = document.createElement('span');
+      const number = document.createElement('strong');
+      number.className = 'lab-region-number';
+      number.textContent = String(region.number);
+      label.append(number, document.createTextNode(region.label));
+      L.polygon(region.points.map(p => [p.lat, p.lng]), {
+        color:'#3980ad', weight:2, interactive:false, stroke:!region.editing, fill:!region.editing,
+      })
+        .bindTooltip(label, {permanent:true, direction:'center', className:'lab-region-tooltip'}).addTo(this.planningRegions);
+    }
   }
 
   clearShape(): void {
@@ -303,6 +367,10 @@ export class MapAdapter {
     this.vertices.forEach(vertex => vertex.remove());
     this.vertices = [];
     this.hooks.onShape?.(0);
+  }
+
+  setDrawingTool(tool: 'polygon' | 'rectangle' | 'ellipse'): void {
+    this.drawingTool = tool;
   }
 
   setDrawing(enabled: boolean): void {
@@ -346,6 +414,8 @@ export class MapAdapter {
     const marker = new StopPin([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker',
       iconSize: stop.depot ? [28, 28] : [28, 34], iconAnchor: stop.depot ? [14, 14] : [14, 34]})});
     marker.bindTooltip(stop.name);
+    marker.on('mouseover', () => { if (!stop.depot && !this.enabled) this.hooks.onStopHover?.(stop.id); });
+    marker.on('mouseout', () => { if (!stop.depot) this.hooks.onStopHover?.(null); });
     marker.on('click', event => {
       if (this.enabled || stop.depot) return;
       const multi = (event.originalEvent as MouseEvent).shiftKey;
@@ -372,6 +442,14 @@ export class MapAdapter {
     this.markers.forEach((marker, id) => marker.getElement()?.classList.toggle('map-selected', this.selected.has(id)));
   }
 
+  setHover(id: number | null): void {
+    this.markers.forEach((marker, visitId) => {
+      const hovered = visitId === id && !this.enabled;
+      marker.getElement()?.classList.toggle('map-hovered', hovered);
+      marker.setZIndexOffset(hovered ? 2000 : 0);
+    });
+  }
+
   /** One driver's OSRM road polyline, in the driver's colour. Empty points clears the layer. */
   setRoadRoute(points: GeoPoint[], color: string): void {
     this.roadLine?.remove();
@@ -386,6 +464,25 @@ export class MapAdapter {
   clearRoadRoute(): void {
     this.roadLine?.remove();
     this.roadLine = undefined;
+  }
+
+  /** Every driver's OSRM road polyline (default map overlay), each in its own colour. */
+  setRoadOverlay(lines: {points: GeoPoint[]; color: string}[]): void {
+    this.overlayLines.forEach(line => line.remove());
+    this.overlayLines = [];
+    if (!this.map) return;
+    for (const {points, color} of lines) {
+      if (points.length < 2) continue;
+      this.overlayLines.push(L.polyline(points.map(p => [p.lat, p.lng] as L.LatLngTuple), {
+        color, weight: 3, opacity: 0.85, interactive: false, pane: 'roadRoute',
+        lineCap: 'round', lineJoin: 'round', className: 'road-overlay-line',
+      }).addTo(this.map));
+    }
+  }
+
+  clearRoadOverlay(): void {
+    this.overlayLines.forEach(line => line.remove());
+    this.overlayLines = [];
   }
 
   fit(): void {

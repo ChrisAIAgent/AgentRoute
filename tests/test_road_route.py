@@ -273,3 +273,42 @@ def test_route_url_pins_continue_straight_false():
     # via-point detours that diverge from the /table matrix; the parameter must stay explicit.
     url = rr._route_url([(45.40021, -73.51757), (45.421, -73.518)])
     assert 'continue_straight=false' in url
+
+
+def test_batch_returns_every_driver_in_saved_order(client, project, monkeypatch):
+    monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(rr, '_get', lambda url: _ok_body())
+    s = seed(client, project)
+    before = client.get(f"/api/projects/{project['id']}/solutions").json()['total']
+    r = client.get(f"/api/solutions/{s['id']}/road-routes")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body['solution_id'] == s['id'] and body['version_no'] == s['version_no']
+    assert body['project_version'] == s['project_version']
+    assert [d['driver_id'] for d in body['drivers']] == [d['id'] for d in s['drivers']]
+    for payload, driver in zip(body['drivers'], s['drivers']):
+        assert payload['status'] == 'ok' and payload['source'] == 'osrm' and payload['geometry']
+        assert payload['order'] == [st['visit_id'] for st in driver['steps'] if st['visit_id'] is not None]
+    assert client.get(f"/api/projects/{project['id']}/solutions").json()['total'] == before
+
+
+def test_batch_offline_degrades_every_driver(client, project, monkeypatch):
+    monkeypatch.setattr(rr, 'OSRM_URL', '')
+    s = seed(client, project)
+    body = client.get(f"/api/solutions/{s['id']}/road-routes").json()
+    assert body['drivers'] and all(d['status'] == 'offline' and d['source'] == 'offline'
+                                   and d['geometry'] is None for d in body['drivers'])
+
+
+def test_batch_missing_coords_refuses_that_driver_without_osrm(client, project, monkeypatch):
+    _no_osrm(monkeypatch)
+    sid, did, ids = _save_route(client, project, [('A', 45.401, -73.518), ('B', None, -73.517)])
+    body = client.get(f"/api/solutions/{sid}/road-routes").json()
+    assert [d['driver_id'] for d in body['drivers']] == [did]
+    assert body['drivers'][0]['status'] == 'missing_coords' and body['drivers'][0]['geometry'] is None
+    assert body['drivers'][0]['order'] == ids
+
+
+def test_batch_unknown_solution_404(client):
+    r = client.get('/api/solutions/999999/road-routes')
+    assert r.status_code == 404

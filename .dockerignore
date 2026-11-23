@@ -1,0 +1,27 @@
+# Keep the build context tiny: data/osrm alone is 2.2 GB and must never enter the image context.
+.git
+.venv
+data
+out
+web/node_modules
+web/src
+web/public
+web/index.html
+web/package.json
+web/package-lock.json
+web/tsconfig.json
+web/vite.config.ts
+tests
+docs
+design
+"Agent Test Runs"
+"Daily Data"
+*.md
+*.db
+*.db-shm
+*.db-wal
+scripts/*
+!scripts/portable-requirements.txt
+__pycache__
+*.pyc
+.pytest_cache

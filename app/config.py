@@ -5,6 +5,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # ADR-025: offline/geometric fallback calibration only; matrix_mode=road measures via OSRM /table.
 DEFAULT_ROAD_FACTOR = 1.50
+DEFAULT_MATRIX_MODE = "road"
 # ADR-008 time estimation is independent of the reported distance calibration.
 TRAVEL_TIME_FACTOR = 1.30
 DEFAULT_PLACEHOLDER_PATTERN = ""
@@ -18,7 +19,7 @@ def retired_placeholder_name(name):
 DATABASE_URL = os.getenv("CHRISDISPATCH_DATABASE_URL", f"sqlite:///{(ROOT / 'data/app.db').as_posix()}")
 WEB_DIST = ROOT / "web/dist"
 # Road routing is an optional internal OSRM service. Empty URL = offline straight-line fallback.
-OSRM_URL = os.getenv("CHRISDISPATCH_OSRM_URL", "").rstrip("/")
+OSRM_URL = os.getenv("CHRISDISPATCH_OSRM_URL", "http://127.0.0.1:5000").rstrip("/")
 OSRM_PROFILE = os.getenv("CHRISDISPATCH_OSRM_PROFILE", "driving")
 OSRM_TIMEOUT_S = float(os.getenv("CHRISDISPATCH_OSRM_TIMEOUT_S", "8"))
 OSRM_MAX_CONCURRENCY = int(os.getenv("CHRISDISPATCH_OSRM_MAX_CONCURRENCY", "4"))

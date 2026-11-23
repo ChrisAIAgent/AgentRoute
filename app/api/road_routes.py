@@ -17,6 +17,20 @@ def driver_road_route(sid: int, did: int, db=Depends(get_db)):
     if driver is None:
         raise AppError(404, 'E_DRIVER_NOT_FOUND', '司机不属于此方案', {'driver_id': did})
     project = get_project(db, solution['project_id'])
+    return _driver_payload(solution, driver, project)
+
+
+@router.get('/solutions/{sid}/road-routes')
+def solution_road_routes(sid: int, db=Depends(get_db)):
+    """Read-only road geometry for every driver's saved stop order, for the default map overlay."""
+    solution = read_solution(db, sid)
+    project = get_project(db, solution['project_id'])
+    return {'solution_id': solution['id'], 'version_no': solution['version_no'],
+            'project_version': solution['project_version'],
+            'drivers': [_driver_payload(solution, d, project) for d in solution['drivers']]}
+
+
+def _driver_payload(solution, driver, project):
     # A depot pair is atomic: fully unset falls back (driver -> project depot, end -> start), but a
     # half-geocoded depot must surface as a gap instead of borrowing the other component's value.
     start = (driver.get('start_lat'), driver.get('start_lng'))
@@ -53,6 +67,6 @@ def driver_road_route(sid: int, did: int, db=Depends(get_db)):
                   'road_km': None, 'base_drive_min': None, 'legs': [], 'waypoints': [], 'missing': missing}
     else:
         result = road_route(coordinates)
-    return {'solution_id': solution['id'], 'driver_id': did, 'version_no': solution['version_no'],
+    return {'solution_id': solution['id'], 'driver_id': driver['id'], 'version_no': solution['version_no'],
             'project_version': solution['project_version'], 'order': order,
             'plan_distance_km': plan_distance_km, 'depot': start, 'endpoint': end, **result}

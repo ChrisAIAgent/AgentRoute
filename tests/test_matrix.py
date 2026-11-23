@@ -5,6 +5,7 @@ from app.services.matrix import build_matrix,haversine_m
 
 
 def test_metric_and_cache_invalidation(small_snapshot):
+    small_snapshot['project']['settings'] = {'matrix_mode': 'geometric'}
     first=build_matrix(small_snapshot)
     assert build_matrix(small_snapshot) is first
     a=(small_snapshot['visits'][0]['lat'],small_snapshot['visits'][0]['lng'])

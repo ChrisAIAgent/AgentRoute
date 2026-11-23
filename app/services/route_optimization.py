@@ -98,7 +98,14 @@ class LocalRoutes:
         seeds = dict.fromkeys((legacy, original, window_seed, nearest(), nearest((farthest,))))
         best = original if score(original) == score(legacy) else legacy
         # Bound candidate visits, including cache hits, to keep both order and latency predictable.
-        budget = (4_400 if len(order) <= 30 else 5_000) // len(seeds)
+        # For large routes, select the top 3 promising seeds by initial score to avoid
+        # wasting search budget on unpromising starting points.
+        if len(order) > 35:
+            ranked_seeds = sorted(seeds, key=score)[:3]
+            budget = 3_600 // len(ranked_seeds)
+            seeds = dict.fromkeys(ranked_seeds)
+        else:
+            budget = (4_400 if len(order) <= 30 else 5_000) // len(seeds)
         for seed in seeds:
             candidate = self._improve(seed, score, budget)
             if score(candidate) < score(best):
@@ -121,7 +128,8 @@ class LocalRoutes:
                     candidate_cost = score(route)
                     if candidate_cost < best_cost:
                         best, best_cost = route, candidate_cost
-                        if neighborhood is relocations:
+                        # Relocations and long routes use first-improvement to converge quickly.
+                        if neighborhood is relocations or len(best) > 35:
                             break
             if best == before:
                 break

@@ -232,6 +232,9 @@ try {
       // The timeline map pane is ~180px tall and crops the bridge deck. 圈选 (lasso) mode collapses
       // the gantt and gives the map full height - a real product state - so the whole crossing fits.
       const lasso = () => browser(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>['圈选','停止圈选'].includes(b.textContent.trim()));if(!b)return false;b.click();return true;})()`);
+      // The split default now sizes the gantt to six rows, so the normal map pane is taller than the
+      // old ~180px. "Restored" must mean back to the pre-lasso split height, not a fixed pixel proxy.
+      const preLassoH = await browser(`document.querySelector('.leaflet-container').getBoundingClientRect().height`);
       assert.equal(await lasso(), true, 'lasso toggle present');
       await sleep(600);
       // Raster tiles load async after a zoom/pan; capturing too early yields scaled-up blurry tiles
@@ -241,7 +244,9 @@ try {
       await snapshot('02-bridge-closeup');
       await lasso();
       await sleep(600);
-      assert.equal(await browser(`document.querySelector('.leaflet-container').getBoundingClientRect().height < 300`), true, 'gantt restored after bridge close-up');
+      const postLassoH = await browser(`document.querySelector('.leaflet-container').getBoundingClientRect().height`);
+      assert(Math.abs(postLassoH - preLassoH) <= 2, `gantt restored to the pre-lasso split height after bridge close-up (pre=${preLassoH} post=${postLassoH})`);
+      assert.equal(await browser(`document.querySelectorAll('.gantt-row').length > 0`), true, 'gantt rows visible again after lasso off');
     }
     await saveJson('01-cross-river.json', {driver: cross, api: {status: api.status, road_km: api.road_km, base_drive_min: api.base_drive_min, plan_distance_km: api.plan_distance_km, order: api.order, geometryPoints: api.geometry.coordinates.length, depot: api.depot, endpoint: api.endpoint, waypoints: api.waypoints}, panel: st});
     result.crossRiver = {driver: cross.id, name: cross.name, stops: cross.stops, south: cross.south, roadKm: api.road_km, planKm: api.plan_distance_km, baseDriveMin: api.base_drive_min, geometryPoints: api.geometry.coordinates.length, paneZ: st.line.paneZ, bridgeShot: !!depot};

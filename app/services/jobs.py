@@ -21,9 +21,10 @@ PHASES=('starting','reading_inputs','matrix_ready','first_solution','search_fini
 
 
 class JobStore:
-    def __init__(self,sessions,maintenance=None):
+    def __init__(self,sessions,maintenance=None,bus=None):
         self.sessions=sessions
         self.maintenance=maintenance
+        self.bus=bus
         self.lock=threading.RLock()
         self.processes={}
         self.pool=ThreadPoolExecutor(max_workers=2,thread_name_prefix='solve')
@@ -125,6 +126,7 @@ class JobStore:
                 job.done=5
                 job.updated_at=timestamp()
                 db.commit()
+                if self.bus:self.bus.publish(job.project_id,{'pid':job.project_id})
                 log.info('solve succeeded job=%s',key)
         except Exception as exc:
             log.warning('solve failed job=%s type=%s',key,type(exc).__name__)

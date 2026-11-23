@@ -1,10 +1,14 @@
 import io
+import os
 import time
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
+
+# Keep deterministic tests independent of a developer's local OSRM container.
+os.environ.setdefault("CHRISDISPATCH_OSRM_URL", "")
 
 from app.main import create_app
 

@@ -15,7 +15,7 @@ const ENTRIES: [ProjectView | 'projects', string, typeof FolderOpen][] = [
 /** One bar carries the app nav and the project identity, so the gantt keeps the height the old
  *  duplicate title row used to take (docs/14 §3). */
 export default function PageLayout({ view, project, navigate, children }: {
-  view: ProjectView | 'projects'; project: Project | null; navigate: (view: ProjectView | 'projects') => void; children: ReactNode;
+  view: ProjectView | 'projects' | 'planning'; project: Project | null; navigate: (view: ProjectView | 'projects') => void; children: ReactNode;
 }) {
   const translate = useLanguage();
   return <div className={project ? 'app-shell app-shell--fixed' : 'app-shell'}>

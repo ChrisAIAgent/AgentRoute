@@ -780,6 +780,75 @@ try {
   await saveJson('09-conflict.json', result.conflict);
   console.log('CONFLICT OK', JSON.stringify({message: alert, winner: winner.id}));
 
+  result.stage = 'map-gantt-follow';
+  await cdp('Emulation.setDeviceMetricsOverride', {width: 1560, height: 980, deviceScaleFactor: 1, mobile: false});
+  await reload();
+  await wait(()=>browser("document.querySelectorAll('.map-stop').length>=79"), 'map stops after reload');
+  await browser(`document.querySelector('button[title="切换全览与两倍缩放"]').click()`);
+  await browser("document.querySelector('.gantt-scroll').scrollTo(100000,100000)");
+  await sleep(400);
+  const mapClick = await browser(`(()=>{
+    const colors = getComputedStyle(document.documentElement);
+    const palette = Array.from({length:24}, (_,i)=>colors.getPropertyValue('--d'+(i+1)).trim());
+    const normalize = color => {const el=document.createElement('span');el.style.color=color;return el.style.color;};
+    const scroller = document.querySelector('.gantt-scroll');
+    const bounds = scroller.getBoundingClientRect();
+    const candidates=[];
+    for(const pin of document.querySelectorAll('.dispatch-marker:has(.map-stop)')){
+      const block=document.querySelector('.gantt-block[data-visit-id="'+pin.dataset.visitId+'"]');
+      const row=block?.closest('.gantt-row');
+      if(!row) continue;
+      const rb=row.getBoundingClientRect(), bb=block.getBoundingClientRect(), mb=pin.getBoundingClientRect();
+      const x=mb.left+mb.width/2,y=mb.top+mb.height/3;
+      const dot=getComputedStyle(row.querySelector('.driver-dot')).backgroundColor;
+      const marker=getComputedStyle(pin.querySelector('.map-stop')).backgroundColor;
+      const offRow=rb.bottom<=bounds.top+28||rb.top>=bounds.bottom;
+      const offTime=bb.right<=bounds.left+220||bb.left>=bounds.right;
+      if(offRow&&document.elementFromPoint(x,y)?.closest('.dispatch-marker')===pin){
+        candidates.push({id:+pin.dataset.visitId,driverId:+row.dataset.driverId,x,y,offTime,
+          left:scroller.scrollLeft,top:scroller.scrollTop,colorMatches:normalize(marker)===normalize(dot)});
+      }
+    }
+    candidates.sort((a,b)=>Number(b.offTime)-Number(a.offTime));
+    return {target:candidates[0],distinct:palette.every(Boolean)?new Set(palette).size:0};
+  })()`);
+  assert.equal(mapClick.distinct, 24);
+  assert(mapClick.target?.colorMatches, 'a clickable offscreen route with matching map and timeline colors');
+  const mapTarget = mapClick.target;
+  await click(mapTarget.x, mapTarget.y);
+  const focused = await wait(()=>browser(`(()=>{
+    const scroller=document.querySelector('.gantt-scroll');
+    const row=scroller.querySelector('.gantt-row[data-driver-id="${mapTarget.driverId}"]');
+    const block=row.querySelector('.gantt-block.visit-selected[data-visit-id="${mapTarget.id}"]');
+    if(!block||!document.querySelector('.stop-details')) return null;
+    const r=row.getBoundingClientRect(),b=block.getBoundingClientRect(),s=scroller.getBoundingClientRect();
+    const x=b.left+b.width/2,y=b.top+b.height/2;
+    if(r.top<s.top+27||r.bottom>s.bottom+1||x<s.left+220||x>=s.right||
+       document.elementFromPoint(x,y)?.closest('.gantt-block')!==block) return null;
+    return {left:scroller.scrollLeft,top:scroller.scrollTop};
+  })()`), 'map click reveals and highlights the requested stop');
+  assert.notEqual(focused.top,mapTarget.top);
+  if(mapTarget.offTime) assert.notEqual(focused.left,mapTarget.left);
+  const layout = [];
+  for(const width of [1560,1033,820]){
+    await cdp('Emulation.setDeviceMetricsOverride',{width,height:width===1560?980:648,deviceScaleFactor:1,mobile:false});
+    await sleep(300);
+    const measured=await browser(`(()=>{
+      const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+      const strip=rect('.plan-history'),map=rect('.map-half'),timeline=rect('.timeline-half');
+      const first=rect('.plan-history button:first-child'),last=rect('.plan-history button:last-child');
+      return {width:innerWidth,delta:(first.left+last.right-strip.left-strip.right)/2,
+        ordered:map.bottom<=strip.top+1&&strip.bottom<=timeline.top+1,
+        cardAtTop:Math.abs(rect('.stop-details').top-map.top)<2,
+        toolbarClear:!document.querySelector('.timeline-toolbar .plan-history')};
+    })()`);
+    assert(Math.abs(measured.delta)<1 && measured.ordered && measured.cardAtTop && measured.toolbarClear,JSON.stringify(measured));
+    layout.push(measured);
+    await snapshot('10-map-gantt-'+width);
+  }
+  result.mapGantt = {mapClick,focused,layout};
+  console.log('MAP GANTT OK',JSON.stringify(result.mapGantt));
+
   result.passed = true; result.stage = 'done';
 } catch (failure) {
   result.passed = false; result.error = {stage: result.stage, message: String(failure?.message || failure), stack: failure?.stack};

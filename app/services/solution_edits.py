@@ -7,11 +7,14 @@ from app.errors import AppError
 from app.models import Driver, Solution, Step, Visit
 from app.services.projects import claim_version, get_project, serialize
 from app.services.manual_plan import recompute
+from app.services.matrix import build_matrix
 from app.services.route_optimization import LocalRoutes
 
 
 @contextmanager
 def transaction(db):
+    if db.in_transaction():
+        db.rollback()
     with db.begin():
         # Acquire the SQLite writer before reads, so stale snapshots become 409s.
         db.connection().exec_driver_sql('BEGIN IMMEDIATE')
@@ -139,6 +142,13 @@ def best_gap(db, sid, group, did, header):
 
 
 def move(db, sid, moves, header, *, optimize=False):
+    # Pre-warm matrix cache outside write lock to avoid OSRM HTTP inside transaction
+    if optimize:
+        _pre = require_solution(db, sid)
+        claim_active(db, _pre, header, check_only=True)
+        _snap = json.loads(_pre.options).get('_snapshot')
+        if _snap:
+            build_matrix(_snap)
     with transaction(db):
         row = require_solution(db, sid)
         project = claim_active(db, row, header)
@@ -204,6 +214,12 @@ def route_state(current):
 
 
 def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None):
+    # Pre-warm matrix cache outside write lock to avoid OSRM HTTP inside transaction
+    _pre = require_solution(db, sid)
+    claim_active(db, _pre, header, check_only=True)
+    _snap = json.loads(_pre.options).get('_snapshot')
+    if _snap:
+        build_matrix(_snap)
     with transaction(db):
         active = require_solution(db, sid)
         claim_active(db, active, header, check_only=True)
@@ -315,7 +331,7 @@ def activate(db, sid, header):
         project = get_project(db, row.project_id)
         project.active_solution_id = row.id
         db.flush()
-        return dict(solution_id=sid, version=project.version)
+        return dict(solution_id=sid, version=project.version, project_id=row.project_id)
 
 
 def swap(db, sid, driver_a, driver_b, header):
@@ -333,6 +349,12 @@ def swap(db, sid, driver_a, driver_b, header):
 
 
 def force_schedule(db, sid, header):
+    # Pre-warm matrix cache outside write lock to avoid OSRM HTTP inside transaction
+    _pre = require_solution(db, sid)
+    claim_active(db, _pre, header, check_only=True)
+    _snap = json.loads(_pre.options).get('_snapshot')
+    if _snap:
+        build_matrix(_snap)
     with transaction(db):
         row = require_solution(db, sid)
         claim_active(db, row, header)

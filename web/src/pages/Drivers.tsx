@@ -73,12 +73,15 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
     const number = (key:string) => String(form.get(key) ?? '') ? Number(form.get(key)) : null;
     setBusy(true);
     try {
+      const endAddress = String(form.get('end_address') ?? '').trim() || null;
+      const endLat = number('end_lat');
+      const endLng = number('end_lng');
+      const endChanged = endAddress !== (editing.end_address ?? null) || endLat !== (editing.end_lat ?? null) || endLng !== (editing.end_lng ?? null);
       const result = await api<{item:Driver;version:number}>(`/drivers/${editing.id}`, 'PATCH', {
+        name:String(form.get('name') ?? '').trim(),
         speed_kmh:number('speed_kmh'),
         speed_factor:String(form.get('speed_factor_pct') ?? '').trim() ? Number(form.get('speed_factor_pct'))/100 : null,
-        end_address:String(form.get('end_address') ?? '') || null,
-        end_lat:number('end_lat'),
-        end_lng:number('end_lng'),
+        ...(endChanged ? {end_address:endAddress, end_lat:endLat, end_lng:endLng} : {}),
         breaks:rests,
       }, version);
       setItems(items.map(item => item.id === editing.id ? result.item : item));
@@ -110,6 +113,7 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
     <p>{items.length} 趟次</p>
     {editing && <div className="modal-backdrop"><form role="dialog" aria-label="司机约束" className="modal" onSubmit={save}>
       <h2>{editing.name}</h2><p>{editing.person_key} · 第 {editing.trip_seq} 趟 · 车牌 {editing.plate||"—"} · 电话 {editing.phone||"—"}</p>
+      <label>司机姓名<input name="name" defaultValue={editing.name} required maxLength={200}/></label>
       <label>速度（km/h，留空按基准 40）<input name="speed_kmh" type="number" min="1" max="150" step="any" placeholder="40" value={speedKmh} onChange={event=>setSpeedKmh(event.target.value)}/></label>
       <label>速度倍率（%，100=正常，留空同 100）<input name="speed_factor_pct" type="number" min="10" max="190" step="any" placeholder="100" value={speedPct} onChange={event=>setSpeedPct(event.target.value)}/></label>
       {speedKmh.trim()!=='' && speedPct.trim()!=='' && Number(speedPct)!==100 && <p className="danger">同时设置了绝对速度与倍率：求解按绝对速度（km/h）优先，倍率不生效。</p>}

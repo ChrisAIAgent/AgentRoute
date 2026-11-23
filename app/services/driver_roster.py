@@ -43,4 +43,4 @@ def change_roster(db, pid, header, *, values=None, did=None):
             plan = recompute(snapshot, orders, departures, list(pending.values()), current['metrics']['solver_version'],
                              retained={d['id']:d for d in current['drivers']})
             edits.append_version(db, active, snapshot, stored, plan)
-        return {'item':serialize(driver), 'version':project.version}
+        return {'item':serialize(driver), 'version':project.version, 'project_id':pid}

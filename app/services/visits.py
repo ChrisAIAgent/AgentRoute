@@ -33,7 +33,7 @@ def patch_visit(db, vid, data, header):
                 plan = recompute(snapshot, orders, departures, list(pending.values()),
                                  current['metrics']['solver_version'], retained=retained)
                 edits.append_version(db, active, snapshot, stored, plan)
-        return {"item": serialize(visit), "version": project.version}
+        return {"item": serialize(visit), "version": project.version, "project_id": visit.project_id}
 
 
 def delete_visit(db, vid, header):
@@ -63,4 +63,4 @@ def delete_visit(db, vid, header):
             identity = (db.scalar(select(func.max(Solution.id))) or 0) + 1
             edits.truncate(db, project.id, active.version_no)
             edits.persist(db, snapshot, {k:v for k,v in stored.items() if not k.startswith('_')}, plan, active.version_no + 1, 'edited', identity)
-        return {'version': project.version}
+        return {'version': project.version, 'project_id': visit.project_id}

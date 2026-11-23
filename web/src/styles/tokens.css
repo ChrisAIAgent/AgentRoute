@@ -41,18 +41,30 @@
   --c-dispatch-hover:   #00A189;
 
   /* ---------- 车辆配色（顺序即分配顺序） ---------- */
-  --d1:  #5856D6;  --d1-strong: #312FC1;  --d1-soft: #9B9AE6;
-  --d2:  #FF2D55;  --d2-strong: #F0002E;  --d2-soft: #FF8199;
-  --d3:  #007AFF;  --d3-strong: #0062CC;  --d3-soft: #66AFFF;
-  --d4:  #FF9500;  --d4-strong: #CC7700;  --d4-soft: #FFBF66;
-  --d5:  #AAD723;  --d5-strong: #88AC1C;  --d5-soft: #CDE979;
-  --d6:  #4CD964;  --d6-strong: #29C143;  --d6-soft: #94E8A2;
-  --d7:  #EF4294;  --d7-strong: #E11375;  --d7-soft: #F58EBF;
-  --d8:  #FFCC00;  --d8-strong: #CCA300;  --d8-soft: #FFE066;
-  --d9:  #64D2FF;  --d9-strong: #0091C2;  --d9-soft: #B3E9FF;
-  --d10: #FF3B30;  --d10-strong: #F20D00; --d10-soft: #FF8983;
-  --d11: #5AC8FA;  --d11-strong: #18B2F8; --d11-soft: #9CDEFC;
-  --d12: #8E8E93;  --d12-strong: #717176; --d12-soft: #BBBBBE;
+  --d1: #FF4F57; --d1-strong: #8F2C31; --d1-soft: #FF8E93;
+  --d2: #FF8C18; --d2-strong: #8F4E0D; --d2-soft: #FFB56B;
+  --d3: #FBC400; --d3-strong: #8D6E00; --d3-soft: #FCD95C;
+  --d4: #20CA52; --d4-strong: #12712E; --d4-soft: #70DD90;
+  --d5: #00C8D2; --d5-strong: #007076; --d5-soft: #5CDCE2;
+  --d6: #399CFF; --d6-strong: #20578F; --d6-soft: #80C0FF;
+  --d7: #AA70F8; --d7-strong: #5F3F8B; --d7-soft: #C9A3FB;
+  --d8: #FF6F85; --d8-strong: #8F3E4A; --d8-soft: #FFA3B1;
+  --d9: #FFAA2E; --d9-strong: #8F5F1A; --d9-soft: #FFC979;
+  --d10: #F9D840; --d10-strong: #8B7924; --d10-soft: #FBE685;
+  --d11: #72DA20; --d11-strong: #407A12; --d11-soft: #A5E770;
+  --d12: #24D8B8; --d12-strong: #147967; --d12-soft: #73E6D2;
+  --d13: #31B9FF; --d13-strong: #1B688F; --d13-soft: #7BD2FF;
+  --d14: #CE77F6; --d14-strong: #73438A; --d14-soft: #E0A8F9;
+  --d15: #FF7D70; --d15-strong: #8F463F; --d15-soft: #FFACA3;
+  --d16: #FF9F62; --d16-strong: #8F5937; --d16-soft: #FFC29B;
+  --d17: #E9DD18; --d17-strong: #827C0D; --d17-soft: #F1E96B;
+  --d18: #63E288; --d18-strong: #377F4C; --d18-soft: #9BECB3;
+  --d19: #5EDCF4; --d19-strong: #357B89; --d19-soft: #98E9F8;
+  --d20: #6D92FF; --d20-strong: #3D528F; --d20-soft: #A2B9FF;
+  --d21: #C68AFF; --d21-strong: #6F4D8F; --d21-soft: #DBB4FF;
+  --d22: #FF7947; --d22-strong: #8F4428; --d22-soft: #FFA989;
+  --d23: #3ED782; --d23-strong: #237849; --d23-soft: #83E5AF;
+  --d24: #7884FF; --d24-strong: #434A8F; --d24-soft: #A9B0FF;
 
   /* 未分配：固定，不参与轮转 */
   --c-unserved:        #4A4847;
@@ -129,19 +141,31 @@
   font-feature-settings: "tnum" 1;
 }
 
-/* 车辆色映射工具类（1..12），组件按 driver.colorIndex 取用 */
-.driver-1  { --driver: var(--d1);  --driver-strong: var(--d1-strong);  --driver-soft: var(--d1-soft); }
-.driver-2  { --driver: var(--d2);  --driver-strong: var(--d2-strong);  --driver-soft: var(--d2-soft); }
-.driver-3  { --driver: var(--d3);  --driver-strong: var(--d3-strong);  --driver-soft: var(--d3-soft); }
-.driver-4  { --driver: var(--d4);  --driver-strong: var(--d4-strong);  --driver-soft: var(--d4-soft); }
-.driver-5  { --driver: var(--d5);  --driver-strong: var(--d5-strong);  --driver-soft: var(--d5-soft); }
-.driver-6  { --driver: var(--d6);  --driver-strong: var(--d6-strong);  --driver-soft: var(--d6-soft); }
-.driver-7  { --driver: var(--d7);  --driver-strong: var(--d7-strong);  --driver-soft: var(--d7-soft); }
-.driver-8  { --driver: var(--d8);  --driver-strong: var(--d8-strong);  --driver-soft: var(--d8-soft); }
-.driver-9  { --driver: var(--d9);  --driver-strong: var(--d9-strong);  --driver-soft: var(--d9-soft); }
+/* 车辆色按方案中的固定司机顺序分配（1..24）。 */
+.driver-1 { --driver: var(--d1); --driver-strong: var(--d1-strong); --driver-soft: var(--d1-soft); }
+.driver-2 { --driver: var(--d2); --driver-strong: var(--d2-strong); --driver-soft: var(--d2-soft); }
+.driver-3 { --driver: var(--d3); --driver-strong: var(--d3-strong); --driver-soft: var(--d3-soft); }
+.driver-4 { --driver: var(--d4); --driver-strong: var(--d4-strong); --driver-soft: var(--d4-soft); }
+.driver-5 { --driver: var(--d5); --driver-strong: var(--d5-strong); --driver-soft: var(--d5-soft); }
+.driver-6 { --driver: var(--d6); --driver-strong: var(--d6-strong); --driver-soft: var(--d6-soft); }
+.driver-7 { --driver: var(--d7); --driver-strong: var(--d7-strong); --driver-soft: var(--d7-soft); }
+.driver-8 { --driver: var(--d8); --driver-strong: var(--d8-strong); --driver-soft: var(--d8-soft); }
+.driver-9 { --driver: var(--d9); --driver-strong: var(--d9-strong); --driver-soft: var(--d9-soft); }
 .driver-10 { --driver: var(--d10); --driver-strong: var(--d10-strong); --driver-soft: var(--d10-soft); }
 .driver-11 { --driver: var(--d11); --driver-strong: var(--d11-strong); --driver-soft: var(--d11-soft); }
 .driver-12 { --driver: var(--d12); --driver-strong: var(--d12-strong); --driver-soft: var(--d12-soft); }
+.driver-13 { --driver: var(--d13); --driver-strong: var(--d13-strong); --driver-soft: var(--d13-soft); }
+.driver-14 { --driver: var(--d14); --driver-strong: var(--d14-strong); --driver-soft: var(--d14-soft); }
+.driver-15 { --driver: var(--d15); --driver-strong: var(--d15-strong); --driver-soft: var(--d15-soft); }
+.driver-16 { --driver: var(--d16); --driver-strong: var(--d16-strong); --driver-soft: var(--d16-soft); }
+.driver-17 { --driver: var(--d17); --driver-strong: var(--d17-strong); --driver-soft: var(--d17-soft); }
+.driver-18 { --driver: var(--d18); --driver-strong: var(--d18-strong); --driver-soft: var(--d18-soft); }
+.driver-19 { --driver: var(--d19); --driver-strong: var(--d19-strong); --driver-soft: var(--d19-soft); }
+.driver-20 { --driver: var(--d20); --driver-strong: var(--d20-strong); --driver-soft: var(--d20-soft); }
+.driver-21 { --driver: var(--d21); --driver-strong: var(--d21-strong); --driver-soft: var(--d21-soft); }
+.driver-22 { --driver: var(--d22); --driver-strong: var(--d22-strong); --driver-soft: var(--d22-soft); }
+.driver-23 { --driver: var(--d23); --driver-strong: var(--d23-strong); --driver-soft: var(--d23-soft); }
+.driver-24 { --driver: var(--d24); --driver-strong: var(--d24-strong); --driver-soft: var(--d24-soft); }
 .driver-unserved {
   --driver: var(--c-unserved);
   --driver-strong: var(--c-unserved-strong);

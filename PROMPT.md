@@ -12,7 +12,7 @@
 工作目录：F:\Project\ChrisDispatch
 
 先读这四份文件，按顺序，读完再动手：
-1. docs/05-界面照抄清单.md      —— 界面做成什么样（逐页对照表，验收依据）
+1. docs/05-界面规格与验收清单.md      —— 界面做成什么样（逐页对照表，验收依据）
 2. docs/01-开发文档.md §1 §5 §7 —— 范围边界、数据模型、CSV 契约
 3. docs/04-任务分解.md M1–M4    —— 任务与依赖
 4. README.md                    —— 四条不可协商的约束
@@ -55,7 +55,7 @@
   · python -m app 启动后浏览器打开 localhost:8080 可用
   · 导入「停点/11.17蒙特全部停点（23点）.xlsx」+「司机Excel表/二车sample-drivers.xlsx」成功，停点列表 150 行 / 6 车，校验 0 阻断
   · 点重新优化，30 秒内出结果，甘特每块时间与导出文件一致
-  · 导出的两份 CSV 与「Routific导出结果/」下的基线逐字节一致（算法相关列除外）
+  · 导出的两份 CSV 与历史基线逐字节一致（算法相关列除外）
   · 空车（无停点）也必须输出 2 行 depot + 1 行 summary（0/0/0）
   · pytest -q 全绿，其中契约测试不能被跳过
 
@@ -138,7 +138,7 @@ curl -s localhost:8080/api/health
 # 结构层
 python - <<'PY'
 import csv
-rows=list(csv.reader(open('out/Routific solution - 11.17蒙特利尔远线 - 2026-11-17.csv',
+rows=list(csv.reader(open('out/solution - 11.17蒙特利尔远线 - 2026-11-17.csv',
                           encoding='utf-8', newline='')))
 assert len(rows[0]) == 31
 assert all(r[2] in ('0','999') or r[2].isdigit() for r in rows[1:])

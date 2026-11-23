@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { Project } from './types';
 import PageLayout from './components/PageLayout';
+import Planning from './pages/Planning';
 import Projects from './pages/Projects';
 import Drivers from './pages/Drivers';
 import Stops from './pages/Stops';
@@ -16,21 +17,30 @@ const MANAGE_TITLE: Record<string, string> = {drivers: '司机班次', stops: '�
 
 export default function App(){
   const [route,setRoute]=useState<Route>(()=>parseHash(location.hash));
+  const planningDirty=useRef(false);
+  const canLeavePlanning=()=>!planningDirty.current||window.confirm('离开后本次规划会清空。确定离开？');
   const routeRef=useRef(route);routeRef.current=route;
   const [project,setProject]=useState<Project|null>(null),[error,setError]=useState(''),[refreshKey,setRefreshKey]=useState(0);
   const [loadedId,setLoadedId]=useState<number|null>(null);
   const [inputKey,setInputKey]=useState(0);
 
   useEffect(()=>{
-    const sync=()=>setRoute(previous=>{const next=parseHash(location.hash);return sameRoute(previous,next)?previous:next;});
+    const sync=()=>{
+      const previous=routeRef.current, next=parseHash(location.hash);
+      if(sameRoute(previous,next))return;
+      if(previous.view==='planning'&&!canLeavePlanning()){history.pushState(null,'',hrefFor(previous));return;}
+      planningDirty.current=false;setRoute(next);
+    };
     window.addEventListener('popstate',sync);window.addEventListener('hashchange',sync);
     return()=>{window.removeEventListener('popstate',sync);window.removeEventListener('hashchange',sync);};
   },[]);
 
-  const navigate=useCallback((view:ProjectView|'projects',replace=false)=>{
+  const navigate=useCallback((view:ProjectView|'projects'|'planning',replace=false)=>{
     setError('');
     const previous=routeRef.current;
-    const next:Route=view==='projects'?projectList:{project:previous.project!,view};
+    if(previous.view==='planning'&&!canLeavePlanning())return;
+    planningDirty.current=false;
+    const next:Route=view==='projects'||view==='planning'?{project:null,view}:{project:previous.project!,view};
     if(sameRoute(previous,next))return;
     history[replace?'replaceState':'pushState'](null,'',hrefFor(next));
     setRoute(next);
@@ -70,7 +80,8 @@ export default function App(){
 
   return <PageLayout view={route.view} project={project} navigate={navigate}>
     {error&&<ViewState kind="error" hint="请按提示检查数据或刷新后重试。若仍失败，可在设置下载诊断包。">{error}</ViewState>}
-    {route.project==null&&<Projects refreshKey={refreshKey} onError={onError} open={open}/>}
+    {route.view==='projects'&&<Projects refreshKey={refreshKey} onError={onError} open={open} onPlanning={()=>navigate('planning')}/>}
+    {route.view==='planning'&&<Planning onDirty={dirty=>{planningDirty.current=dirty;}}/>}
     {project&&route.project!=null&&route.view!=='export'&&route.view!=='settings'&&
       <Timeline key={project.id} project={project} changed={refresh} inputKey={inputKey} onError={onError} onExport={()=>navigate('export')}
         manage={manageNode} manageTitle={MANAGE_TITLE[management??'']??''} onBack={()=>navigate('plan')}/>}

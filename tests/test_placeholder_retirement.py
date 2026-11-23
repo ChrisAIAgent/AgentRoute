@@ -24,6 +24,12 @@ from conftest import commit, preview, xlsx
 
 GOLDEN = ROOT / 'tests/fixtures/golden/Routific solution - 11.17蒙特利尔远线 - 2026-11-17.csv'
 DAILY = ROOT / 'data/acceptance/m6b/daily/Routific solution - Gate5 Daily 2026-11-18T11-34-16-524Z - 2026-11-17.csv'
+
+# 基线文件含真实业务数据，不随仓库分发（见 .gitignore）。缺失时跳过依赖它的用例。
+requires_golden = pytest.mark.skipif(
+    not GOLDEN.is_file(), reason='本地契约基线缺失：tests/fixtures/golden/ 不随仓库分发')
+requires_daily = pytest.mark.skipif(
+    not DAILY.is_file(), reason='本地历史快照缺失：data/ 不随仓库分发')
 HOLDER = 'MTL-挂单号1'
 STEP_FIELDS = ('visit_id', 'stop_number', 'seq', 'arrival_min', 'start_min', 'finish_min', 'idle_min', 'distance_m', 'load')
 
@@ -122,11 +128,13 @@ def assert_twenty_stops(tables, original):
     assert abs(float(summary[2]) - 47.9483) < 1e-6, f'summary distance 47.9483 km: {summary[2]}'
 
 
+@requires_golden
 def test_golden_replay_export_contract():
     project, plan, visits, original = golden_plan()
     assert_twenty_stops(rows_for(project, plan), original)
 
 
+@requires_golden
 @pytest.mark.parametrize('legacy', [False, True])
 def test_historical_snapshot_keeps_holder_route(client, project, legacy):
     pid = project['id']
@@ -152,6 +160,7 @@ def test_historical_snapshot_keeps_holder_route(client, project, legacy):
     assert all(r[13] != '' for r in holder_preview), 'export preview fills arrival for the holder'
 
 
+@requires_golden
 def test_legacy_flag_fix_is_idempotent_and_preserves_identity(client, project):
     from app.services import placeholders
     pid = project['id']
@@ -221,6 +230,7 @@ def test_new_and_old_project_import_holder_as_regular(client, project, saved_pat
         assert all(d.is_placeholder == 0 for d in db.scalars(select(Driver).where(Driver.project_id == pid)))
 
 
+@requires_golden
 def test_holder_accepts_edits_and_optimize(client, project):
     pid = project['id']
     _, plan, visits, _ = golden_plan()
@@ -287,6 +297,7 @@ def test_zero_stop_holder_is_a_regular_empty_vehicle(client, project):
         assert tables['summary']['rows'] == [[HOLDER, '0', '0', '0']]
 
 
+@requires_daily
 def test_historical_third_car_blank_arrival_recovery_basis():
     """The old export blanked the holder's depot Arrive at; the saved plan still holds the original minutes."""
     if not DAILY.is_file():

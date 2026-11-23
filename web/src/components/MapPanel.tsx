@@ -1,6 +1,8 @@
 import {forwardRef, memo, useEffect, useImperativeHandle, useRef, useState} from 'react';
 import {MapAdapter, type StopMarker, type RouteLine} from '../lib/map';
 import {isStopVisible, type Hidden} from '../lib/visibility';
+import {driverColor} from '../lib/driverColors';
+import {roadOverlayLines} from '../lib/road';
 import {readScene, saveScene} from '../lib/scene';
 import StopSearch from './StopSearch';
 import AssignDriverPicker from './AssignDriverPicker';
@@ -15,6 +17,8 @@ export interface MapHandle {
 export interface RoadView {driverId:number;data:RoadRoute|null;loading:boolean;error:string}
 
 interface Props {
+  hovered: number | null;
+  onHover: (id: number | null) => void;
   project: Project;
   solution: Solution;
   selected: Set<number>;
@@ -31,11 +35,16 @@ interface Props {
   onShowRoute: (driverId:number)=>void;
   road: RoadView|null;
   onRoadClose: ()=>void;
+  overlayDrivers: RoadRoute[]|null;
+  showRoads: boolean;
+  onShowRoadsChange: (value:boolean)=>void;
 }
 
-export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose}: Props, ref) {
+export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, hovered, onHover}: Props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const adapter = useRef<MapAdapter>();
+  const hoverCallback = useRef(onHover);
+  hoverCallback.current = onHover;
   const callback = useRef(onSelect);
   callback.current = onSelect;
   const markerCallback = useRef(onStopClick);
@@ -45,6 +54,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   const solutionRef = useRef(solution);
   solutionRef.current = solution;
   const fitted = useRef(false);
+  const routesRef = useRef<RouteLine[]>([]);
   const [shape, setShape] = useState(0);
   const [driverId, setDriverId] = useState<number | null>(null);
   const [optimize, setOptimize] = useState(true);
@@ -72,7 +82,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
 
   useEffect(() => {
     const settings = JSON.parse(project.settings || '{}');
-    const map = new MapAdapter((ids, mode) => callback.current(ids, mode), {url:settings.map_provider === 'custom' ? settings.tile_url : undefined, attribution:settings.tile_attribution}, id=>markerCallback.current(id), {onDrawingEnd:()=>drawingCallback.current(false), onShape:setShape, onView:view=>saveScene(project.id, {view:{lat:view.center.lat, lng:view.center.lng, zoom:view.zoom}})});
+    const map = new MapAdapter((ids, mode) => callback.current(ids, mode), {url:settings.map_provider === 'custom' ? settings.tile_url : undefined, attribution:settings.tile_attribution}, id=>markerCallback.current(id), {onStopHover:id=>hoverCallback.current(id), onDrawingEnd:()=>drawingCallback.current(false), onShape:setShape, onView:view=>saveScene(project.id, {view:{lat:view.center.lat, lng:view.center.lng, zoom:view.zoom}})});
     const saved = readScene(project.id).view;
     fitted.current = saved != null;
     adapter.current = map;
@@ -87,11 +97,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
     const routes: RouteLine[] = [];
     const styles = getComputedStyle(document.documentElement);
     solution.drivers.forEach((d, index) => {
-      const probe = document.createElement('div');
-      probe.className = `driver-${index % 12 + 1}`;
-      document.body.append(probe);
-      const color = getComputedStyle(probe).getPropertyValue('--driver').trim() || styles.getPropertyValue('--c-primary');
-      probe.remove();
+      const color = driverColor(index, styles);
       const routeHidden = hidden.drivers.has(d.id);
       const points = [{lat: d.start_lat ?? project.depot_lat ?? 45.40021, lng: d.start_lng ?? project.depot_lng ?? -73.51757}];
       for (const step of d.steps) {
@@ -103,13 +109,13 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
         stops.push({id: v.id, lat: v.lat!, lng: v.lng!, label: String(step.stop_number), color, name: v.name});
       }
       points.push({lat:d.end_lat ?? points[0].lat,lng:d.end_lng ?? points[0].lng});
-      if (!routeHidden) routes.push({points, color});
+      if (!routeHidden) routes.push({points, color, driverId: d.id});
     });
     for (const u of solution.unserved) {
       if (u.visit?.lat != null && u.visit.lng != null && isStopVisible(u.visit.id, null, hidden)) stops.push({id: u.visit.id, lat: u.visit.lat, lng: u.visit.lng, label: '–', color: '#888', name: u.visit.name});
     }
     stops.push({id: -1, lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757, label: '', color: '#fff', name: 'Depot', depot: true});
-    adapter.current?.setRoutes(routes);
+    routesRef.current = routes;
     adapter.current?.setStops(stops, () => {
       console.debug('dispatch-map-render', JSON.stringify({markers: stops.length - 1, routes: routes.length, elapsed_ms: performance.now() - began}));
       onRendered(solution.id);
@@ -118,18 +124,34 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   }, [solution.id, project.id, project.settings, onRendered, hidden.drivers, hidden.stops]);
 
   useEffect(() => adapter.current?.setSelection([...selected]), [selected, solution.id, project.id, project.settings]);
+  useEffect(() => adapter.current?.setHover(hovered), [hovered, solution.id, drawing]);
   useEffect(() => {
     const data = road?.data;
     if (!data?.geometry) { adapter.current?.clearRoadRoute(); return; }
     const index = solution.drivers.findIndex(d => d.id === road!.driverId);
     if (index < 0) { adapter.current?.clearRoadRoute(); return; }
-    const probe = document.createElement('div');
-    probe.className = `driver-${index % 12 + 1}`;
-    document.body.append(probe);
-    const color = getComputedStyle(probe).getPropertyValue('--driver').trim() || getComputedStyle(document.documentElement).getPropertyValue('--c-primary');
-    probe.remove();
+    const color = driverColor(index, getComputedStyle(document.documentElement));
     adapter.current?.setRoadRoute(data.geometry.coordinates.map(([lng, lat]) => ({lat, lng})), color);
   }, [road?.data, road?.driverId, solution.id, project.id, project.settings]);
+  useEffect(() => {
+    const tokens = getComputedStyle(document.documentElement);
+    const colors = solution.drivers.map((_, index) => driverColor(index, tokens));
+    adapter.current?.setRoadOverlay(roadOverlayLines(solution.drivers, overlayDrivers, hidden.drivers, colors, road?.driverId ?? null));
+  }, [overlayDrivers, road?.driverId, solution.id, project.id, project.settings, hidden.drivers]);
+  // 已有道路折线的车辆不再重复绘制直线连接段。
+  // Isolate / drag / toggle-off / offline leave overlayDrivers empty or focused, so the schematic returns.
+  useEffect(() => {
+    const covered = new Set<number>();
+    if (overlayDrivers && road?.driverId == null) {
+      for (const d of solution.drivers) {
+        const payload = overlayDrivers.find(p => p.driver_id === d.id);
+        if (payload?.geometry && (payload.geometry.coordinates?.length ?? 0) >= 2 && !hidden.drivers.has(d.id)) covered.add(d.id);
+      }
+    }
+    const kept = routesRef.current.filter(r => r.driverId == null || !covered.has(r.driverId));
+    adapter.current?.setRoutes(kept);
+    console.debug('dispatch-schematic', JSON.stringify({schematic: kept.length, covered: covered.size}));
+  }, [overlayDrivers, road?.driverId, solution.id, project.id, project.settings, hidden.drivers, hidden.stops]);
   useEffect(() => {
     adapter.current?.setDrawing(drawing);
     if (!drawing) return;
@@ -142,10 +164,13 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
     <div ref={host} className="map-canvas" aria-label="配送地图"/>
     <div className="map-tools">
       <button aria-pressed={drawing} onClick={() => onDrawingChange(!drawing)}>{drawing ? '停止圈选' : '圈选'}</button>
+      <button aria-pressed={showRoads} onClick={() => onShowRoadsChange(!showRoads)}>道路路径</button>
       {shape > 0 && <button onClick={() => {adapter.current?.clearShape();onSelect([],'replace');}} aria-label="清除已绘顶点">Clear</button>}
       {drawing && <small>单击落顶点，按住左键拖动平移；点回起点或双击闭合，Esc 退出圈选</small>}
       {!drawing && shape > 0 && <small>已保留 {shape} 个顶点，切回圈选可继续编辑</small>}
     </div>
+    {showRoads && !road && overlayDrivers && overlayDrivers.length > 0 && overlayDrivers.every(p => p.status !== 'ok') &&
+      <p className="road-offline">道路路径离线：显示站序示意线。{overlayDrivers.find(p => p.reason)?.reason}</p>}
     <StopSearch solution={solution} hidden={hidden} drawing={drawing} onOpen={onStopClick} onLocate={onLocate} onShowRoute={onShowRoute}/>
     {road && <div className="map-road-panel" role="region" aria-label="道路路线">
       <header>

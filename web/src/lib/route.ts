@@ -1,11 +1,12 @@
 export type ProjectView = 'plan' | 'drivers' | 'stops' | 'upload' | 'export' | 'settings';
-export type Route = {project: null; view: 'projects'} | {project: number; view: ProjectView};
+export type Route = {project: null; view: 'projects' | 'planning'} | {project: number; view: ProjectView};
 
 const VIEWS: ProjectView[] = ['plan', 'drivers', 'stops', 'upload', 'export', 'settings'];
 
 export const projectList: Route = {project: null, view: 'projects'};
 
 export function parseHash(hash: string): Route {
+  if (hash === '#/lab/planning') return {project: null, view: 'planning'};
   const match = /^#\/p\/(\d+)(?:\/([a-z]+))?/.exec(hash);
   if (!match) return projectList;
   const id = Number(match[1]);
@@ -15,6 +16,7 @@ export function parseHash(hash: string): Route {
 }
 
 export function hrefFor(route: Route): string {
+  if (route.view === 'planning') return '#/lab/planning';
   return route.project == null ? '#/projects' : `#/p/${route.project}/${route.view}`;
 }
 

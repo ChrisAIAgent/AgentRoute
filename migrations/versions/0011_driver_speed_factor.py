@@ -1,7 +1,7 @@
-"""Add driver.speed_factor (Routific legacy Driving Speed multiplier, NULL = 100%).
+"""Add driver.speed_factor (speed multiplier for travel time, NULL = 100%).
 
 Historical speed_kmh values are left untouched: a stored 52 km/h cannot be proven
-to have come from a 130% ratio, so no factor is back-filled (docs/18 §4).
+to have come from a 130% ratio, so no factor is back-filled.
 """
 from alembic import op
 import sqlalchemy as sa

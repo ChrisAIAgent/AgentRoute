@@ -5,6 +5,7 @@ import type {Solution,Step,PlannedDriver} from '../types';
 import {hhmm} from '../lib/time';
 import {displayDistance} from '../lib/units';
 import {cssPx} from '../lib/tokens';
+import {driverColorClass} from '../lib/driverColors';
 import {placeLabels,type Leg} from '../lib/labels';
 import {isEmptyDriver,visibleDriverRows} from '../lib/visibility';
 import type {Landing} from '../lib/drag';
@@ -84,15 +85,17 @@ function RouteMenu({state,busy,onAction,onClose}:{state:MenuState;busy:boolean;o
 }
 
 interface Props {
+  hovered:number|null;onHover:(id:number|null)=>void;
   projectId:number;solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number,shift?:boolean,toggle?:boolean)=>void;busy:boolean;distanceUnit?:string;
   locks:Map<number,boolean>;onToggleLock:(id:number)=>void;savingLock:boolean;
   showDistance?:boolean;hideEmpty?:boolean;hiddenDrivers?:Set<number>;onToggleDriver?:(id:number)=>void;suspended?:boolean;
   insertion?:Landing|null;group?:number[];onRouteAction?:(driverId:number,action:RouteAction)=>void;
 }
 
-export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,locks,onToggleLock,savingLock,suspended=false,insertion=null,group=[],onRouteAction}:Props,ref) {
+export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,locks,onToggleLock,savingLock,suspended=false,insertion=null,group=[],onRouteAction,hovered,onHover}:Props,ref) {
   const [zoom,setZoom]=useState(1);
   const [fullShift,setFullShift]=useState(false);
+  const [focusedVisit,setFocusedVisit]=useState<number|null>(null);
   const bounds=useMemo(()=>{
     const times=solution.drivers.filter(d=>d.steps.some(s=>s.visit_id!=null)).flatMap(d=>[d.steps[0].arrival_min,d.steps[d.steps.length-1].arrival_min]);
     if(fullShift||!times.length)return solution.timeline;
@@ -130,7 +133,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
     const z=new Map<number,number>();
     clusters.forEach(c=>c.items.forEach((b,idx)=>z.set(b.s.id,2+idx)));
     // Color stays bound to the driver's position in the plan, so hiding rows never recolors routes.
-    return {d,blocks,clusters,z,colorClass:`driver-${i%12+1}`};
+    return {d,blocks,clusters,z,colorClass:driverColorClass(i)};
   }),[solution,start_min,scale]);
   const rows=useMemo(()=>{
     const visible=visibleDriverRows(solution.drivers,hideEmpty);
@@ -181,20 +184,27 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
   const rowIndex=useCallback((driverId:number)=>rows.findIndex(r=>r.d.id===driverId),[rows]);
   useImperativeHandle(ref,()=>({
     scrollToVisit(visitId){
-      const el=host.current;if(!el)return;
+      const el=host.current;if(!el?.clientHeight||suspended)return;
       const layout=rows.find(r=>r.d.steps.some(s=>s.visit_id===visitId));
       if(!layout)return;
       const step=layout.d.steps.find(s=>s.visit_id===visitId)!;
       const left=((step.start_min??step.arrival_min)-start_min)*scale;
+      setFocusedVisit(visitId);
       el.scrollLeft=Math.max(0,left-(el.clientWidth-DRIVER_COL)/2);
-      el.scrollTop=Math.max(0,HEADER_H+rowIndex(layout.d.id)*ROW_H-(el.clientHeight-ROW_H)/2);
+      el.scrollTop=Math.max(0,rowIndex(layout.d.id)*ROW_H-(el.clientHeight-HEADER_H-ROW_H)/2);
     },
     scrollToDriver(driverId){
       const el=host.current,index=rowIndex(driverId);if(!el||index<0)return;
       el.scrollTop=Math.max(0,HEADER_H+index*ROW_H-(el.clientHeight-ROW_H)/2);
     },
-  }),[rows,rowIndex,scale,start_min]);
-  return <div ref={attach} className={`gantt-scroll ${expanded?'expanded':''}`}><div className="gantt" style={{width:DRIVER_COL+width}}>
+  }),[rows,rowIndex,scale,start_min,suspended]);
+  return <div ref={attach} className={`gantt-scroll ${expanded?'expanded':''}`} onMouseOver={event=>{
+    const block = (event.target as Element).closest<HTMLElement>('.gantt-block[data-visit-id]');
+    if (block && !group.length) onHover(Number(block.dataset.visitId));
+  }} onMouseOut={event=>{
+    const block = (event.target as Element).closest<HTMLElement>('.gantt-block[data-visit-id]');
+    if (block && !block.contains(event.relatedTarget as Node | null)) onHover(null);
+  }}><div className="gantt" style={{width:DRIVER_COL+width}}>
     <div className="gantt-axis"><div className="driver-heading">Driver · Load · Time <button title="切换路线时段与完整班次" aria-pressed={fullShift} onClick={()=>setFullShift(!fullShift)}>↔</button><button title="切换全览与两倍缩放" aria-pressed={zoom>1} onClick={()=>setZoom(zoom===1?2:1)}>{zoom===1?"＋":"全览"}</button></div><div className="time-heading" style={{width}}>{ticks.filter(t=>t%labelStep===0&&visible((t-start_min)*scale)).map(t=><span key={t} className={t%60===0?'hour':''} style={{left:(t-start_min)*scale}}>{hhmm(t)}</span>)}</div></div>
     {rows.map(({d,blocks,clusters,z,colorClass})=>{
       const over=solution.warnings.some(w=>w.code==='OVER_CAPACITY'&&w.driver_id===d.id);
@@ -259,7 +269,8 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
             const late=visitWarnings.some(w=>w.code==='LATE');
             const warning=visitWarnings.length>1?'multi':late?'late':visitWarnings.length?'other':null;
             const showWarning=warning!=null&&blockWidth>=24;
-            return <DragVisit key={s.id} id={`gantt-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:d.id,visitId:s.visit_id!}} className={`gantt-block${compact?' compact':''}${late?' late':''}${showWarning?' has-warning':''}${s.visit_id===edgeBefore?' edge-before':''}${s.visit_id===edgeAfter?' edge-after':''}`} selected={selected.has(s.visit_id!)} inGroup={groupSet.has(s.visit_id!)} disabled={busy} onSelect={onSelect} attributes={{'data-step-id':s.id,'data-visit-id':s.visit_id,'data-arrival-min':s.arrival_min,'data-start-min':s.start_min,'data-finish-min':s.finish_min,'data-warning':warning??''}} style={{left,width:blockWidth,top:BLOCK_TOP,zIndex:z.get(s.id)}} title={`${s.visit?.name} · 到达 ${hhmm(s.arrival_min)} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 时间窗 ${s.visit?.tw_start==null?'不限':hhmm(s.visit.tw_start)}–${s.visit?.tw_end==null?'不限':hhmm(s.visit.tw_end)} · 货量 ${s.load} · 里程 ${displayDistance(s.distance_km??0,distanceUnit)}`}>
+            const focused = !group.length && ((s.visit_id===focusedVisit && selected.has(s.visit_id!)) || s.visit_id===hovered);
+            return <DragVisit key={s.id} id={`gantt-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:d.id,visitId:s.visit_id!}} className={`gantt-block${s.visit_id===hovered?' visit-hovered':''}${compact?' compact':''}${late?' late':''}${showWarning?' has-warning':''}${s.visit_id===edgeBefore?' edge-before':''}${s.visit_id===edgeAfter?' edge-after':''}`} selected={selected.has(s.visit_id!)} inGroup={groupSet.has(s.visit_id!)} disabled={busy} onSelect={onSelect} attributes={{'data-step-id':s.id,'data-visit-id':s.visit_id,'data-arrival-min':s.arrival_min,'data-start-min':s.start_min,'data-finish-min':s.finish_min,'data-warning':warning??''}} style={{left,width:blockWidth,top:BLOCK_TOP,zIndex:focused?z.size+6:z.get(s.id)}} title={`${s.visit?.name} · 到达 ${hhmm(s.arrival_min)} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 时间窗 ${s.visit?.tw_start==null?'不限':hhmm(s.visit.tw_start)}–${s.visit?.tw_end==null?'不限':hhmm(s.visit.tw_end)} · 货量 ${s.load} · 里程 ${displayDistance(s.distance_km??0,distanceUnit)}`}>
               {showNumber&&<strong>{s.stop_number}</strong>}
               {showWarning&&(warning==='late'?<Clock size={9} className="block-warning" aria-label="迟到"/>:<AlertTriangle size={9} className="block-warning" aria-label="告警"/>)}
             </DragVisit>;
