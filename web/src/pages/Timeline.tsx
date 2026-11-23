@@ -17,7 +17,7 @@ import type {MapHandle} from '../components/MapPanel';
 import type {GanttHandle} from '../components/Gantt';
 import MapSplit from '../components/MapSplit';
 import PlanFooter from '../components/PlanFooter';
-import {UnservedRail,UnservedDrawer} from '../components/Unserved';
+import {UnservedRail,UnservedDrawer,type UnservedHandle} from '../components/Unserved';
 import {mergeSelection} from '../lib/map/geometry';
 import {pruneSelection,visibleVisitIds,type Hidden} from '../lib/visibility';
 import {readScene,saveScene} from '../lib/scene';
@@ -70,6 +70,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   const scene=useMemo(()=>readScene(project.id),[project.id]);
   const [hoveredStop,setHoveredStop]=useState<number|null>(null);
   const mapRef=useRef<MapHandle>(null),ganttRef=useRef<GanttHandle>(null);
+  const railRef=useRef<UnservedHandle>(null),drawerRef=useRef<UnservedHandle>(null);
   const [jobId,setJobId]=useState<string|null>(()=>localStorage.getItem(`solve-${project.id}`)),[job,setJob]=useState<Job|null>(null);
   const [renderingSolutionId, setRenderingSolutionId] = useState<number | null>(null);
   const [starting,setStarting]=useState(false),[expanded,setExpanded]=useState(false),[error,setError]=useState('');
@@ -170,10 +171,14 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     void plan.reload().catch(onError);
   },[inputKey,plan.reload,onError]);
   const locateStop=useCallback((id:number)=>{mapRef.current?.locateStop(id);ganttRef.current?.scrollToVisit(id);},[]);
+  // 未分配停点不在甘特行内：定位到未分配栏条目（抽屉展开时同步定位），已分配的仍滚到甘特块。
   const openMapStop=useCallback((id:number)=>{
     openStop(id);
-    ganttRef.current?.scrollToVisit(id);
-  },[openStop]);
+    if(solution?.unserved.some(u=>u.visit_id===id)){
+      railRef.current?.locate(id);
+      if(drawerOpen)drawerRef.current?.locate(id);
+    }else ganttRef.current?.scrollToVisit(id);
+  },[openStop,solution,drawerOpen]);
   const locateRoute=useCallback((driverId:number)=>{mapRef.current?.locateRoute(driverId);ganttRef.current?.scrollToDriver(driverId);},[]);
   const [swapFor,setSwapFor]=useState<number|null>(null);
   const swapRoutes=useCallback(async(a:number,b:number)=>{
@@ -455,9 +460,9 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
       {(view==='timeline'||manage)&&<MapSplit projectId={project.id} lasso={drawing} expanded={expanded} history={manage?undefined:history}
         details={!manage&&detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onDelete={()=>{if(confirm('从项目删除停点 '+detailVisit.name+'？'))void deleteSelected([detailVisit.id]);}} onClose={closeStop} onEdit={()=>setEditing(true)} hidden={hiddenStops.has(detailVisit.id)} onToggleHidden={()=>toggleStop(detailVisit.id)} distanceKm={detailOwner?.step.distance_km} distanceUnit={settings.distance_unit} onLocate={()=>locateStop(detailVisit.id)} onLocateRoute={()=>detailOwner&&locateRoute(detailOwner.driver.id)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}
         map={<MapPanel hovered={activeId==null&&!drawing?hoveredStop:null} onHover={setHoveredStop} ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openMapStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver} road={activeId==null&&roadDriver!=null?{driverId:roadDriver,data:roadData&&roadData.solution_id===solution.id&&roadData.driver_id===roadDriver?roadData:null,loading:roadLoading,error:roadError}:null} onRoadClose={()=>setRoadDriver(null)} overlayDrivers={activeId==null&&showRoads?roadOverlay:null} showRoads={showRoads} onShowRoadsChange={setShowRoads}/>}>
-        <UnservedRail solution={solution} selected={selected} busy={busy} onSelect={openStop} onOpen={()=>setDrawerOpen(!drawerOpen)} drawerOpen={drawerOpen} group={group}/>
+        <UnservedRail ref={railRef} solution={solution} selected={selected} busy={busy} onSelect={openStop} onOpen={()=>setDrawerOpen(!drawerOpen)} drawerOpen={drawerOpen} group={group}/>
         <Gantt hovered={activeId==null&&!drawing?hoveredStop:null} onHover={setHoveredStop} ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={(id,shift,toggle)=>{openStop(id,shift,toggle);if(!shift&&!toggle)requestAnimationFrame(()=>mapRef.current?.locateStop(id));}} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} locks={locks} onToggleLock={toggleLock} savingLock={savingLock} onToggleDriver={toggleDriver} suspended={!!manage} insertion={previewKey?(preview?.key===previewKey?preview.location:null):landing?.mode==='optimize'?null:landing} group={group} onRouteAction={routeAction}/>
-        {drawerOpen&&<UnservedDrawer solution={solution} selected={selected} busy={busy} detail={item=>reasonDetail(item.detail,solution)} onSelect={openStop} onClose={()=>setDrawerOpen(false)} onForceAll={()=>void plan.write('force-schedule-all')} group={group}/>}
+        {drawerOpen&&<UnservedDrawer ref={drawerRef} solution={solution} selected={selected} busy={busy} detail={item=>reasonDetail(item.detail,solution)} onSelect={openStop} onClose={()=>setDrawerOpen(false)} onForceAll={()=>void plan.write('force-schedule-all')} group={group}/>}
         {managePanel}
       </MapSplit>}
       {view==='dispatch'&&!manage&&<DispatchTable project={project} solution={solution} changed={changed} onError={onError} onSwap={swapRoutes}/>}

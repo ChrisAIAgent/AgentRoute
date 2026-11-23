@@ -58,11 +58,12 @@ export function shiftRange(solution:Solution,anchor:number,click:number):number[
   return a<0||b<0?null:ids.slice(Math.min(a,b),Math.max(a,b)+1);
 }
 
-/** A selection spanning several rows only moves the grabbed stop's own row, in its original order. */
+/** Ctrl/Shift 跳选保留点击顺序：整组按选择序插入目标位置，不按路线序重排。
+ *  Set 的插入序即点击序，取消后重新选入的停点自然排在序列末尾。 */
 export function dragGroup(solution:Solution,selected:Set<number>,grabbed:number):number[] {
   if(!selected.has(grabbed))return [grabbed];
-  const order=[...solution.drivers.flatMap(routeIds),...solution.unserved.map(u=>u.visit_id)];
-  const group=order.filter(id=>selected.has(id));
+  const alive=new Set([...solution.drivers.flatMap(routeIds),...solution.unserved.map(u=>u.visit_id)]);
+  const group=[...selected].filter(id=>alive.has(id));
   return group.length?group:[grabbed];
 }
 

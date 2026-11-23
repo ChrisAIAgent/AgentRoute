@@ -67,12 +67,53 @@ describe('shift range and group drag',()=>{
     expect(shiftRange(s,10,30)).toBeNull();
     expect(shiftRange(s,90,10)).toBeNull();
   });
-  it('moves all selected visits in route order across drivers',()=>{
+  it('keeps click order across drivers and the unassigned pool',()=>{
     const s=plan({1:[10,20,30,40],2:[50,60]},[90,91]);
-    expect(dragGroup(s,new Set([40,20,30]),20)).toEqual([20,30,40]);
+    expect(dragGroup(s,new Set([40,20,30]),20)).toEqual([40,20,30]);
     expect(dragGroup(s,new Set([20,50]),50)).toEqual([20,50]);
     expect(dragGroup(s,new Set([20,30]),99)).toEqual([99]);
-    expect(dragGroup(s,new Set([91,90]),90)).toEqual([90,91]);
+    expect(dragGroup(s,new Set([91,90]),90)).toEqual([91,90]);
+  });
+  it('puts a deselected then reselected stop at the end of the sequence',()=>{
+    const s=plan({1:[10,20,30,40],2:[50,60]},[90,91]);
+    const selected=new Set([40,20,30]);
+    selected.delete(20);selected.add(20);
+    expect(dragGroup(s,selected,40)).toEqual([40,30,20]);
+  });
+  it('drops ids that no longer exist without losing the rest',()=>{
+    const s=plan({1:[10,20]},[90]);
+    expect(dragGroup(s,new Set([90,999,10]),10)).toEqual([90,10]);
+  });
+});
+
+describe('ordered cross-car jump selection lands in click order',()=>{
+  // 需求原例：点击 4、6、19 后拖到第 20 站之后，结果严格为 20、4、6、19。
+  const twenty=Array.from({length:20},(_,i)=>101+i);
+  const routes={1:twenty,2:[4,6]};
+  const clicked=new Set([4,6,19]);
+  it('appends the clicked sequence after the last stop',()=>{
+    const s=plan(routes,[19]);
+    const landing=resolveLanding(s,dragGroup(s,clicked,19),{kind:'block',driverId:1,visitId:120,after:true})!;
+    expect(landing.group).toEqual([4,6,19]);
+    expect(landing.moves).toEqual([
+      {visit_id:4,driver_id:1,position:21},{visit_id:6,driver_id:1,position:22},{visit_id:19,driver_id:1,position:23}]);
+    const applied=apply(routes,[19],landing.moves);
+    expect(applied.orders[0]).toEqual([...twenty,4,6,19]);
+    expect(applied.orders[1]).toEqual([]);
+    expect(applied.pending).toEqual([]);
+  });
+  it('inserts mid-route, into an empty car, and never duplicates or loses a stop',()=>{
+    const s=plan(routes,[19]);
+    const group=dragGroup(s,clicked,4);
+    const middle=apply(routes,[19],resolveLanding(s,group,{kind:'block',driverId:1,visitId:110})!.moves);
+    expect(middle.orders[0]).toEqual([...twenty.slice(0,9),4,6,19,...twenty.slice(9)]);
+    const empty=apply({1:twenty,2:[]},[19],resolveLanding(plan({1:twenty,2:[]},[19]),group,{kind:'row',driverId:2},false,600)!.moves);
+    expect(empty.orders[1]).toEqual([4,6,19]);
+    for(const applied of [middle,empty]){
+      const all=[...applied.orders.flat(),...applied.pending];
+      expect(new Set(all).size).toBe(all.length);
+      expect(all.sort((a,b)=>a-b)).toEqual([...twenty,4,6,19].sort((a,b)=>a-b));
+    }
   });
 });
 

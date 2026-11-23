@@ -8,6 +8,7 @@ export interface StopMarker extends GeoPoint {
   color: string;
   name: string;
   depot?: boolean;
+  unassigned?: boolean;
 }
 
 export interface RouteLine {
@@ -406,19 +407,26 @@ export class MapAdapter {
 
   private addStop(stop: StopMarker): void {
     const html = document.createElement('span');
-    html.className = stop.depot ? 'map-depot' : `map-stop${stop.label === '–' ? ' unassigned-marker' : ''}`;
+    html.className = stop.depot ? 'map-depot' : `map-stop${stop.unassigned ? ' unassigned-marker' : ''}`;
     html.textContent = stop.depot ? '⌂' : stop.label;
     html.style.backgroundColor = stop.color;
     html.style.setProperty('--pin', stop.color);
-    // docs/11 §8.3: hits are judged at the pin tip, so the tip anchors the coordinate, not the circle centre.
+    // 落点圆点中心对准经纬度：外框 28×36，锚点 (14,33)，圆形主体沿用优化前的 28px。
+    // 外圈只描圆形主体，不缩放，选中/悬停时地理锚点不动。
     const marker = new StopPin([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker',
-      iconSize: stop.depot ? [28, 28] : [28, 34], iconAnchor: stop.depot ? [14, 14] : [14, 34]})});
+      iconSize: stop.depot ? [28, 28] : [28, 36], iconAnchor: stop.depot ? [14, 14] : [14, 33]})});
     marker.bindTooltip(stop.name);
     marker.on('mouseover', () => { if (!stop.depot && !this.enabled) this.hooks.onStopHover?.(stop.id); });
     marker.on('mouseout', () => { if (!stop.depot) this.hooks.onStopHover?.(null); });
     marker.on('click', event => {
       if (this.enabled || stop.depot) return;
-      const multi = (event.originalEvent as MouseEvent).shiftKey;
+      const original = event.originalEvent as MouseEvent;
+      // Ctrl/Cmd 切换选择并保留点击顺序；不触发定位，地图视野保持稳定。
+      if (original.ctrlKey || original.metaKey) {
+        this.onSelect([stop.id], this.selected.has(stop.id) ? 'subtract' : 'union');
+        return;
+      }
+      const multi = original.shiftKey;
       this.onSelect([stop.id], multi ? 'union' : 'replace');
       if (!multi) this.onStopClick?.(stop.id);
     });

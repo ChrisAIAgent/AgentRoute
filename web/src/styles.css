@@ -220,15 +220,16 @@ progress { accent-color: var(--c-primary); }
 .map-search-results::-webkit-scrollbar-track { background:var(--c-bg-subtle); }
 .map-search-results::-webkit-scrollbar-thumb { background:var(--c-border-strong); border-radius:4px; }
 .map-search-results::-webkit-scrollbar-thumb:hover { background:var(--c-text-muted); }
-.map-stop,.map-depot { display:grid; place-items:center; width:28px; height:28px; color:white; border:2px solid white; border-radius:50%; box-shadow:0 1px 3px #444; font-size:11px; }
-/* docs/11 §8.3: the lasso judges the pin tip, so the tip — not the circle centre — sits on the coordinate.
-   25px + the 2px border + the 7px tip = the 34px icon anchor, so the painted point is the hit point. */
-.map-stop { position:relative; text-shadow:0 1px 2px rgb(0 0 0 / 65%); }
-.map-stop::after { content:''; position:absolute; left:50%; top:25px; transform:translateX(-50%); width:0; height:0; border-left:6px solid transparent; border-right:6px solid transparent; border-top:7px solid var(--pin); }
-.map-depot { color:#333; }
-.unassigned-marker { background:white!important; color:#666; border-color:#888; }
-.map-selected span { outline:2px solid #222; transform:scale(1.25); }
-.map-hovered .map-stop { outline: 3px solid #172e3a; transform: scale(1.3); }
+.map-depot { display:grid; place-items:center; width:28px; height:28px; color:#333; border:2px solid white; border-radius:50%; box-shadow:0 1px 3px #444; font-size:11px; }
+/* 圆形主体沿用优化前的 28px，细尖 10px + 落点圆点 6px，外框 28×36。
+   border-box 下伪元素相对 2px 白边内缘定位，圆点中心落在外框 (14,33)，即 iconAnchor。
+   选中/悬停只描圆形主体外圈，不缩放，地理锚点保持不动。 */
+.map-stop { position:relative; display:grid; place-items:center; width:28px; height:28px; color:white; border:2px solid white; border-radius:50%; box-shadow:0 1px 3px #444; font-size:11px; font-weight:700; text-shadow:0 1px 2px rgb(0 0 0 / 65%); }
+.map-stop::before { content:''; position:absolute; top:21px; left:9px; width:0; height:0; border-left:3px solid transparent; border-right:3px solid transparent; border-top:10px solid var(--pin); }
+.map-stop::after { content:''; position:absolute; top:28px; left:9px; width:6px; height:6px; border-radius:50%; background:var(--pin); border:1px solid white; }
+.unassigned-marker { background:#71858d!important; color:white; border-color:white; }
+.map-selected .map-stop { outline:2px solid #183c50; outline-offset:1px; }
+.map-hovered .map-stop { outline:2px solid color-mix(in srgb, var(--pin) 40%, transparent); outline-offset:2px; }
 .gantt-block.visit-hovered { background: var(--driver); color: #fff; box-shadow: 0 0 0 2px white, 0 0 0 3px var(--driver); }
 /* 600+ DOM pins: cache the marker pane as one composited layer so panning translates a raster instead of repainting every pin shadow per frame. */
 .leaflet-marker-pane { will-change: transform; }
@@ -412,6 +413,8 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .rail-count { width:auto; padding-inline:7px; font-size:12px; }
 .rail-chips { flex-direction:row; width:auto; overflow-x:auto; overflow-y:hidden; }
 .rail-chip { width:auto; min-width:25px; padding-inline:3px; font-size:12px; }
+/* 地图点击未分配停点后的定位高亮，约 1.5 秒后由组件移除（data 属性不被 React 重渲染覆盖）。 */
+[data-located] { outline:2px solid #137cb4; outline-offset:1px; background:#e6f2fb; }
 .map-split > .stop-details { height:var(--map-ratio); bottom:auto; }
 .map-split.lasso-mode > .stop-details { height:100%; }
 .unserved-drawer,.manage-panel { right:0; }

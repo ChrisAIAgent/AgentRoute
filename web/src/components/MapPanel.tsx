@@ -112,7 +112,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
       if (!routeHidden) routes.push({points, color, driverId: d.id});
     });
     for (const u of solution.unserved) {
-      if (u.visit?.lat != null && u.visit.lng != null && isStopVisible(u.visit.id, null, hidden)) stops.push({id: u.visit.id, lat: u.visit.lat, lng: u.visit.lng, label: '–', color: '#888', name: u.visit.name});
+      if (u.visit?.lat != null && u.visit.lng != null && isStopVisible(u.visit.id, null, hidden)) stops.push({id: u.visit.id, lat: u.visit.lat, lng: u.visit.lng, label: '—', color: '#71858d', name: u.visit.name, unassigned: true});
     }
     stops.push({id: -1, lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757, label: '', color: '#fff', name: 'Depot', depot: true});
     routesRef.current = routes;
