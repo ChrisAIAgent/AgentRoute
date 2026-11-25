@@ -1,0 +1,173 @@
+/* ============================================================
+   设计令牌 · 唯一色值来源
+   规范见 docs/02-视觉设计规范.md
+   前端请勿在组件里手写 hex，一律 var(--xxx)
+   ============================================================ */
+
+:root {
+  /* ---------- 品牌与语义 ---------- */
+  --c-primary:        #469CFC;
+  --c-primary-hover:  #2E86E8;
+  --c-primary-soft:   #EBF4FF;
+
+  --c-text:           #2B3639;
+  --c-text-secondary: #485A5F;
+  --c-text-muted:     #91A1A7;
+
+  --c-border:         #E0E7E9;
+  --c-border-strong:  #B5C4C9;
+  --c-bg-app:         #E5E3DF;
+  --c-bg-surface:     #FFFFFF;
+  --c-bg-subtle:      #F5F7F8;
+
+  --c-danger:         #F16466;
+  --c-warning:        #FF9500;
+  --c-success:        #4CD964;
+  --c-info:           #469CFC;
+
+  --c-danger-soft:    rgba(241, 100, 102, .10);
+  --c-warning-soft:   rgba(255, 149, 0, .12);
+  --c-success-soft:   rgba(76, 217, 100, .12);
+
+  /* 迟到块：琥珀填充（ADR-022），文字沿用 --c-text */
+  --c-late:           #FFBC00;
+  --c-late-hover:     #CC9600;
+  --c-late-soft:      rgba(255, 188, 0, .16);
+
+  /* 主操作按钮：沿用 ChrisDispatch 既有琥珀／青绿 */
+  --c-reoptimize:       #FFCA08;
+  --c-reoptimize-hover: #E8B600;
+  --c-dispatch:         #00B99D;
+  --c-dispatch-hover:   #00A189;
+
+  /* ---------- 车辆配色（顺序即分配顺序） ---------- */
+  --d1: #FF4F57; --d1-strong: #8F2C31; --d1-soft: #FF8E93;
+  --d2: #FF8C18; --d2-strong: #8F4E0D; --d2-soft: #FFB56B;
+  --d3: #FBC400; --d3-strong: #8D6E00; --d3-soft: #FCD95C;
+  --d4: #20CA52; --d4-strong: #12712E; --d4-soft: #70DD90;
+  --d5: #00C8D2; --d5-strong: #007076; --d5-soft: #5CDCE2;
+  --d6: #399CFF; --d6-strong: #20578F; --d6-soft: #80C0FF;
+  --d7: #AA70F8; --d7-strong: #5F3F8B; --d7-soft: #C9A3FB;
+  --d8: #FF6F85; --d8-strong: #8F3E4A; --d8-soft: #FFA3B1;
+  --d9: #FFAA2E; --d9-strong: #8F5F1A; --d9-soft: #FFC979;
+  --d10: #F9D840; --d10-strong: #8B7924; --d10-soft: #FBE685;
+  --d11: #72DA20; --d11-strong: #407A12; --d11-soft: #A5E770;
+  --d12: #24D8B8; --d12-strong: #147967; --d12-soft: #73E6D2;
+  --d13: #31B9FF; --d13-strong: #1B688F; --d13-soft: #7BD2FF;
+  --d14: #CE77F6; --d14-strong: #73438A; --d14-soft: #E0A8F9;
+  --d15: #FF7D70; --d15-strong: #8F463F; --d15-soft: #FFACA3;
+  --d16: #FF9F62; --d16-strong: #8F5937; --d16-soft: #FFC29B;
+  --d17: #E9DD18; --d17-strong: #827C0D; --d17-soft: #F1E96B;
+  --d18: #63E288; --d18-strong: #377F4C; --d18-soft: #9BECB3;
+  --d19: #5EDCF4; --d19-strong: #357B89; --d19-soft: #98E9F8;
+  --d20: #6D92FF; --d20-strong: #3D528F; --d20-soft: #A2B9FF;
+  --d21: #C68AFF; --d21-strong: #6F4D8F; --d21-soft: #DBB4FF;
+  --d22: #FF7947; --d22-strong: #8F4428; --d22-soft: #FFA989;
+  --d23: #3ED782; --d23-strong: #237849; --d23-soft: #83E5AF;
+  --d24: #7884FF; --d24-strong: #434A8F; --d24-soft: #A9B0FF;
+
+  /* 未分配：固定，不参与轮转 */
+  --c-unserved:        #4A4847;
+  --c-unserved-strong: #3B3A39;
+  --c-unserved-soft:   #94918F;
+
+  /* ---------- 字体 ---------- */
+  --font-sans: Lato, "PingFang SC", "Microsoft YaHei", Helvetica, Arial, sans-serif;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-20: 20px;
+  --fs-24: 24px;
+  --fs-32: 32px;
+  --fs-tiny: 10px;
+  --fs-label: 11px;
+  --fs-body: 13px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-bold: 700;
+  --lh-tight: 1.25;
+  --lh-body: 1.5;
+
+  /* ---------- 间距 / 圆角 / 阴影 ---------- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 10px;
+  --r-action: 24px;
+
+  --shadow-1: 0 1px 2px rgba(43, 54, 57, .08);
+  --shadow-2: 0 4px 16px rgba(43, 54, 57, .12);
+
+  /* ---------- 尺寸 ---------- */
+  --h-topbar: 56px;
+  --w-rail: 220px;
+  --w-rail-collapsed: 48px;
+  --h-gantt-row: 45px;
+  --h-gantt-block: 27px;
+  --w-matrix-cell: 64px;
+  --h-matrix-cell: 36px;
+  --w-marker: 24px;
+
+  /* 分单工作台骨架（M6-04～10）：行高/块高/胶囊/底栏/窄条全部由此取值 */
+  --h-toolbar: 38px;
+  --h-gantt-header: 28px;
+  --h-footer: 53px;
+  --w-driver-col: 220px;
+  --w-unserved: 25px;
+  --gantt-block-top: 9px;
+  --w-block-min: 5px;
+  --h-pill: 16px;
+  --r-pill: 10px;
+  --sp-pill: 3px;
+  --h-rail-chip: 22px;
+  --w-drawer: 320px;
+
+  /* ---------- 动效 ---------- */
+  --t-fast: 120ms;
+  --t-base: 200ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+}
+
+/* 等宽数字：时间 / 里程 / 序号必须用 */
+.tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* 车辆色按方案中的固定司机顺序分配（1..24）。 */
+.driver-1 { --driver: var(--d1); --driver-strong: var(--d1-strong); --driver-soft: var(--d1-soft); }
+.driver-2 { --driver: var(--d2); --driver-strong: var(--d2-strong); --driver-soft: var(--d2-soft); }
+.driver-3 { --driver: var(--d3); --driver-strong: var(--d3-strong); --driver-soft: var(--d3-soft); }
+.driver-4 { --driver: var(--d4); --driver-strong: var(--d4-strong); --driver-soft: var(--d4-soft); }
+.driver-5 { --driver: var(--d5); --driver-strong: var(--d5-strong); --driver-soft: var(--d5-soft); }
+.driver-6 { --driver: var(--d6); --driver-strong: var(--d6-strong); --driver-soft: var(--d6-soft); }
+.driver-7 { --driver: var(--d7); --driver-strong: var(--d7-strong); --driver-soft: var(--d7-soft); }
+.driver-8 { --driver: var(--d8); --driver-strong: var(--d8-strong); --driver-soft: var(--d8-soft); }
+.driver-9 { --driver: var(--d9); --driver-strong: var(--d9-strong); --driver-soft: var(--d9-soft); }
+.driver-10 { --driver: var(--d10); --driver-strong: var(--d10-strong); --driver-soft: var(--d10-soft); }
+.driver-11 { --driver: var(--d11); --driver-strong: var(--d11-strong); --driver-soft: var(--d11-soft); }
+.driver-12 { --driver: var(--d12); --driver-strong: var(--d12-strong); --driver-soft: var(--d12-soft); }
+.driver-13 { --driver: var(--d13); --driver-strong: var(--d13-strong); --driver-soft: var(--d13-soft); }
+.driver-14 { --driver: var(--d14); --driver-strong: var(--d14-strong); --driver-soft: var(--d14-soft); }
+.driver-15 { --driver: var(--d15); --driver-strong: var(--d15-strong); --driver-soft: var(--d15-soft); }
+.driver-16 { --driver: var(--d16); --driver-strong: var(--d16-strong); --driver-soft: var(--d16-soft); }
+.driver-17 { --driver: var(--d17); --driver-strong: var(--d17-strong); --driver-soft: var(--d17-soft); }
+.driver-18 { --driver: var(--d18); --driver-strong: var(--d18-strong); --driver-soft: var(--d18-soft); }
+.driver-19 { --driver: var(--d19); --driver-strong: var(--d19-strong); --driver-soft: var(--d19-soft); }
+.driver-20 { --driver: var(--d20); --driver-strong: var(--d20-strong); --driver-soft: var(--d20-soft); }
+.driver-21 { --driver: var(--d21); --driver-strong: var(--d21-strong); --driver-soft: var(--d21-soft); }
+.driver-22 { --driver: var(--d22); --driver-strong: var(--d22-strong); --driver-soft: var(--d22-soft); }
+.driver-23 { --driver: var(--d23); --driver-strong: var(--d23-strong); --driver-soft: var(--d23-soft); }
+.driver-24 { --driver: var(--d24); --driver-strong: var(--d24-strong); --driver-soft: var(--d24-soft); }
+.driver-unserved {
+  --driver: var(--c-unserved);
+  --driver-strong: var(--c-unserved-strong);
+  --driver-soft: var(--c-unserved-soft);
+}

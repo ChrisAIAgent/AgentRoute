@@ -1,0 +1,38 @@
+{
+  "drivers": {
+    "name": ["Driver Name", "司机名称", "司机名"],
+    "phone": ["Phone", "电话"],
+    "plate": ["Plate", "车牌", "车牌号"],
+    "capacity": ["Capacity", "容量"],
+    "types": ["Types", "类型"],
+    "shift_start": ["Shift Start", "班次开始"],
+    "shift_end": ["Shift End", "班次结束"],
+    "start_address": ["Start Address", "起点地址"],
+    "start_lat": ["Start Latitude", "start_lat"],
+    "start_lng": ["Start Longitude", "start_lng"],
+    "end_address": ["End Address"],
+    "end_lat": ["End Latitude", "end_lat"],
+    "end_lng": ["End Longitude", "end_lng"],
+    "speed_kmh": ["Speed(km/h)", "speed_kmh"],
+    "driving_speed_ratio": ["Driving Speed"],
+    "break_start": ["Break Start"],
+    "break_end": ["Break End"]
+  },
+  "visits": {
+    "name": ["Name", "名称", "门店", "客户名"],
+    "address": ["Address", "地址"],
+    "lat": ["lat", "Latitude", "纬度"],
+    "lng": ["lng", "lon", "Longitude", "经度"],
+    "duration_min": ["Duration", "服务时长", "停留(分钟)"],
+    "load": ["Load", "载量", "件数"],
+    "tw_start": ["FromG", "Time window start", "开始时间"],
+    "tw_end": ["ToG", "Time window end", "结束时间"],
+    "types": ["Ref", "Types", "类型"],
+    "notes": ["Notes", "备注"],
+    "notes2": ["Internal Notes", "Notes2 Shop", "Notes 2", "内部备注"],
+    "phone": ["Phone"], "email": ["Email"], "photo_url": ["Photo Url"],
+    "custom:赠品": ["赠品"], "custom:大小件数量": ["大小件数量"],
+    "custom:联系ID": ["联系ID"], "custom:合并订单号": ["Orders", "合并订单号"],
+    "custom:支付方式": ["Payment Type", "支付方式"]
+  }
+}

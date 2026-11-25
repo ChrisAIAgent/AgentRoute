@@ -1,0 +1,258 @@
+import {forwardRef, memo, useEffect, useImperativeHandle, useRef, useState} from 'react';
+import {MapAdapter, type StopMarker, type RouteLine} from '../lib/map';
+import {isStopVisible, type Hidden} from '../lib/visibility';
+import {driverColor} from '../lib/driverColors';
+import {roadOverlayLines} from '../lib/road';
+import {readScene, saveScene} from '../lib/scene';
+import StopSearch from './StopSearch';
+import AssignDriverPicker from './AssignDriverPicker';
+import TacAssistant from './TacAssistant';
+import type {Project, Solution, RoadRoute} from '../types';
+import type {Move} from '../lib/drag';
+
+export interface MapHandle {
+  setHover(id: number | null): void;
+  locateStop: (visitId: number) => void;
+  locateRoute: (driverId: number) => void;
+}
+
+export interface RoadView {driverId:number;data:RoadRoute|null;loading:boolean;error:string}
+
+interface Props {
+  onHover: (id: number | null) => void;
+  project: Project;
+  solution: Solution;
+  selected: Set<number>;
+  onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void;
+  busy: boolean;
+  write: (action: 'steps', moves: Move[], optimize?:boolean, onSaved?:()=>void) => Promise<void>;
+  onStopClick: (id:number)=>void;
+  onRendered: (solutionId:number)=>void;
+  onDelete: (ids: number[]) => Promise<void>;
+  drawing: boolean;
+  onDrawingChange: (value:boolean)=>void;
+  hidden: Hidden;
+  onLocate: (visitId:number)=>void;
+  onShowRoute: (driverId:number)=>void;
+  road: RoadView|null;
+  onRoadClose: ()=>void;
+  overlayDrivers: RoadRoute[]|null;
+  showRoads: boolean;
+  onShowRoadsChange: (value:boolean)=>void;
+  onTacApplied?: ()=>void;
+}
+
+export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, onHover, onTacApplied}: Props, ref) {
+  const host = useRef<HTMLDivElement>(null);
+  const adapter = useRef<MapAdapter>();
+  const hoverCallback = useRef(onHover);
+  hoverCallback.current = onHover;
+  const callback = useRef(onSelect);
+  callback.current = onSelect;
+  const markerCallback = useRef(onStopClick);
+  markerCallback.current = onStopClick;
+  const drawingCallback = useRef(onDrawingChange);
+  drawingCallback.current = onDrawingChange;
+  const solutionRef = useRef(solution);
+  solutionRef.current = solution;
+  const fitted = useRef(false);
+  const routesRef = useRef<RouteLine[]>([]);
+  const [shape, setShape] = useState(0);
+  const [driverId, setDriverId] = useState<number | null>(null);
+  const [assignedTarget, setAssignedTarget] = useState<{driverId: number; sequence: number} | null>(null);
+  const assignmentSequence = useRef(0);
+  const [optimize, setOptimize] = useState(true);
+  const [deleting, setDeleting] = useState(false);
+  const readOnly = Boolean(project.read_only);
+  const reason = busy ? '求解进行中，暂不可改派' : readOnly ? '该项目已锁定' : !selected.size ? '先圈选停点' : '';
+  const visits = [...solution.drivers.flatMap(d => d.steps.flatMap(s => s.visit ? [s.visit] : [])), ...solution.unserved.flatMap(u => u.visit ? [u.visit] : [])];
+  const missing = visits.filter(v => v.lat == null || v.lng == null);
+  const missingSelected = missing.filter(v => selected.has(v.id)).length;
+  const driver = solution.drivers.find(d => d.id === driverId);
+
+  useImperativeHandle(ref, () => ({
+    setHover: id => adapter.current?.setHover(id),
+    locateStop(visitId) {
+      const visit = [...solutionRef.current.drivers.flatMap(d => d.steps.map(s => s.visit)), ...solutionRef.current.unserved.map(u => u.visit)].find(v => v?.id === visitId);
+      if (visit?.lat != null && visit.lng != null) adapter.current?.panTo({lat: visit.lat, lng: visit.lng});
+    },
+    locateRoute(driverId) {
+      const driver = solutionRef.current.drivers.find(d => d.id === driverId);
+      if (!driver) return;
+      const points = driver.steps.flatMap(s => s.visit?.lat != null && s.visit.lng != null ? [{lat: s.visit.lat, lng: s.visit.lng}] : []);
+      const depot = {lat: driver.start_lat ?? project.depot_lat ?? 45.40021, lng: driver.start_lng ?? project.depot_lng ?? -73.51757};
+      adapter.current?.fitPoints([depot, ...points]);
+    },
+  }), [project.depot_lat, project.depot_lng]);
+
+  useEffect(() => {
+    const settings = JSON.parse(project.settings || '{}');
+    const map = new MapAdapter((ids, mode) => callback.current(ids, mode), {url:settings.map_provider === 'custom' ? settings.tile_url : undefined, attribution:settings.tile_attribution}, id=>markerCallback.current(id), {onStopHover:id=>hoverCallback.current(id), onDrawingEnd:()=>drawingCallback.current(false), onShape:setShape, onView:view=>saveScene(project.id, {view:{lat:view.center.lat, lng:view.center.lng, zoom:view.zoom}})});
+    const saved = readScene(project.id).view;
+    fitted.current = saved != null;
+    adapter.current = map;
+    map.mount(host.current!, saved ? {lat: saved.lat, lng: saved.lng} : {lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757}, saved?.zoom ?? 10);
+    if (saved) map.restoreView({center: {lat: saved.lat, lng: saved.lng}, zoom: saved.zoom});
+    return () => map.destroy();
+  }, [project.id, project.settings]);
+
+  useEffect(() => {
+    const began = performance.now();
+    const stops: StopMarker[] = [];
+    const routes: RouteLine[] = [];
+    const styles = getComputedStyle(document.documentElement);
+    solution.drivers.forEach((d, index) => {
+      const color = driverColor(index, styles);
+      const routeHidden = hidden.drivers.has(d.id);
+      const points = [{lat: d.start_lat ?? project.depot_lat ?? 45.40021, lng: d.start_lng ?? project.depot_lng ?? -73.51757}];
+      for (const step of d.steps) {
+        if (step.visit?.lat == null || step.visit.lng == null) continue;
+        const v = step.visit;
+        points.push({lat: v.lat!, lng: v.lng!});
+        // ADR-023: hidden stops stay out of the marker layer, so the lasso cannot hit them.
+        if (!isStopVisible(v.id, d.id, hidden)) continue;
+        stops.push({id: v.id, lat: v.lat!, lng: v.lng!, label: String(step.stop_number), color, name: v.name, preview: v});
+      }
+      points.push({lat:d.end_lat ?? points[0].lat,lng:d.end_lng ?? points[0].lng});
+      if (!routeHidden) routes.push({points, color, driverId: d.id});
+    });
+    for (const u of solution.unserved) {
+      if (u.visit?.lat != null && u.visit.lng != null && isStopVisible(u.visit.id, null, hidden)) stops.push({id: u.visit.id, lat: u.visit.lat, lng: u.visit.lng, label: '—', color: '#71858d', name: u.visit.name, preview: u.visit, unassigned: true});
+    }
+    stops.push({id: -1, lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757, label: '', color: '#fff', name: 'Depot', depot: true});
+    routesRef.current = routes;
+    adapter.current?.setStops(stops, () => {
+      console.debug('dispatch-map-render', JSON.stringify({markers: stops.length - 1, routes: routes.length, elapsed_ms: performance.now() - began}));
+      onRendered(solution.id);
+    });
+    if (!fitted.current && stops.length > 1) {adapter.current?.fit();fitted.current = true;}
+  }, [solution.id, project.id, project.settings, onRendered, hidden.drivers, hidden.stops]);
+
+  useEffect(() => adapter.current?.setCandidatePreview([]), [solution.id, project.id, project.version]);
+
+  useEffect(() => adapter.current?.setSelection([...selected]), [selected, solution.id, project.id, project.settings]);
+  useEffect(() => {
+    const data = road?.data;
+    if (!data?.geometry) { adapter.current?.clearRoadRoute(); return; }
+    const index = solution.drivers.findIndex(d => d.id === road!.driverId);
+    if (index < 0) { adapter.current?.clearRoadRoute(); return; }
+    const color = driverColor(index, getComputedStyle(document.documentElement));
+    adapter.current?.setRoadRoute(data.geometry.coordinates.map(([lng, lat]) => ({lat, lng})), color);
+  }, [road?.data, road?.driverId, solution.id, project.id, project.settings]);
+  useEffect(() => {
+    const tokens = getComputedStyle(document.documentElement);
+    const colors = solution.drivers.map((_, index) => driverColor(index, tokens));
+    adapter.current?.setRoadOverlay(roadOverlayLines(solution.drivers, overlayDrivers, hidden.drivers, colors, road?.driverId ?? null));
+  }, [overlayDrivers, road?.driverId, solution.id, project.id, project.settings, hidden.drivers]);
+  // 已有道路折线的车辆不再重复绘制直线连接段。
+  // Isolate / drag / toggle-off / offline leave overlayDrivers empty or focused, so the schematic returns.
+  useEffect(() => {
+    const covered = new Set<number>();
+    if (overlayDrivers && road?.driverId == null) {
+      for (const d of solution.drivers) {
+        const payload = overlayDrivers.find(p => p.driver_id === d.id);
+        if (payload?.geometry && (payload.geometry.coordinates?.length ?? 0) >= 2 && !hidden.drivers.has(d.id)) covered.add(d.id);
+      }
+    }
+    const kept = routesRef.current.filter(r => r.driverId == null || !covered.has(r.driverId));
+    adapter.current?.setRoutes(kept);
+    console.debug('dispatch-schematic', JSON.stringify({schematic: kept.length, covered: covered.size}));
+  }, [overlayDrivers, road?.driverId, solution.id, project.id, project.settings, hidden.drivers, hidden.stops]);
+  useEffect(() => {
+    adapter.current?.setDrawing(drawing);
+    if (!drawing) return;
+    // The lasso collapses the gantt, so the canvas grows after this commit; reframe once it has.
+    const frame = requestAnimationFrame(() => adapter.current?.fitIfPristine());
+    return () => cancelAnimationFrame(frame);
+  }, [drawing, project.id, project.settings]);
+
+  return <div className="map-panel">
+    <div ref={host} className="map-canvas" aria-label="配送地图"/>
+    <div className="map-tools">
+      <button aria-pressed={drawing} onClick={() => onDrawingChange(!drawing)}>{drawing ? '停止圈选' : '圈选'}</button>
+      <button aria-pressed={showRoads} onClick={() => onShowRoadsChange(!showRoads)}>道路路径</button>
+      {shape > 0 && <button onClick={() => {adapter.current?.clearShape();onSelect([],'replace');}} aria-label="清除已绘顶点">Clear</button>}
+      {drawing && <small>单击落顶点，按住左键拖动平移；点回起点或双击闭合，Esc 退出圈选</small>}
+      {!drawing && shape > 0 && <small>已保留 {shape} 个顶点，切回圈选可继续编辑</small>}
+    </div>
+    {showRoads && !road && overlayDrivers && overlayDrivers.length > 0 && overlayDrivers.every(p => p.status !== 'ok') &&
+      <p className="road-offline">道路路径离线：显示站序示意线。{overlayDrivers.find(p => p.reason)?.reason}</p>}
+    <StopSearch solution={solution} hidden={hidden} drawing={drawing} onOpen={onStopClick} onLocate={onLocate} onShowRoute={onShowRoute}/>
+    {road && <div className="map-road-panel" role="region" aria-label="道路路线">
+      <header>
+        <strong>{solution.drivers.find(d => d.id === road.driverId)?.name ?? road.driverId} · 道路路线</strong>
+        <button onClick={onRoadClose} aria-label="关闭道路路线">×</button>
+      </header>
+      {road.loading ? <p role="status">正在请求道路路线…</p>
+        : road.error ? <p className="road-error">{road.error}</p>
+        : road.data?.status === 'ok' ? <>
+          <dl>
+            <div><dt>路网预计里程</dt><dd>{road.data.road_km?.toFixed(2)} km</dd></div>
+            <div><dt>当前方案里程</dt><dd>{road.data.plan_distance_km.toFixed(2)} km</dd></div>
+            <div><dt>基准行驶</dt><dd>{Math.round(road.data.base_drive_min ?? 0)} min</dd></div>
+          </dl>
+          <small>来源：OSRM 路网（仅展示，不改求解/底栏/CSV）</small>
+        </>
+        : road.data?.status === 'missing_coords' ? <>
+          <p className="road-error">{road.data.reason}</p>
+          <ul className="road-missing">{(road.data.missing ?? []).map((m, i) => <li key={i}>{m.label} 缺少坐标</li>)}</ul>
+          <dl><div><dt>当前方案里程</dt><dd>{road.data.plan_distance_km.toFixed(2)} km</dd></div></dl>
+          <small>几何估算保留；缺坐标未请求 OSRM，不显示整车路网里程/行驶时间</small>
+        </>
+        : road.data?.status === 'offline' ? <p className="road-offline">离线：显示站序示意线。{road.data.reason}</p>
+        : road.data?.status === 'unreachable' ? <p className="road-error">OSRM 无法连通{road.data.failed_leg ? `：第 ${road.data.failed_leg.from_index + 1}→${road.data.failed_leg.to_index + 1} 段` : ''}。{road.data.reason}</p>
+        : <p className="road-error">{road.data?.reason ?? '道路路线不可用'}</p>}
+    </div>}
+    <TacAssistant project={project} solutionId={solution.id} drivers={solution.drivers.filter(item => !item.is_placeholder)} preferredDriverId={assignedTarget?.driverId ?? null} assignmentSequence={assignedTarget?.sequence ?? 0}
+      onLocateStop={visitId => {
+        const visit = [...solutionRef.current.drivers.flatMap(d => d.steps.map(s => s.visit)), ...solutionRef.current.unserved.map(u => u.visit)].find(v => v?.id === visitId);
+        if (visit?.lat != null && visit.lng != null) adapter.current?.panTo({lat: visit.lat, lng: visit.lng});
+      }}
+      onLocateRoute={targetId => {
+        const target = solutionRef.current.drivers.find(d => d.id === targetId);
+        if (!target) return;
+        const points = target.steps.flatMap(s => s.visit?.lat != null && s.visit?.lng != null ? [{lat: s.visit.lat, lng: s.visit.lng}] : []);
+        const depot = {lat: target.start_lat ?? project.depot_lat ?? 45.40021, lng: target.start_lng ?? project.depot_lng ?? -73.51757};
+        adapter.current?.fitPoints([depot, ...points]);
+      }}
+      onClearPreview={() => adapter.current?.setCandidatePreview([])}
+      onPreview={(driverId, order) => {
+        const target = solution.drivers.find(item => item.id === driverId);
+        if (!target) return;
+        const start = {lat: target.start_lat ?? project.depot_lat ?? 45.40021, lng: target.start_lng ?? project.depot_lng ?? -73.51757};
+        const end = {lat: target.end_lat ?? start.lat, lng: target.end_lng ?? start.lng};
+        const stops = new Map(target.steps.map(step => [step.visit_id, step.visit]));
+        const points = order.flatMap(id => {
+          const visit = stops.get(id);
+          return visit?.lat != null && visit.lng != null ? [{lat: visit.lat, lng: visit.lng}] : [];
+        });
+        adapter.current?.setCandidatePreview(points.length === order.length ? [start, ...points, end] : []);
+      }}
+      onApplied={onTacApplied}/>
+    <div className="map-selection-panel">
+      <strong>已选 {selected.size} 个停点 · 总货量 {visits.reduce((sum,v)=>sum+(selected.has(v.id)?v.load:0),0)}</strong>
+      <span>无坐标 {missing.length}</span>
+      {missingSelected > 0 && <span>其中 {missingSelected} 个无坐标，不影响改派</span>}
+      <AssignDriverPicker drivers={solution.drivers} value={driver?.id ?? null} onChange={setDriverId}/>
+      <button disabled={Boolean(reason) || !driver} onClick={() => driver && void write(
+        'steps', [...selected].map(visit_id => ({visit_id, driver_id: driver.id, position: null})), optimize,
+        () => {
+          adapter.current?.clearShape();
+          onSelect([], 'replace');
+          if (drawing) onDrawingChange(false);
+          setAssignedTarget({driverId: driver.id, sequence: ++assignmentSequence.current});
+        },
+      )}>Assign</button>
+      <label><input type="checkbox" checked={optimize} onChange={e=>setOptimize(e.target.checked)}/>分配后优化该车路线</label>
+      <button disabled={Boolean(reason)} onClick={() => void write('steps', [...selected].map(visit_id => ({visit_id, driver_id: null})))}>移出全部</button>
+      <button disabled={Boolean(reason)} onClick={() => setDeleting(true)}>删除全部</button>
+      <button onClick={() => {adapter.current?.clearShape();onSelect([], 'replace');}}>清空选择</button>
+      <small>{reason || (!driver ? '选择改派司机' : '')}</small>
+    </div>
+    {deleting && <div className="modal-backdrop"><div className="modal" role="dialog" aria-label="删除停点确认">
+      <p>删除 {selected.size} 个停点，不可撤销。</p>
+      <button onClick={() => {setDeleting(false); void onDelete([...selected]);}}>确认删除</button>
+      <button onClick={() => setDeleting(false)}>取消</button>
+    </div></div>}
+  </div>;
+}));

@@ -1,0 +1,35 @@
+.settings-form.settings-swiss {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  padding: clamp(16px, 2.5vw, 40px);
+  background: #fafaf8;
+  color: #202220;
+  font-family: "Helvetica Neue", Arial, "Microsoft YaHei", sans-serif;
+}
+.settings-swiss h1 {
+  margin: 0 0 20px;
+  padding-bottom: 20px;
+  border-bottom: 3px solid #242724;
+  font-size: clamp(28px, 3vw, 44px);
+  line-height: 1.1;
+}
+.settings-form.settings-swiss fieldset {
+  margin: 0 0 20px;
+  min-width: 0;
+  padding: 16px 0;
+  border: 0;
+  border-top: 1px solid #aeb2aa;
+  background: transparent;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 16px 28px;
+}
+.settings-swiss legend { padding: 0 12px 0 0; font-weight: 700; }
+.settings-form.settings-swiss label { display: grid; align-content: start; justify-content: stretch; gap: 6px; }
+.settings-swiss label:has(input[type=checkbox]) { grid-template-columns: 1fr auto; align-items: center; }
+.settings-swiss small { grid-column: 1 / -1; }
+.settings-swiss :is(input:not([type=checkbox]),select) { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid #aeb2aa; border-radius: 3px; }
+.settings-swiss input[type=checkbox] { accent-color: #242724; }
+.settings-swiss fieldset p { margin: 0; }
+.settings-swiss button.primary { background: #262925; border-color: #262925; color: white; border-radius: 3px; margin-bottom: 20px; }
+.settings-swiss :focus-visible { outline: 2px solid #a52d20; outline-offset: 2px; }

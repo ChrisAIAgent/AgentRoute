@@ -1,0 +1,2 @@
+-r scripts/portable-requirements.txt
+pytest>=8,<10

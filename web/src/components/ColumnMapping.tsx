@@ -1,0 +1,3 @@
+export default function ColumnMapping({fields, columns, mapping, setMapping, disabled}: { fields: string[]; columns: string[]; mapping: Record<string,string>; setMapping: (mapping: Record<string,string>) => void; disabled: boolean }) {
+  return <div className="mapping"><h2>列映射</h2><div className="mapping-grid">{fields.map(field => <label key={field}>{field.startsWith('custom:') ? field.slice(7) : field}<select disabled={disabled} value={mapping[field] || ''} onChange={e => {const next = {...mapping}; e.target.value ? next[field] = e.target.value : delete next[field]; setMapping(next);}}><option value="">不导入</option>{columns.map(column => <option key={column}>{column}</option>)}</select></label>)}</div></div>;
+}
