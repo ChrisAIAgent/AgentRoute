@@ -235,7 +235,7 @@ progress { accent-color: var(--c-primary); }
 .unassigned-marker { background:#71858d!important; color:white; border-color:white; }
 .map-selected .map-stop { outline:2px solid #183c50; outline-offset:1px; }
 .map-hovered .map-stop { outline:2px solid color-mix(in srgb, var(--pin) 40%, transparent); outline-offset:2px; }
-.gantt-block.visit-hovered { background: var(--driver); color: #fff; box-shadow: 0 0 0 2px white, 0 0 0 3px var(--driver); }
+.gantt-block[data-hovered] { z-index: 10000 !important; background: var(--driver); color: #fff; box-shadow: 0 0 0 2px white, 0 0 0 3px var(--driver); }
 /* 600+ DOM pins: cache the marker pane as one composited layer so panning translates a raster instead of repainting every pin shadow per frame. */
 .leaflet-marker-pane { will-change: transform; }
 .settings-form { max-width:1000px; }

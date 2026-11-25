@@ -11,6 +11,7 @@ import type {Project, Solution, RoadRoute} from '../types';
 import type {Move} from '../lib/drag';
 
 export interface MapHandle {
+  setHover(id: number | null): void;
   locateStop: (visitId: number) => void;
   locateRoute: (driverId: number) => void;
 }
@@ -18,7 +19,6 @@ export interface MapHandle {
 export interface RoadView {driverId:number;data:RoadRoute|null;loading:boolean;error:string}
 
 interface Props {
-  hovered: number | null;
   onHover: (id: number | null) => void;
   project: Project;
   solution: Solution;
@@ -42,7 +42,7 @@ interface Props {
   onTacApplied?: ()=>void;
 }
 
-export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, hovered, onHover, onTacApplied}: Props, ref) {
+export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, onHover, onTacApplied}: Props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const adapter = useRef<MapAdapter>();
   const hoverCallback = useRef(onHover);
@@ -71,6 +71,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   const driver = solution.drivers.find(d => d.id === driverId);
 
   useImperativeHandle(ref, () => ({
+    setHover: id => adapter.current?.setHover(id),
     locateStop(visitId) {
       const visit = [...solutionRef.current.drivers.flatMap(d => d.steps.map(s => s.visit)), ...solutionRef.current.unserved.map(u => u.visit)].find(v => v?.id === visitId);
       if (visit?.lat != null && visit.lng != null) adapter.current?.panTo({lat: visit.lat, lng: visit.lng});
@@ -130,7 +131,6 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   useEffect(() => adapter.current?.setCandidatePreview([]), [solution.id, project.id, project.version]);
 
   useEffect(() => adapter.current?.setSelection([...selected]), [selected, solution.id, project.id, project.settings]);
-  useEffect(() => adapter.current?.setHover(hovered), [hovered, solution.id, drawing]);
   useEffect(() => {
     const data = road?.data;
     if (!data?.geometry) { adapter.current?.clearRoadRoute(); return; }

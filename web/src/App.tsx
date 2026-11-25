@@ -1,18 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
 import { Project } from './types';
 import PageLayout from './components/PageLayout';
-import Planning from './pages/Planning';
-import QuickPlanning, {type PlanningHandoff} from './pages/QuickPlanning';
+import type {PlanningHandoff} from './pages/QuickPlanning';
 import Projects from './pages/Projects';
-import Drivers from './pages/Drivers';
-import Stops from './pages/Stops';
-import Upload from './pages/Upload';
-import Timeline from './pages/Timeline';
-import Settings from './pages/Settings';
-import Export from './pages/Export';
 import ViewState from './components/ViewState';
 import { hrefFor, isManagement, parseHash, projectList, sameRoute, type ProjectView, type Route } from './lib/route';
+
+const Planning = lazy(() => import('./pages/Planning'));
+const QuickPlanning = lazy(() => import('./pages/QuickPlanning'));
+const Timeline = lazy(() => import('./pages/Timeline'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Export = lazy(() => import('./pages/Export'));
+const Upload = lazy(() => import('./pages/Upload'));
+const Drivers = lazy(() => import('./pages/Drivers'));
+const Stops = lazy(() => import('./pages/Stops'));
 
 const MANAGE_TITLE: Record<string, string> = {drivers: '司机班次', stops: '停点清单', upload: '导入数据'};
 const PAGE_ZOOM_KEY = 'chrisdispatch.pageZoom';
@@ -110,6 +112,7 @@ export default function App(){
     :null;
 
   return <PageLayout view={uploadSource ?? route.view} uploading={route.view==='upload'} project={project} navigate={navigate} zoom={pageZoom} onZoom={setPageZoom}>
+    <Suspense fallback={<ViewState kind="loading">正在加载页面…</ViewState>}>
     {error&&<ViewState kind="error" hint="请按提示检查数据或刷新后重试。若仍失败，可在设置下载诊断包。">{error}</ViewState>}
     {route.view==='projects'&&<Projects refreshKey={refreshKey} onError={onError} open={open} onPlanning={()=>navigate('planning')} onQuickPlanning={()=>navigate('quick-planning')}/>}
     {route.view==='planning'&&<Planning handoff={handoff} onDirty={dirty=>{planningDirty.current=dirty;}}/>}
@@ -121,5 +124,6 @@ export default function App(){
     {project&&route.view==='settings'&&<Settings project={project} changed={refresh} onError={onError}/>}
     {project&&route.view==='export'&&<Export project={project} onError={onError}/>}
     {route.project!=null&&!project&&!error&&<ViewState kind="loading">加载项目…</ViewState>}
+    </Suspense>
   </PageLayout>;
 }

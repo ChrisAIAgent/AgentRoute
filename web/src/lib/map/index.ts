@@ -36,19 +36,22 @@ export interface MapHooks {
 const CLOSE_RADIUS = 14;
 const PAN_THRESHOLD = 3;
 
-// Pan the marker pane as one layer. Leaflet retains each icon's projected
-// position for hit testing; individual pins need no composited transform.
-declare module 'leaflet' { interface Marker { update(): this } }
-class StopPin extends L.Marker {
-  update(): this {
-    super.update();
-    const icon=this.getElement();
-    if(icon){
-      const point=L.DomUtil.getPosition(icon);
-      icon.style.left=point.x+'px';
-      icon.style.top=point.y+'px';
-      icon.style.transform='none';
-    }
+function sameMarker(a: StopMarker, b: StopMarker): boolean {
+  return a.lat === b.lat && a.lng === b.lng && a.label === b.label && a.color === b.color
+    && a.name === b.name && a.depot === b.depot && a.unassigned === b.unassigned
+    && !!a.preview === !!b.preview && a.preview?.tw_start === b.preview?.tw_start
+    && a.preview?.tw_end === b.preview?.tw_end && a.preview?.load === b.preview?.load
+    && a.preview?.notes2 === b.preview?.notes2;
+}
+
+// Leaflet 1.x registers a per-icon transform listener in Marker.onAdd.
+class PaneAnimatedMarker extends L.Marker {
+  declare _animateZoom: L.LeafletEventHandlerFn;
+
+  onAdd(map: L.Map): this {
+    super.onAdd(map);
+    map.off('zoomanim', this._animateZoom, this);
+    this.getElement()?.classList.remove('leaflet-zoom-animated');
     return this;
   }
 }
@@ -56,6 +59,8 @@ class StopPin extends L.Marker {
 export class MapAdapter {
   private map?: L.Map;
   private markers = new Map<number, L.Marker>();
+  private renderedStops = new Map<number, StopMarker>();
+  private hovered: number | null = null;
   private selected = new Set<number>();
   private markerFrame = 0;
   private routeRenderer = L.canvas();
@@ -84,9 +89,26 @@ export class MapAdapter {
   mount(el: HTMLElement, center: GeoPoint, zoom: number): void {
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.map = L.map(el, {
-      zoomControl: true, zoomAnimation: !reduceMotion, markerZoomAnimation: false,
-      wheelPxPerZoomLevel: 160, wheelDebounceTime: 100,
+      zoomControl: true, zoomAnimation: !reduceMotion, markerZoomAnimation: !reduceMotion,
+      wheelPxPerZoomLevel: 160, wheelDebounceTime: 50,
     }).setView([center.lat, center.lng], zoom);
+    // Dense plans share one animated surface. Leaflet reprojects the final icon
+    // positions on zoom as usual, preserving hit testing and tooltip anchors.
+    const map = this.map;
+    const pins = map.createPane('denseStops');
+    pins.style.zIndex = '600';
+    pins.style.transformOrigin = '0 0';
+    pins.style.willChange = 'transform';
+    if (!reduceMotion) {
+      pins.classList.add('leaflet-zoom-animated');
+      map.on('zoomanim', (event: L.ZoomAnimEvent) => {
+        const scale = map.getZoomScale(event.zoom);
+        const center = map.latLngToLayerPoint(event.center);
+        const target = map.containerPointToLayerPoint(map.getSize().divideBy(2));
+        L.DomUtil.setTransform(pins, target.subtract(center.multiplyBy(scale)), scale);
+      });
+      map.on('zoom zoomend', () => { pins.style.transform = ''; });
+    }
     this.map.createPane('lasso').style.zIndex = '625';
     // Road geometry sits above the straight示意 routes (overlayPane 400) but below the pins (markerPane 600),
     // so the dispatcher still clicks stops through the road line.
@@ -414,13 +436,20 @@ export class MapAdapter {
   setStops(stops: StopMarker[], rendered: () => void): void {
     cancelAnimationFrame(this.markerFrame);
     this.stops = stops;
-    this.markers.forEach(marker => marker.remove());
-    this.markers.clear();
+    const pending = stops.filter(stop => !this.markers.has(stop.id) || !sameMarker(this.renderedStops.get(stop.id)!, stop));
+    const nextIds = new Set(stops.map(stop => stop.id));
+    for (const [id, marker] of this.markers) {
+      if (!nextIds.has(id)) {
+        marker.remove();
+        this.markers.delete(id);
+        this.renderedStops.delete(id);
+      }
+    }
     let offset = 0;
     const addBatch = () => {
-      for (const stop of stops.slice(offset,offset+40)) this.addStop(stop);
+      for (const stop of pending.slice(offset, offset + 40)) this.addStop(stop);
       offset += 40;
-      if (offset < stops.length) {
+      if (offset < pending.length) {
         this.markerFrame = requestAnimationFrame(addBatch);
       } else {
         this.markerFrame = requestAnimationFrame(() => {
@@ -432,6 +461,7 @@ export class MapAdapter {
   }
 
   private addStop(stop: StopMarker): void {
+    this.markers.get(stop.id)?.remove();
     const html = document.createElement('span');
     html.className = stop.depot ? 'map-depot' : `map-stop${stop.unassigned ? ' unassigned-marker' : ''}`;
     html.textContent = stop.depot ? '⌂' : stop.label;
@@ -440,7 +470,9 @@ export class MapAdapter {
     // 落点圆点中心对准经纬度：外框 28×36，锚点 (14,33)，圆形主体沿用优化前的 28px。
     // 外圈只描圆形主体，不缩放，选中/悬停时地理锚点不动。
     const preview = stop.preview;
-    const marker = new StopPin([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker',
+    const dense = this.stops.length >= 300;
+    const Marker = dense ? PaneAnimatedMarker : L.Marker;
+    const marker = new Marker([stop.lat, stop.lng], {pane: dense ? 'denseStops' : 'markerPane', icon: L.divIcon({html, className: 'dispatch-marker',
       iconSize: stop.depot ? [28, 28] : [28, 36], iconAnchor: stop.depot ? [14, 14] : [14, 33],
       // 提示箭头对准编号圆心 (14,14)，地图坐标仍锚定在下方小圆点。
       tooltipAnchor: preview ? [0, 14 - 33] : [0, 0]})});
@@ -482,6 +514,11 @@ export class MapAdapter {
     element?.classList.toggle('is-drawing', this.enabled);
     element?.classList.toggle('map-selected', this.selected.has(stop.id));
     this.markers.set(stop.id, marker);
+    this.renderedStops.set(stop.id, stop);
+    if (this.hovered === stop.id) {
+      element?.classList.add('map-hovered');
+      marker.setZIndexOffset(2000);
+    }
   }
 
   setRoutes(routes: RouteLine[]): void {
@@ -497,11 +534,15 @@ export class MapAdapter {
   }
 
   setHover(id: number | null): void {
-    this.markers.forEach((marker, visitId) => {
-      const hovered = visitId === id && !this.enabled;
-      marker.getElement()?.classList.toggle('map-hovered', hovered);
-      marker.setZIndexOffset(hovered ? 2000 : 0);
-    });
+    const next = this.enabled ? null : id;
+    if (next === this.hovered) return;
+    const previous = this.hovered == null ? undefined : this.markers.get(this.hovered);
+    previous?.getElement()?.classList.remove('map-hovered');
+    previous?.setZIndexOffset(0);
+    this.hovered = next;
+    const current = next == null ? undefined : this.markers.get(next);
+    current?.getElement()?.classList.add('map-hovered');
+    current?.setZIndexOffset(2000);
   }
 
   private candidatePreview?: L.LayerGroup;
