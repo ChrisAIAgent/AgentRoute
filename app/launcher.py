@@ -14,7 +14,7 @@ from app.services.maintenance import Maintenance
 
 def main():
     parser = argparse.ArgumentParser(description='ChrisDispatch local launcher')
-    parser.add_argument('--port', type=int, default=8080)
+    parser.add_argument('--port', type=int, default=18000)
     parser.add_argument('--no-browser', action='store_true')
     maintenance = parser.add_mutually_exclusive_group()
     maintenance.add_argument('--list-backups', action='store_true')

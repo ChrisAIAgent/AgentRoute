@@ -175,6 +175,29 @@ class ProjectSettings(StrictModel):
         except re.error as exc:
             raise ValueError('占位司机正则无效') from exc
         return value
+class TacStart(StrictModel):
+    driver_id: int = Field(gt=0, strict=True)
+    instruction: str = Field(min_length=1, max_length=2000)
+    solution_id: int | None = Field(default=None, gt=0, strict=True)
+    conversation_id: str | None = Field(default=None, max_length=64)
+
+
+class TacKeep(StrictModel):
+    if_match: int = Field(ge=0, strict=True)
+    reason: Literal['avoid_wait', 'less_distance', 'fewer_crossings', 'keep_order'] | None = None
+
+
+class TacApply(TacKeep):
+    candidate_id: str = Field(min_length=1, max_length=64)
+
+
+class TacModelConfig(StrictModel):
+    provider: str = Field(min_length=1, max_length=40)
+    model_name: str = Field(min_length=1, max_length=120)
+    base_url: str = Field(default='', max_length=500)
+    api_key: str | None = Field(default=None, max_length=4096, repr=False)
+
+
 class DriverCreate(StrictModel):
     name: str = Field(min_length=1, max_length=200, pattern=r".*\S.*")
     start_address: str = Field(min_length=1)
@@ -183,3 +206,54 @@ class DriverCreate(StrictModel):
     shift_start: int = Field(ge=0, lt=1440)
     shift_end: int = Field(ge=0, lt=1440)
     capacity: int = Field(ge=0)
+
+
+class PlanningGeometry(StrictModel):
+    type: Literal['Polygon'] = 'Polygon'
+    coordinates: list[list[tuple[float, float]]]
+
+    @field_validator('coordinates')
+    @classmethod
+    def valid_ring(cls, value):
+        if len(value) != 1 or len(value[0]) < 4:
+            raise ValueError('多边形必须包含一个至少三个顶点的闭合环')
+        ring = value[0]
+        if ring[0] != ring[-1]:
+            raise ValueError('多边形首尾坐标必须相同')
+        if len(set(ring)) < 3:
+            raise ValueError('多边形至少需要三个不同顶点')
+        for lng, lat in ring:
+            if not -180 <= lng <= 180 or not -90 <= lat <= 90:
+                raise ValueError('多边形坐标超出有效范围')
+        return value
+
+
+class PlanningRegionInput(StrictModel):
+    route_no: int = Field(ge=0, strict=True)
+    driver_name: str = Field(min_length=1, max_length=200, pattern=r'.*\S.*')
+    plate: str = Field(default='', max_length=80)
+    departure: str = Field(default='', max_length=5, pattern=r'^(?:\d{2}:\d{2})?$')
+    estimated_stop_count: int = Field(default=0, ge=0, strict=True)
+    estimated_load: int = Field(default=0, ge=0, strict=True)
+    geometry: PlanningGeometry
+
+
+class PlanningDocumentCreate(StrictModel):
+    name: str = Field(min_length=1, max_length=200)
+    plan_date: date | None = None
+    trip: str = Field(default='', max_length=120)
+    regions: list[PlanningRegionInput] = Field(default_factory=list)
+
+
+class PlanningDocumentPatch(StrictModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    plan_date: date | None = None
+    trip: str | None = Field(default=None, max_length=120)
+    regions: list[PlanningRegionInput] | None = None
+    actor: Literal['human', 'agent'] = 'human'
+
+
+class PlanningAgentRequest(StrictModel):
+    expected_version: int = Field(ge=0, strict=True)
+    regions: list[PlanningRegionInput]
+    actor: Literal['agent'] = 'agent'

@@ -141,7 +141,7 @@ def best_gap(db, sid, group, did, header):
     return {'gap': min(range(len(base) + 1), key=rank)}
 
 
-def move(db, sid, moves, header, *, optimize=False):
+def move(db, sid, moves, header, *, optimize=False, on_saved=None):
     # Pre-warm matrix cache outside write lock to avoid OSRM HTTP inside transaction
     if optimize:
         _pre = require_solution(db, sid)
@@ -194,7 +194,10 @@ def move(db, sid, moves, header, *, optimize=False):
             touched.update(recipients)
         retained = {d['id']: d for d in current['drivers'] if d['id'] not in touched} if optimize else None
         plan = recompute(snapshot, orders, departures, list(remaining.values()), current['metrics']['solver_version'], retained=retained)
-        return complete(db, append_version(db, row, snapshot, stored, plan))
+        saved = complete(db, append_version(db, row, snapshot, stored, plan))
+        if on_saved:
+            on_saved(saved)
+        return saved
 
 
 def append_version(db, active, snapshot, stored, plan, *, status='edited'):

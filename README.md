@@ -69,8 +69,7 @@ Set-Location ..
 .\.venv\Scripts\python.exe -m app
 ```
 
-打开 <http://127.0.0.1:8080>。使用虚拟环境激活后，也可直接 `python -m app`。
-FastAPI 托管 `web/dist`，运行时只有 8080 一个端口。数据默认位于 `data/app.db`，启动时自动执行迁移并启用 WAL、外键。可通过 `CHRISDISPATCH_DATABASE_URL` 指定独立 SQLite 路径。
+本机一键启动使用 `start-server.bat`，固定地址为 <http://127.0.0.1:18000>；服务已运行时会直接复用，不会自动切换端口。也可用 `python -m app` 或 `python -m app.launcher --no-browser`，默认端口同为 18000。数据默认位于 `data/app.db`，启动时自动执行迁移并启用 WAL、外键。可通过 `CHRISDISPATCH_DATABASE_URL` 指定独立 SQLite 路径。
 
 阶段 1 验证（项目根目录，第二个终端）：
 

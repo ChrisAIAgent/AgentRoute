@@ -2,8 +2,8 @@ export class ApiError extends Error {
   constructor(public status: number, message: string, public code = '', public detail: Record<string,unknown> = {}) { super(message); }
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, version?: number): Promise<T> {
-  const response = await fetch(`/api${path}`, { method, headers: { 'Content-Type': 'application/json', ...(version == null ? {} : {'If-Match': String(version)}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+export async function api<T>(path: string, method = 'GET', body?: unknown, version?: number, headers: Record<string,string> = {}): Promise<T> {
+  const response = await fetch(`/api${path}`, { method, headers: {'Content-Type': 'application/json', ...(version == null ? {} : {'If-Match': String(version)}), ...headers}, body: body === undefined ? undefined : JSON.stringify(body) });
   if(path.startsWith('/solutions/'))console.debug('dispatch-http',method,path,response.status);
   if (!response.ok) { const error = await response.json(); throw new ApiError(response.status, error.message || '请求失败，请重试', error.code, error.detail); }
   return response.status === 204 ? undefined as T : response.json();

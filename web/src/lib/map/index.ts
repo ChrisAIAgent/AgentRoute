@@ -1,5 +1,7 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import type {Visit} from '../../types';
+import {hhmm} from '../time';
 import {mergeSelection,selectPolygon, type GeoPoint} from './geometry';
 
 export interface StopMarker extends GeoPoint {
@@ -7,6 +9,7 @@ export interface StopMarker extends GeoPoint {
   label: string;
   color: string;
   name: string;
+  preview?: Pick<Visit, 'tw_start' | 'tw_end' | 'load' | 'notes2'>;
   depot?: boolean;
   unassigned?: boolean;
 }
@@ -73,6 +76,7 @@ export class MapAdapter {
   private pristine = true;
   private restoreShape?: () => void;
   private planningRegions?: L.LayerGroup;
+  private planningComparison?: L.LayerGroup;
   private cleanup?: () => void;
 
   constructor(private onSelect: (ids: number[], mode: 'replace' | 'union' | 'subtract') => void, private tiles: {url?:string; attribution?:string} = {}, private onStopClick?: (id:number)=>void, private hooks: MapHooks = {}) {}
@@ -109,10 +113,8 @@ export class MapAdapter {
     let origin: {x: number; y: number} | null = null;
     // Suppress the click beneath the closing vertex or an edited handle.
     let swallowClick = false;
-    const point = (event: PointerEvent) => {
-      const r = el.getBoundingClientRect();
-      return {x: event.clientX - r.left, y: event.clientY - r.top};
-    };
+    // Leaflet converts viewport coordinates to unscaled map coordinates.
+    const point = (event: PointerEvent) => this.map!.mouseEventToContainerPoint(event);
     const geoAt = (p: {x: number; y: number}) => {
       const geo = this.map!.containerPointToLatLng([p.x, p.y]);
       return {lat: geo.lat, lng: geo.lng};
@@ -358,6 +360,30 @@ export class MapAdapter {
     }
   }
 
+  showComparisonRegions(regions: {points: GeoPoint[]; number: number}[]): void {
+    this.planningComparison?.remove();
+    this.planningComparison = undefined;
+    if (!this.map || !regions.length) return;
+    this.planningComparison = L.layerGroup().addTo(this.map);
+    for (const region of regions) {
+      if (region.points.length < 3) continue;
+      const label = document.createElement('span');
+      const number = document.createElement('strong');
+      number.className = 'lab-region-number';
+      number.textContent = String(region.number);
+      label.append(number, document.createTextNode('快速草稿'));
+      L.polygon(region.points.map(point => [point.lat, point.lng]), {
+        color: '#F16466', weight: 3, dashArray: '8 6', fill: false, interactive: false,
+      }).bindTooltip(label, {permanent: true, direction: 'center', className: 'lab-region-tooltip lab-comparison-tooltip'})
+        .addTo(this.planningComparison);
+    }
+  }
+
+  clearComparisonRegions(): void {
+    this.planningComparison?.remove();
+    this.planningComparison = undefined;
+  }
+
   clearShape(): void {
     this.closed=false;
     this.points = [];
@@ -413,9 +439,29 @@ export class MapAdapter {
     html.style.setProperty('--pin', stop.color);
     // 落点圆点中心对准经纬度：外框 28×36，锚点 (14,33)，圆形主体沿用优化前的 28px。
     // 外圈只描圆形主体，不缩放，选中/悬停时地理锚点不动。
+    const preview = stop.preview;
     const marker = new StopPin([stop.lat, stop.lng], {icon: L.divIcon({html, className: 'dispatch-marker',
-      iconSize: stop.depot ? [28, 28] : [28, 36], iconAnchor: stop.depot ? [14, 14] : [14, 33]})});
-    marker.bindTooltip(stop.name);
+      iconSize: stop.depot ? [28, 28] : [28, 36], iconAnchor: stop.depot ? [14, 14] : [14, 33],
+      // 提示箭头对准编号圆心 (14,14)，地图坐标仍锚定在下方小圆点。
+      tooltipAnchor: preview ? [0, 14 - 33] : [0, 0]})});
+    if (preview) {
+      marker.bindTooltip(() => {
+        const content = document.createElement('div');
+        const start = preview.tw_start == null ? '不限' : hhmm(preview.tw_start);
+        const end = preview.tw_end == null ? '不限' : hhmm(preview.tw_end);
+        const merchant = preview.notes2?.trim().replace(/\s+/g, ' ');
+        for (const value of [`${start} – ${end}`, `货量 ${preview.load}`, merchant || '商家未填写']) {
+          const row = document.createElement('div');
+          row.textContent = value;
+          content.append(row);
+        }
+        return content;
+      }, {className: 'dispatch-stop-tooltip', offset: [16, 0]});
+    } else {
+      const name = document.createElement('span');
+      name.textContent = stop.name;
+      marker.bindTooltip(name);
+    }
     marker.on('mouseover', () => { if (!stop.depot && !this.enabled) this.hooks.onStopHover?.(stop.id); });
     marker.on('mouseout', () => { if (!stop.depot) this.hooks.onStopHover?.(null); });
     marker.on('click', event => {
@@ -456,6 +502,25 @@ export class MapAdapter {
       marker.getElement()?.classList.toggle('map-hovered', hovered);
       marker.setZIndexOffset(hovered ? 2000 : 0);
     });
+  }
+
+  private candidatePreview?: L.LayerGroup;
+
+  setCandidatePreview(points: GeoPoint[]): void {
+    this.candidatePreview?.remove();
+    this.candidatePreview = undefined;
+    if (!this.map || points.length < 2) return;
+    this.candidatePreview = L.layerGroup().addTo(this.map);
+    L.polyline(points.map(point => [point.lat, point.lng]), {
+      color: '#aa2020', weight: 5, dashArray: '7 5', interactive: false, pane: 'roadRoute',
+    }).addTo(this.candidatePreview);
+    points.slice(1, -1).forEach((point, index) => {
+      L.marker([point.lat, point.lng], {
+        interactive: false, keyboard: false, zIndexOffset: 2000,
+        icon: L.divIcon({className: 'tac-preview-stop', html: String(index + 1), iconSize: [22, 22], iconAnchor: [11, 11]}),
+      }).addTo(this.candidatePreview!);
+    });
+    this.fitPoints(points);
   }
 
   /** One driver's OSRM road polyline, in the driver's colour. Empty points clears the layer. */
@@ -534,8 +599,10 @@ export class MapAdapter {
   }
 
   destroy(): void {
+    this.setCandidatePreview([]);
     cancelAnimationFrame(this.markerFrame);
     this.cleanup?.();
+    this.planningComparison?.remove();
     this.resize?.disconnect();
     this.map?.remove();
   }

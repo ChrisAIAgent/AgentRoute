@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="TAC 调度助手">
+  <defs>
+    <linearGradient id="helmet" x1="16" y1="10" x2="48" y2="54" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DCE6EA"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="32" cy="55" rx="19" ry="4" fill="#2B3639" opacity=".16"/>
+  <path d="M18 17C18 10 24 6 32 6s14 4 14 11v5H18v-5Z" fill="url(#helmet)" stroke="#91A1A7" stroke-width="1.5"/>
+  <rect x="13" y="20" width="38" height="29" rx="12" fill="#F8FBFC" stroke="#91A1A7" stroke-width="1.5"/>
+  <rect x="17" y="23" width="30" height="19" rx="8" fill="#18262B"/>
+  <path d="M22 30c2.4 3.2 5.2 4.8 10 4.8s7.6-1.6 10-4.8" fill="none" stroke="#FF4F57" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="23" cy="29" r="2" fill="#FF4F57"/>
+  <circle cx="41" cy="29" r="2" fill="#FF4F57"/>
+  <path d="M27 50h10" stroke="#91A1A7" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="32" cy="6" r="3" fill="#FF4F57"/>
+</svg>

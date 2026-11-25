@@ -1,3 +1,5 @@
+import TacModelSettings from '../components/TacModelSettings';
+import './settings-swiss.css';
 import {useEffect, useState, type FormEvent} from 'react';
 import {api} from '../api';
 import type {Project} from '../types';
@@ -59,7 +61,8 @@ export default function Settings({project, changed, onError}: {project:Project; 
     }
   }
   if (!values) return <ViewState kind="loading">加载设置…</ViewState>;
-  return <form onSubmit={save} className="settings-form">
+  return <div className="settings-page"><form onSubmit={save} className="settings-form settings-swiss">
+    <h1>{values.language === 'en' ? 'Settings' : '设置'}</h1>
     {disabled && <p role="status">SETTINGS_CANNOT_BE_CHANGED：求解中或方案已派单，设置不可更改</p>}
     <fieldset><legend>距离与 ETA</legend><p>优先使用 OSRM 路网。路网不可用时使用几何估算，方案底栏会显示实际计算来源。</p></fieldset>
     {groups.map(([title, fields]) => <fieldset key={title} disabled={busy || Boolean(disabled)}><legend>{title}</legend>
@@ -80,5 +83,7 @@ export default function Settings({project, changed, onError}: {project:Project; 
       <p>每次求解前自动备份，保留最近 10 份。恢复前请关闭服务，按便携包内《快速上手》操作。</p>
       <a className="download-link" href="/api/maintenance/diagnostics" download>下载诊断包</a>
     </fieldset>
-  </form>;
+  </form>
+  <TacModelSettings onError={onError}/>
+  </div>;
 }

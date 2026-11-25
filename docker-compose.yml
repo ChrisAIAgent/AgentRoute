@@ -10,6 +10,7 @@ services:
       CHRISDISPATCH_OSRM_URL: http://osrm:5000
     volumes:
       - ./data:/app/data
+      - ./agent/cities:/app/agent/cities:ro
     expose:
       - "8080"
     depends_on:

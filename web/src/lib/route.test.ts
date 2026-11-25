@@ -26,4 +26,14 @@ describe('project routes are deep-linkable', () => {
     expect(['drivers', 'stops', 'upload'].every(v => isManagement(v as never))).toBe(true);
     expect(['plan', 'export', 'settings'].some(v => isManagement(v as never))).toBe(false);
   });
+  it('keeps a dedicated upload type across reload and browser navigation', () => {
+    const stops = {project: 7, view: 'upload', uploadKind: 'visits'} as const;
+    const drivers = {project: 7, view: 'upload', uploadKind: 'drivers'} as const;
+    expect(hrefFor(stops)).toBe('#/p/7/upload/stops');
+    expect(hrefFor(drivers)).toBe('#/p/7/upload/drivers');
+    expect(parseHash(hrefFor(stops))).toEqual(stops);
+    expect(parseHash(hrefFor(drivers))).toEqual(drivers);
+    expect(sameRoute(stops, drivers)).toBe(false);
+    expect(sameRoute(stops, {project: 7, view: 'upload'})).toBe(false);
+  });
 });

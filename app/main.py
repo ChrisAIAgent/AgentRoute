@@ -10,12 +10,13 @@ from sqlalchemy.orm import sessionmaker
 from app.config import DATABASE_URL, WEB_DIST
 from app.db import make_engine, migrate
 from app.errors import AppError
-from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes, events
+from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes, events, planning, planning_intake, tac
 from app.services.importer import ImportStore
 from app.services.jobs import JobStore
 from app.services.idempotency import IdempotencyStore
 from app.services.events import EventBus
 from app.services.maintenance import Maintenance, database_lease, database_path, log
+from app.services.tac_runs import TacStore
 
 
 def create_app(database_url=DATABASE_URL):
@@ -39,6 +40,8 @@ def create_app(database_url=DATABASE_URL):
             application.state.events.bind_loop(asyncio.get_running_loop())
             application.state.jobs = JobStore(application.state.sessions, storage, application.state.events)
             shutdown.callback(application.state.jobs.close)
+            application.state.tac = TacStore(application.state.sessions, application.state.events)
+            shutdown.callback(application.state.tac.close)
             log.info('service ready version=%s', application.version)
             yield
 
@@ -72,9 +75,10 @@ def create_app(database_url=DATABASE_URL):
 
     application.state.agent_activity = {}
     application.state.events = EventBus()
-    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes, events):
+    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes, events, planning, planning_intake, tac):
         application.include_router(module.router)
     application.include_router(imports.lab_router)
+    application.include_router(tac.model_router)
 
     @application.api_route("/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"], include_in_schema=False)
     def unknown_api(path: str):

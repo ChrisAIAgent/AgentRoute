@@ -6,6 +6,7 @@ import {roadOverlayLines} from '../lib/road';
 import {readScene, saveScene} from '../lib/scene';
 import StopSearch from './StopSearch';
 import AssignDriverPicker from './AssignDriverPicker';
+import TacAssistant from './TacAssistant';
 import type {Project, Solution, RoadRoute} from '../types';
 import type {Move} from '../lib/drag';
 
@@ -38,9 +39,10 @@ interface Props {
   overlayDrivers: RoadRoute[]|null;
   showRoads: boolean;
   onShowRoadsChange: (value:boolean)=>void;
+  onTacApplied?: ()=>void;
 }
 
-export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, hovered, onHover}: Props, ref) {
+export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, hovered, onHover, onTacApplied}: Props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const adapter = useRef<MapAdapter>();
   const hoverCallback = useRef(onHover);
@@ -57,6 +59,8 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   const routesRef = useRef<RouteLine[]>([]);
   const [shape, setShape] = useState(0);
   const [driverId, setDriverId] = useState<number | null>(null);
+  const [assignedTarget, setAssignedTarget] = useState<{driverId: number; sequence: number} | null>(null);
+  const assignmentSequence = useRef(0);
   const [optimize, setOptimize] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const readOnly = Boolean(project.read_only);
@@ -106,13 +110,13 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
         points.push({lat: v.lat!, lng: v.lng!});
         // ADR-023: hidden stops stay out of the marker layer, so the lasso cannot hit them.
         if (!isStopVisible(v.id, d.id, hidden)) continue;
-        stops.push({id: v.id, lat: v.lat!, lng: v.lng!, label: String(step.stop_number), color, name: v.name});
+        stops.push({id: v.id, lat: v.lat!, lng: v.lng!, label: String(step.stop_number), color, name: v.name, preview: v});
       }
       points.push({lat:d.end_lat ?? points[0].lat,lng:d.end_lng ?? points[0].lng});
       if (!routeHidden) routes.push({points, color, driverId: d.id});
     });
     for (const u of solution.unserved) {
-      if (u.visit?.lat != null && u.visit.lng != null && isStopVisible(u.visit.id, null, hidden)) stops.push({id: u.visit.id, lat: u.visit.lat, lng: u.visit.lng, label: '—', color: '#71858d', name: u.visit.name, unassigned: true});
+      if (u.visit?.lat != null && u.visit.lng != null && isStopVisible(u.visit.id, null, hidden)) stops.push({id: u.visit.id, lat: u.visit.lat, lng: u.visit.lng, label: '—', color: '#71858d', name: u.visit.name, preview: u.visit, unassigned: true});
     }
     stops.push({id: -1, lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757, label: '', color: '#fff', name: 'Depot', depot: true});
     routesRef.current = routes;
@@ -122,6 +126,8 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
     });
     if (!fitted.current && stops.length > 1) {adapter.current?.fit();fitted.current = true;}
   }, [solution.id, project.id, project.settings, onRendered, hidden.drivers, hidden.stops]);
+
+  useEffect(() => adapter.current?.setCandidatePreview([]), [solution.id, project.id, project.version]);
 
   useEffect(() => adapter.current?.setSelection([...selected]), [selected, solution.id, project.id, project.settings]);
   useEffect(() => adapter.current?.setHover(hovered), [hovered, solution.id, drawing]);
@@ -197,6 +203,32 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
         : road.data?.status === 'unreachable' ? <p className="road-error">OSRM 无法连通{road.data.failed_leg ? `：第 ${road.data.failed_leg.from_index + 1}→${road.data.failed_leg.to_index + 1} 段` : ''}。{road.data.reason}</p>
         : <p className="road-error">{road.data?.reason ?? '道路路线不可用'}</p>}
     </div>}
+    <TacAssistant project={project} solutionId={solution.id} drivers={solution.drivers.filter(item => !item.is_placeholder)} preferredDriverId={assignedTarget?.driverId ?? null} assignmentSequence={assignedTarget?.sequence ?? 0}
+      onLocateStop={visitId => {
+        const visit = [...solutionRef.current.drivers.flatMap(d => d.steps.map(s => s.visit)), ...solutionRef.current.unserved.map(u => u.visit)].find(v => v?.id === visitId);
+        if (visit?.lat != null && visit.lng != null) adapter.current?.panTo({lat: visit.lat, lng: visit.lng});
+      }}
+      onLocateRoute={targetId => {
+        const target = solutionRef.current.drivers.find(d => d.id === targetId);
+        if (!target) return;
+        const points = target.steps.flatMap(s => s.visit?.lat != null && s.visit?.lng != null ? [{lat: s.visit.lat, lng: s.visit.lng}] : []);
+        const depot = {lat: target.start_lat ?? project.depot_lat ?? 45.40021, lng: target.start_lng ?? project.depot_lng ?? -73.51757};
+        adapter.current?.fitPoints([depot, ...points]);
+      }}
+      onClearPreview={() => adapter.current?.setCandidatePreview([])}
+      onPreview={(driverId, order) => {
+        const target = solution.drivers.find(item => item.id === driverId);
+        if (!target) return;
+        const start = {lat: target.start_lat ?? project.depot_lat ?? 45.40021, lng: target.start_lng ?? project.depot_lng ?? -73.51757};
+        const end = {lat: target.end_lat ?? start.lat, lng: target.end_lng ?? start.lng};
+        const stops = new Map(target.steps.map(step => [step.visit_id, step.visit]));
+        const points = order.flatMap(id => {
+          const visit = stops.get(id);
+          return visit?.lat != null && visit.lng != null ? [{lat: visit.lat, lng: visit.lng}] : [];
+        });
+        adapter.current?.setCandidatePreview(points.length === order.length ? [start, ...points, end] : []);
+      }}
+      onApplied={onTacApplied}/>
     <div className="map-selection-panel">
       <strong>已选 {selected.size} 个停点 · 总货量 {visits.reduce((sum,v)=>sum+(selected.has(v.id)?v.load:0),0)}</strong>
       <span>无坐标 {missing.length}</span>
@@ -208,6 +240,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
           adapter.current?.clearShape();
           onSelect([], 'replace');
           if (drawing) onDrawingChange(false);
+          setAssignedTarget({driverId: driver.id, sequence: ++assignmentSequence.current});
         },
       )}>Assign</button>
       <label><input type="checkbox" checked={optimize} onChange={e=>setOptimize(e.target.checked)}/>分配后优化该车路线</label>

@@ -18,6 +18,15 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 
+set "PORT=18000"
+set "URL=http://127.0.0.1:%PORT%"
+.venv\Scripts\python.exe -c "import json,sys,urllib.request; data=json.load(urllib.request.urlopen('%URL%/api/health',timeout=2)); sys.exit(0 if data.get('status')=='ok' else 1)" >nul 2>&1
+if not errorlevel 1 (
+  echo [INFO] ChrisDispatch is already running at %URL%
+  if not defined NO_BROWSER start "" "%URL%"
+  exit /b 0
+)
+
 rem Ensure web\dist is fresh: rebuild only if missing or stale vs source.
 rem Best-effort (needs npm); never hard-fails the launch. See scripts\ensure_web_build.py.
 .venv\Scripts\python.exe scripts\ensure_web_build.py
@@ -27,16 +36,12 @@ if not defined CHRISDISPATCH_OSRM_URL set "CHRISDISPATCH_OSRM_URL=http://127.0.0
 .venv\Scripts\python.exe scripts\start_osrm.py
 if errorlevel 1 echo [WARN] Starting ChrisDispatch with geometric fallback available.
 
-rem Pick an idle port, avoiding common/major ports (scripts\free_port.py).
-set "PORT="
-for /f "delims=" %%p in ('.venv\Scripts\python.exe scripts\free_port.py') do set "PORT=%%p"
-if not defined PORT (
-  echo [ERROR] Could not find a free port.
+.venv\Scripts\python.exe -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1',18000))!=0 else 1)" >nul 2>&1
+if errorlevel 1 (
+  echo [ERROR] Port 18000 is occupied by another process. Stop it before starting ChrisDispatch.
   pause
   exit /b 1
 )
-
-set "URL=http://127.0.0.1:%PORT%"
 echo   URL : %URL%
 echo   Stop: press Ctrl+C or close this window
 echo.
@@ -44,7 +49,7 @@ echo.
 rem Open the browser ~2s after launch (set NO_BROWSER=1 to skip, e.g. headless).
 if not defined NO_BROWSER start "" /b cmd /c "ping -n 3 127.0.0.1 >nul & start %URL%"
 
-rem Launch on the chosen port. uvicorn is invoked directly so app code is untouched.
+rem Launch on the fixed local port so UI, CLI and Agent share one instance.
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port %PORT%
 
 echo.

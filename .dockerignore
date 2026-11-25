@@ -1,6 +1,9 @@
 # Keep the build context tiny: data/osrm alone is 2.2 GB and must never enter the image context.
 .git
 .venv
+agent
+deploy/.env
+deploy/certs
 data
 out
 web/node_modules

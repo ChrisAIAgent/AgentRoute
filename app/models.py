@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, Integer, Float, Text, ForeignKey, CheckConstraint
+from sqlalchemy import Column, Integer, Float, Text, ForeignKey, CheckConstraint, UniqueConstraint
 from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
@@ -157,3 +157,104 @@ class Job(Base):
     cancel_requested = Column(Integer, nullable=False, default=0)
     created_at = Column(Text, nullable=False, default=timestamp)
     updated_at = Column(Text, nullable=False, default=timestamp)
+
+
+class PlanningDocument(Base):
+    __tablename__ = 'planning_document'
+    __table_args__ = (CheckConstraint("status IN ('draft','confirmed')"),)
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey('project.id', ondelete='SET NULL'), index=True)
+    name = Column(Text, nullable=False)
+    plan_date = Column(Text)
+    trip = Column(Text, nullable=False, default='')
+    version = Column(Integer, nullable=False, default=0)
+    status = Column(Text, nullable=False, default='draft')
+    created_by = Column(Text, nullable=False, default='human')
+    updated_by = Column(Text, nullable=False, default='human')
+    created_at = Column(Text, nullable=False, default=timestamp)
+    updated_at = Column(Text, nullable=False, default=timestamp)
+
+
+class PlanningRegion(Base):
+    __tablename__ = 'planning_region'
+    id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, ForeignKey('planning_document.id', ondelete='CASCADE'), nullable=False, index=True)
+    driver_id = Column(Integer, ForeignKey('driver.id', ondelete='SET NULL'))
+    route_no = Column(Integer, nullable=False)
+    driver_name = Column(Text, nullable=False)
+    plate = Column(Text, nullable=False, default='')
+    departure = Column(Text, nullable=False, default='')
+    estimated_stop_count = Column(Integer, nullable=False, default=0)
+    estimated_load = Column(Integer, nullable=False, default=0)
+    geometry = Column(Text, nullable=False)
+    seq = Column(Integer, nullable=False)
+    created_at = Column(Text, nullable=False, default=timestamp)
+    updated_at = Column(Text, nullable=False, default=timestamp)
+
+
+class TacConversation(Base):
+    __tablename__ = 'tac_conversation'
+    id = Column(Text, primary_key=True)
+    project_id = Column(Integer, ForeignKey('project.id', ondelete='CASCADE'), nullable=False, index=True)
+    user_key = Column(Text, nullable=False, default='local')
+    driver_id = Column(Integer, ForeignKey('driver.id', ondelete='SET NULL'))
+    created_at = Column(Text, nullable=False, default=timestamp)
+    updated_at = Column(Text, nullable=False, default=timestamp)
+
+
+class TacMessage(Base):
+    __tablename__ = 'tac_message'
+    id = Column(Integer, primary_key=True)
+    conversation_id = Column(Text, ForeignKey('tac_conversation.id', ondelete='CASCADE'), nullable=False, index=True)
+    role = Column(Text, nullable=False)
+    content = Column(Text, nullable=False)
+    metadata_json = Column(Text, nullable=False, default='{}')
+    created_at = Column(Text, nullable=False, default=timestamp)
+
+
+class TacRun(Base):
+    __tablename__ = 'tac_run'
+    __table_args__ = (CheckConstraint("state IN ('queued','running','succeeded','failed','cancelled','taken_over')"),)
+    id = Column(Text, primary_key=True)
+    project_id = Column(Integer, ForeignKey('project.id', ondelete='CASCADE'), nullable=False, index=True)
+    conversation_id = Column(Text, ForeignKey('tac_conversation.id', ondelete='CASCADE'), nullable=False, index=True)
+    driver_id = Column(Integer, ForeignKey('driver.id', ondelete='SET NULL'), nullable=False)
+    solution_id = Column(Integer, ForeignKey('solution.id', ondelete='SET NULL'), nullable=False)
+    project_version = Column(Integer, nullable=False)
+    instruction = Column(Text, nullable=False)
+    intent = Column(Text, nullable=False, default='analyze')
+    state = Column(Text, nullable=False, default='queued')
+    phase = Column(Text, nullable=False, default='accepted')
+    model_provider = Column(Text, nullable=False, default='')
+    model_name = Column(Text, nullable=False, default='')
+    model_config_id = Column(Text, nullable=False, default='')
+    knowledge_version = Column(Text, nullable=False, default='')
+    knowledge_hash = Column(Text, nullable=False, default='')
+    candidate_json = Column(Text, nullable=False, default='{}')
+    result_json = Column(Text, nullable=False, default='{}')
+    error_json = Column(Text)
+    takeover_requested = Column(Integer, nullable=False, default=0)
+    created_at = Column(Text, nullable=False, default=timestamp)
+    updated_at = Column(Text, nullable=False, default=timestamp)
+
+
+class TacEvent(Base):
+    __tablename__ = 'tac_event'
+    __table_args__ = (UniqueConstraint('run_id', 'seq'),)
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Text, ForeignKey('tac_run.id', ondelete='CASCADE'), nullable=False, index=True)
+    seq = Column(Integer, nullable=False)
+    phase = Column(Text, nullable=False)
+    payload_json = Column(Text, nullable=False, default='{}')
+    created_at = Column(Text, nullable=False, default=timestamp)
+
+
+class TacRouteChoice(Base):
+    __tablename__ = 'tac_route_choice'
+
+    run_id = Column(Text, primary_key=True)
+    user_key = Column(Text, nullable=False)
+    city = Column(Text, nullable=False)
+    project_id = Column(Integer, nullable=False)
+    payload_json = Column(Text, nullable=False)
+    created_at = Column(Text, nullable=False, default=timestamp)

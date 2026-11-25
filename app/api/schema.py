@@ -6,27 +6,43 @@ from fastapi import APIRouter,Request
 from app.cli import parser
 from app.config import ROOT
 
-VERSION='0.2.5'
+VERSION='0.2.6'
 router=APIRouter(prefix='/api')
 
 
 def cli_commands():
     commands=[]
-    def visit(node,path):
+    def visit(node,path,hint=''):
         sub=next((a for a in node._actions if isinstance(a,argparse._SubParsersAction)),None)
         if sub:
-            for name,child in sub.choices.items():visit(child,path+[name])
+            helps={action.dest:action.help for action in sub._choices_actions}
+            for name,child in sub.choices.items():visit(child,path+[name],helps.get(name,''))
             return
-        properties={};required=[]
+        properties={};required=[];arguments=[]
         for action in node._actions:
             if action.dest in ('help','json'):continue
-            kind='boolean' if isinstance(action,argparse._StoreTrueAction) else 'integer' if action.type is int else 'string'
-            spec={'type':kind}
+            if isinstance(action,argparse._StoreTrueAction) or isinstance(action,argparse._StoreFalseAction):kind='boolean'
+            elif action.type is int:kind='integer'
+            elif action.type is float:kind='number'
+            else:kind='string'
+            repeatable=isinstance(action,argparse._AppendAction)
+            spec={'type':'array' if repeatable else kind}
+            if repeatable:spec['items']={'type':kind}
             if action.choices:spec['enum']=list(action.choices)
             if action.default is not None and action.default!=argparse.SUPPRESS:spec['default']=action.default
+            if action.help:spec['description']=action.help
+            if hasattr(action,'content_schema'):spec['content_schema']=action.content_schema
             properties[action.dest]=spec
+            argument={**spec,'name':action.dest,
+                'location':'option' if action.option_strings else 'positional',
+                'required':bool(action.required)}
+            if action.option_strings:argument['flags']=action.option_strings
+            arguments.append(argument)
             if action.required:required.append(action.dest)
-        commands.append({'command':'dispatch '+' '.join(path),'parameters':{'type':'object','properties':properties,'required':required},'supports_json':True})
+        commands.append({'command':'dispatch '+' '.join(path),
+            'description':node.description or hint or getattr(node,'help',None) or '',
+            'parameters':{'type':'object','properties':properties,'required':required},
+            'arguments':arguments,'supports_json':True})
     visit(parser(),[])
     return commands
 

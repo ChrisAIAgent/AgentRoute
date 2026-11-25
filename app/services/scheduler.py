@@ -18,7 +18,7 @@ def fingerprint(drivers):
 
 
 def lay_out_route(driver, ordered_visit_ids, visits, indices, matrix, departure,
-                  start_overrides=None, *, collect_steps=True):
+                  start_overrides=None, *, collect_steps=True, collect_timing=False):
     """Pure route arithmetic. No validation, mutation, warnings or database IO."""
     depot = indices[('depot', driver['id'])]
     endpoint = matrix.get('ends', {}).get(driver['id'], depot)
@@ -38,6 +38,8 @@ def lay_out_route(driver, ordered_visit_ids, visits, indices, matrix, departure,
         steps.append(dict(visit_id=None, stop_number=0, seq=0, arrival_min=departure,
                           start_min=departure, finish_min=None, idle_min=0, distance_m=0.0, load=None))
     distance, load, late, late_count = 0.0, 0, 0, 0
+    drive_min = wait_min = service_min = 0
+    waiting_stops = []
     for offset, vid in enumerate(ordered_visit_ids):
         visit, index = visits[vid], indices[vid]
         leg_time = travel[previous][index]
@@ -45,6 +47,14 @@ def lay_out_route(driver, ordered_visit_ids, visits, indices, matrix, departure,
         opening = visit['tw_start']
         start = (start_overrides[offset] if start_overrides is not None
                  else opening if opening is not None and opening > arrival else arrival)
+        if collect_timing:
+            drive_min += leg_time
+            service_min += visit['duration_min']
+            waiting = max(0, start - arrival)
+            wait_min += waiting
+            if waiting:
+                waiting_stops.append({'visit_id': vid, 'name': visit['name'], 'wait_min': waiting,
+                                      'arrival_min': arrival, 'opening_min': opening})
         if start_overrides is None:
             for begin, end in windows:
                 if start < end and start + visit['duration_min'] > begin:
@@ -62,13 +72,20 @@ def lay_out_route(driver, ordered_visit_ids, visits, indices, matrix, departure,
         distance += segment
         load += visit['load']
         previous, finish = index, end
-    returned = arrive(finish, travel[previous][endpoint]) if ordered_visit_ids else departure
+    return_drive = travel[previous][endpoint] if ordered_visit_ids else 0
+    returned = arrive(finish, return_drive) if ordered_visit_ids else departure
     segment = matrix['metres'][previous][endpoint] if ordered_visit_ids else 0.0
     if collect_steps:
         steps.append(dict(visit_id=None, stop_number=999, seq=len(steps), arrival_min=returned,
                           start_min=returned, finish_min=None, idle_min=0, distance_m=segment, load=None))
-    return dict(steps=steps, distance_m=distance+segment, late_min=late, late_count=late_count,
-                overtime_min=max(0, returned-shift_end(driver)), returned_min=returned, load=load)
+    result = dict(steps=steps, distance_m=distance+segment, late_min=late, late_count=late_count,
+                  overtime_min=max(0, returned-shift_end(driver)), returned_min=returned, load=load)
+    if collect_timing:
+        drive_min += return_drive
+        result['timing'] = dict(drive_min=drive_min, wait_min=wait_min, service_min=service_min,
+                                break_min=returned - departure - drive_min - wait_min - service_min,
+                                waiting_stops=waiting_stops)
+    return result
 
 
 def build_plan(snapshot, routes, matrix, unserved, options, solve_ms, solver_version):

@@ -56,16 +56,6 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
       try{await changed();}catch(error){onError(error);}finally{setBusy(false);}
     }
   }
-  async function lock(locked:boolean, ids:number[] = []) {
-    try {
-      const result = await api<{items:Driver[];version:number}>(`/projects/${project.id}/drivers/lock`, 'POST', {locked,driver_ids:ids}, version);
-      setItems(result.items);
-      setVersion(result.version);
-      await changed();
-    } catch(error) {
-      onError(error);
-    }
-  }
   async function save(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editing) return;
@@ -95,7 +85,7 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
     }
   }
   return <>
-    <div className="actions"><button disabled={locked} onClick={()=>void selectAll()}>全选</button><button disabled={busy||!selected.length} onClick={()=>setSelected([])}>取消选择</button><button disabled={locked||!selected.length} onClick={()=>void remove(selected)}>删除所选（{selected.length}）</button><button disabled={busy} onClick={()=>setAdding(true)}>添加司机</button><button disabled={locked} onClick={() => void lock(true)}>全部锁定</button><button disabled={locked} onClick={() => void lock(false)}>全部解锁</button></div>
+    <div className="actions"><button disabled={locked} onClick={()=>void selectAll()}>全选</button><button disabled={busy||!selected.length} onClick={()=>setSelected([])}>取消选择</button><button disabled={locked||!selected.length} onClick={()=>void remove(selected)}>删除所选（{selected.length}）</button><button disabled={busy} onClick={()=>setAdding(true)}>添加司机</button></div>
     {adding&&<div className="modal-backdrop"><form className="modal" role="dialog" aria-label="添加司机" onSubmit={create}>
       <h2>添加司机</h2><label>司机姓名<input name="name" required autoFocus/></label>
       <label>发车地址<input name="address" required/></label>

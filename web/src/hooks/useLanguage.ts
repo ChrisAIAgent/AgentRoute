@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 
 const chinese: Record<string, string> = {
   Projects: '项目', Stops: '停点', Drivers: '司机', Timeline: '时间线', Plan: '分单', Settings: '设置', Upload: '上传',
+  'Upload stops': '上传停点', 'Upload drivers': '上传司机表',
 };
 
 export function useLanguage() {

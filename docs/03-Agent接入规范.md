@@ -3,6 +3,7 @@
 > 阅读提示：本文件包含后续接口设想。当前可调用能力以运行服务 /api/schema 和现有路由为准，文字与语音的实施顺序见 13-Agent-Native落地计划.md。
 
 > 本项目的核心差异点：**系统必须能被 Agent 完整驱动**，UI 只是其中一个客户端。
+> Agent 接管命令、标准分单流程和错误处理见 `skills/chrisdispatch-dispatch/SKILL.md`；运行时先执行 `dispatch schema --json` 获取当前操作清单。
 > 配套 `01-开发文档.md`。阅读对象：后端开发、Agent 集成方。
 
 ---
@@ -34,7 +35,7 @@
           └───────┬───────────┬──────────┘
                   │           │
         ┌─────────▼──┐   ┌────▼─────────┐   ┌──────────────┐
-        │  REST API  │   │  CLI (Typer) │   │ MCP Server   │
+        │  REST API  │   │ CLI (argparse) │   │ MCP Server   │
         │  FastAPI   │   │  dispatch …  │   │ stdio / SSE  │
         └─────────┬──┘   └────┬─────────┘   └──────┬───────┘
                   │           │                    │
@@ -248,6 +249,8 @@ dispatch export  --project 3 --solution 41 --out ./out --json
 | `--follow` | 输出进度到 stderr，可组合 `--wait` |
 | 路径 | 一律接受相对路径，内部转绝对路径；越出 `APP_DATA_DIR` 需 `--allow-outside` |
 | 幂等 | 同一 `--idempotency-key` 重复调用返回首次结果，不重复求解 |
+
+`/api/schema` 的每条命令包含 `description` 和 `arguments`；`arguments.location` 区分 `positional`（位置参数）与 `option`（选项），`type: array` 表示可重复参数，`content_schema` 指向 `schemas` 中的请求体 JSON Schema。内置 Agent 可直接据此生成工具定义，无需猜测命令行拼法。
 
 ---
 

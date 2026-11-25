@@ -4,6 +4,7 @@ from copy import deepcopy
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 
 from app.config import ROOT
@@ -276,4 +277,4 @@ def test_migration_old_db_keeps_kmh_and_does_not_infer_factor(tmp_path):
     with engine.connect() as connection:
         row = connection.execute(text("SELECT speed_kmh, speed_factor FROM driver WHERE name='OLD'")).one()
         version = connection.execute(text("SELECT version_num FROM alembic_version")).scalar()
-    assert tuple(row) == (52, None) and version == '0011'
+    assert tuple(row) == (52, None) and version == ScriptDirectory(str(ROOT / 'migrations')).get_current_head()
