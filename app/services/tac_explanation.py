@@ -23,6 +23,14 @@ def explain_facts(result, visits):
             vid = max(rescued, key=lambda v: (base["avoidable"][v], -v))
             facts["rescued"] = {"name": visits[vid]["name"], "visit_id": vid,
                                 "position": selected["order"].index(vid)+1, "slack": selected["slack"][vid]}
+        else:
+            restored = [
+                {"name": visits[vid]["name"], "before": before, "after": selected["slack"][vid]}
+                for vid, before in base["slack"].items()
+                if 0 <= before < 15 and selected["slack"].get(vid, -1) >= 15
+            ]
+            if restored:
+                facts["restored_slack"] = restored[:2]
     return facts
 
 
@@ -49,10 +57,13 @@ def citation_values(analysis):
 
 
 def model_facts(values):
-    facts = {key: value for key, value in values.items() if key not in ("rescued", "rejected_red")}
+    facts = {key: value for key, value in values.items() if key not in ("rescued", "rejected_red", "restored_slack")}
     for key in ("rescued", "rejected_red"):
         if key in values:
             facts[key] = {k: v for k, v in values[key].items() if k not in ("name", "visit_id")}
+    if values.get("restored_slack"):
+        facts["restored_slack"] = [{k: v for k, v in row.items() if k != "name"}
+                                  for row in values["restored_slack"]]
     return facts
 
 
@@ -65,6 +76,7 @@ def render(values, emphasis):
 
     rejected = values.get("rejected_red")
     rescued = values.get("rescued")
+    restored = values.get("restored_slack", [])
     if values["kept"] and rejected:
         head = (f"保留原路线，快线会把{label(rejected)}排到第 {rejected['position']} 站，"
                 f"关窗余量从 {rejected['before']} 降到 {rejected['after']} 分钟，减少 {rejected['drop']} 分钟")
@@ -79,6 +91,9 @@ def render(values, emphasis):
         elif values["avoidable_after"] != values["avoidable_before"]:
             head = (f"可避免迟到从 {values['avoidable_before']} 变为 {values['avoidable_after']} 分钟，"
                     f"新增红线 {values['new_red']} 站")
+        elif restored:
+            changes = "、".join(f"{label(row)}从 {row['before']} 到 {row['after']} 分钟" for row in restored)
+            head = f"关窗余量{changes}，新增红线 {values['new_red']} 站"
         elif values["red_after"] < values["red_before"]:
             head = f"红线站从 {values['red_before']} 降到 {values['red_after']} 站，新增红线 {values['new_red']} 站"
         else:

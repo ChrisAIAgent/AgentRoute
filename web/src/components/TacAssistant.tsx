@@ -206,7 +206,7 @@ function ResultCard({analysis, choice, applied, applying, blockedReason, explana
             {applied === recommendationId ? '已采纳' : applying ? '正在写回…' : '采纳此方案'}
           </button>
         </div>}
-        {!unchanged && !applied && !choice && reason && <p className="tac-result-note">{reason}</p>}
+        {!unchanged && !applied && !choice && reason && !blockedReason && <p className="tac-result-note">{reason}</p>}
       </div>
     {!road && <p className="tac-result-note">路网降级，恢复 OSRM 后可重新分析并采纳。</p>}
     {analysis.findings.length > 0 && <ul className="tac-findings">{analysis.findings.map((item, index) => <li key={index}>{item.code}</li>)}</ul>}
@@ -597,7 +597,8 @@ export default function TacAssistant({project, solutionId, drivers, preferredDri
           {message.role === 'assistant' ? <><img src={tacAvatar} alt=""/><p>{message.content}</p></> : <p>{message.content}</p>}
         </div>)}
         {pendingText && <><div className="tac-message tac-message--user"><p>{pendingText}</p></div><div className="tac-message tac-message--assistant" role="status"><img src={tacAvatar} alt=""/><p>{phaseText || '已接单'}</p></div></>}
-        {analysis && <ResultCard key={snapshot?.run.run_id} analysis={analysis} explanation={cardExplanation} choice={snapshot?.choice} applied={snapshot?.result?.applied?.candidate_id} applying={applying} blockedReason={analysis.solution_id !== solutionId || analysis.project_version !== project.version
+        {analysis && <ResultCard key={snapshot?.run.run_id} analysis={analysis} explanation={cardExplanation} choice={snapshot?.choice} applied={snapshot?.result?.applied?.candidate_id} applying={applying} blockedReason={analysis.read_only
+          ? '冻结方案，仅供验收。' : analysis.solution_id !== solutionId || analysis.project_version !== project.version
           ? 'Plan 已更新，请重新分析。'
           : snapshot?.run.state !== 'succeeded' ? '请等待分析完成。' : ''} onChoose={(id, reason) => void choose(id, reason)} onPreview={onPreview} onLocateStop={onLocateStop} onLocateRoute={onLocateRoute}/>}
       </div>

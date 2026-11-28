@@ -85,6 +85,7 @@ export interface TacAnalysis {
   candidates: TacCandidate[];
   best_candidate_id: string;
   pipeline_version?: number;
+  read_only?: boolean;
   decision_reason?: 'protect_windows' | 'keep_area_together' | 'save_time' | 'save_distance' | 'keep_current';
   alternative_candidates?: string[];
   preference?: TacRouteChoice & {plan_date: string};
