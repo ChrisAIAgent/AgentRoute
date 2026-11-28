@@ -45,6 +45,20 @@ export interface TacCandidate {
   group_violations: number[][];
   bank_transitions: number;
   reversals?: number;
+  risk?: {
+    minimum_close_slack: number | null;
+    new_red: {visit_id: number; before: number; after: number; drop: number}[];
+    new_red_count?: number;
+    red_count: number;
+    yellow_deficit: number;
+    avoidable_late_min: number;
+    unavoidable: {visit_id: number; name: string; minutes: number}[];
+    unavoidable_late_min?: number;
+    street_reentries: number;
+    zone_reentries: number;
+  };
+  operational?: {street_gaps: number; street_reversals: number; local_gaps: number; tight_window_risk: number};
+  late_stops?: {visit_id: number; name: string; late_min: number; unavoidable_at_departure: boolean}[];
   timing?: {
     drive_min: number;
     wait_min: number;
@@ -70,6 +84,8 @@ export interface TacAnalysis {
   baseline: TacCandidate;
   candidates: TacCandidate[];
   best_candidate_id: string;
+  pipeline_version?: number;
+  decision_reason?: 'protect_windows' | 'keep_area_together' | 'save_time' | 'save_distance' | 'keep_current';
   alternative_candidates?: string[];
   preference?: TacRouteChoice & {plan_date: string};
   objective_candidates?: Record<'time' | 'distance' | 'smooth', string>;
@@ -78,7 +94,7 @@ export interface TacAnalysis {
   findings: {code: string; [key: string]: unknown}[];
   detour_segments: {from_visit_id: number | null; to_visit_id: number; from_name: string; to_name: string; distance_km: number; travel_min: number; late_min: number}[];
   measurement: {source: string; matrix_mode: string; degraded: string | null; fallback_cells: number; geometry_status: string | null; geometry_crossings: number | null; road_km: number | null; river_boundary: string};
-  rules: {same_address_groups: number[][]; proximity_groups: number[][]; shift_end: number; locked: boolean};
+  rules: {same_address_groups: number[][]; proximity_groups: number[][]; shift_end: number; locked: boolean; evaluated_orders?: number};
 }
 
 export interface TacSnapshot {
@@ -87,7 +103,7 @@ export interface TacSnapshot {
   events: TacEvent[];
   messages: TacMessage[];
   analysis: TacAnalysis | null;
-  result: {decision: {action: string; reply: string; candidate_id: string | null}; analysis: TacAnalysis; applied?: {candidate_id: string; solution_id: number; project_version: number}} | null;
+  result: {decision: {action: string; reply: string; candidate_id: string | null; explanation?: unknown}; applied?: {candidate_id: string; solution_id: number; project_version: number}} | null;
 }
 
 export interface TacStatus {

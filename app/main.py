@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import sessionmaker
 
+from app.session import install_sessions
 from app.config import DATABASE_URL, WEB_DIST
 from app.db import make_engine, migrate
 from app.errors import AppError
@@ -73,6 +74,7 @@ def create_app(database_url=DATABASE_URL):
         return JSONResponse(status_code=422, content={"code": "E_VALIDATION", "message": "输入不合法，请检查字段",
                             "detail": {"errors": [{"field": ".".join(map(str, e["loc"])), "message": e["msg"]} for e in exc.errors()]}})
 
+    install_sessions(application)
     application.state.agent_activity = {}
     application.state.events = EventBus()
     for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes, events, planning, planning_intake, tac):

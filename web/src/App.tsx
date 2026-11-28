@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import SessionGate from "./components/SessionGate";
 import { api, ApiError } from './api';
 import { Project } from './types';
 import PageLayout from './components/PageLayout';
@@ -25,6 +26,10 @@ function readPageZoom() {
 }
 
 export default function App(){
+  return <SessionGate><Workspace /></SessionGate>;
+}
+
+function Workspace(){
   const [route,setRoute]=useState<Route>(()=>parseHash(location.hash));
   const [pageZoom,setPageZoom]=useState(readPageZoom);
   const planningDirty=useRef(false);

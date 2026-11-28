@@ -52,8 +52,7 @@ if [ "$AUTH_PASS" = "change-me-to-a-strong-password" ]; then
   echo "ERROR: change the default AUTH_PASS in deploy/.env before exposing publicly." >&2
   exit 1
 fi
-AUTH_HASH=$(docker run --rm caddy:2 caddy hash-password --plaintext "$AUTH_PASS")
-export AUTH_USER AUTH_HASH DOMAIN
+export AUTH_USER AUTH_PASS DOMAIN
 echo "  user: $AUTH_USER  domain: ${DOMAIN:-<IP-only, self-signed TLS>}"
 
 # A bare `:443` Caddy site with `tls internal` has no subjects -> issues no leaf cert -> handshake fails.
@@ -84,7 +83,7 @@ docker compose ps
 
 echo "[6/6] Health check (app + solver)..."
 for i in $(seq 1 30); do
-  if curl -fsS -k -u "$AUTH_USER:$AUTH_PASS" https://localhost/api/health 2>/dev/null; then
+  if curl -fsS -k https://localhost/api/health 2>/dev/null; then
     echo ""
     echo "APP_HEALTHY — public URL: https://${DOMAIN:-120.55.117.18}/  (user: $AUTH_USER)"
     echo "OSRM internal: http://osrm:5000 (verify road routes from the UI next)."

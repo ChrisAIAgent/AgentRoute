@@ -1,4 +1,5 @@
-import {forwardRef, memo, useEffect, useImperativeHandle, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
+import {forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
 import {MapAdapter, type StopMarker, type RouteLine} from '../lib/map';
 import {isStopVisible, type Hidden} from '../lib/visibility';
 import {driverColor} from '../lib/driverColors';
@@ -44,6 +45,9 @@ interface Props {
 
 export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, onHover, onTacApplied}: Props, ref) {
   const host = useRef<HTMLDivElement>(null);
+  const [mapCorner, setMapCorner] = useState<HTMLElement | null>(null);
+  const [basemap, setBasemap] = useState<'original' | 'bright' | 'positron'>('original');
+  const [mapError, setMapError] = useState(false);
   const adapter = useRef<MapAdapter>();
   const hoverCallback = useRef(onHover);
   hoverCallback.current = onHover;
@@ -65,9 +69,10 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   const [deleting, setDeleting] = useState(false);
   const readOnly = Boolean(project.read_only);
   const reason = busy ? '求解进行中，暂不可改派' : readOnly ? '该项目已锁定' : !selected.size ? '先圈选停点' : '';
-  const visits = [...solution.drivers.flatMap(d => d.steps.flatMap(s => s.visit ? [s.visit] : [])), ...solution.unserved.flatMap(u => u.visit ? [u.visit] : [])];
-  const missing = visits.filter(v => v.lat == null || v.lng == null);
-  const missingSelected = missing.filter(v => selected.has(v.id)).length;
+  const visits = useMemo(() => [...solution.drivers.flatMap(d => d.steps.flatMap(s => s.visit ? [s.visit] : [])), ...solution.unserved.flatMap(u => u.visit ? [u.visit] : [])], [solution]);
+  const missing = useMemo(() => visits.filter(v => v.lat == null || v.lng == null), [visits]);
+  const missingSelected = useMemo(() => missing.filter(v => selected.has(v.id)).length, [missing, selected]);
+  const selectedLoad = useMemo(() => visits.reduce((sum, v) => sum + (selected.has(v.id) ? v.load : 0), 0), [visits, selected]);
   const driver = solution.drivers.find(d => d.id === driverId);
 
   useImperativeHandle(ref, () => ({
@@ -92,9 +97,10 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
     fitted.current = saved != null;
     adapter.current = map;
     map.mount(host.current!, saved ? {lat: saved.lat, lng: saved.lng} : {lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757}, saved?.zoom ?? 10);
+    setMapCorner(host.current!.querySelector<HTMLElement>(".leaflet-bottom.leaflet-right"));
     if (saved) map.restoreView({center: {lat: saved.lat, lng: saved.lng}, zoom: saved.zoom});
     return () => map.destroy();
-  }, [project.id, project.settings]);
+  }, [project.id, project.settings, project.depot_lat, project.depot_lng]);
 
   useEffect(() => {
     const began = performance.now();
@@ -126,19 +132,19 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
       onRendered(solution.id);
     });
     if (!fitted.current && stops.length > 1) {adapter.current?.fit();fitted.current = true;}
-  }, [solution.id, project.id, project.settings, onRendered, hidden.drivers, hidden.stops]);
+  }, [solution.id, project.id, project.settings, project.depot_lat, project.depot_lng, onRendered, hidden.drivers, hidden.stops]);
 
-  useEffect(() => adapter.current?.setCandidatePreview([]), [solution.id, project.id, project.version]);
+  useEffect(() => adapter.current?.setCandidatePreview([]), [solution.id, solution.project_version, project.id]);
 
   useEffect(() => adapter.current?.setSelection([...selected]), [selected, solution.id, project.id, project.settings]);
   useEffect(() => {
     const data = road?.data;
-    if (!data?.geometry) { adapter.current?.clearRoadRoute(); return; }
+    if (!data?.geometry || (road && hidden.drivers.has(road.driverId))) { adapter.current?.clearRoadRoute(); return; }
     const index = solution.drivers.findIndex(d => d.id === road!.driverId);
     if (index < 0) { adapter.current?.clearRoadRoute(); return; }
     const color = driverColor(index, getComputedStyle(document.documentElement));
     adapter.current?.setRoadRoute(data.geometry.coordinates.map(([lng, lat]) => ({lat, lng})), color);
-  }, [road?.data, road?.driverId, solution.id, project.id, project.settings]);
+  }, [road?.data, road?.driverId, solution.id, project.id, project.settings, hidden.drivers]);
   useEffect(() => {
     const tokens = getComputedStyle(document.documentElement);
     const colors = solution.drivers.map((_, index) => driverColor(index, tokens));
@@ -166,8 +172,28 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
     return () => cancelAnimationFrame(frame);
   }, [drawing, project.id, project.settings]);
 
+  useEffect(() => {
+    adapter.current?.showBasemap(basemap, () => {
+      setMapError(true);
+      setBasemap('original');
+    });
+  }, [basemap, project.id, project.settings]);
+
   return <div className="map-panel">
     <div ref={host} className="map-canvas" aria-label="配送地图"/>
+    {mapCorner && createPortal(
+      <div className="basemap-toggle leaflet-control" onPointerDown={e => e.stopPropagation()}
+        onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+        {mapError && <span role="status">底图加载失败，已恢复原图 </span>}
+        <select aria-label="切换底图" value={basemap} onChange={e => {
+          setMapError(false);
+          setBasemap(e.target.value as typeof basemap);
+        }}>
+          <option value="original">原图</option>
+          <option value="bright">Bright</option>
+          <option value="positron">Positron</option>
+        </select>
+      </div>, mapCorner)}
     <div className="map-tools">
       <button aria-pressed={drawing} onClick={() => onDrawingChange(!drawing)}>{drawing ? '停止圈选' : '圈选'}</button>
       <button aria-pressed={showRoads} onClick={() => onShowRoadsChange(!showRoads)}>道路路径</button>
@@ -203,7 +229,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
         : road.data?.status === 'unreachable' ? <p className="road-error">OSRM 无法连通{road.data.failed_leg ? `：第 ${road.data.failed_leg.from_index + 1}→${road.data.failed_leg.to_index + 1} 段` : ''}。{road.data.reason}</p>
         : <p className="road-error">{road.data?.reason ?? '道路路线不可用'}</p>}
     </div>}
-    <TacAssistant project={project} solutionId={solution.id} drivers={solution.drivers.filter(item => !item.is_placeholder)} preferredDriverId={assignedTarget?.driverId ?? null} assignmentSequence={assignedTarget?.sequence ?? 0}
+    <TacAssistant project={{...project,version:solution.project_version}} solutionId={solution.id} drivers={solution.drivers.filter(item => !item.is_placeholder)} preferredDriverId={assignedTarget?.driverId ?? null} assignmentSequence={assignedTarget?.sequence ?? 0}
       onLocateStop={visitId => {
         const visit = [...solutionRef.current.drivers.flatMap(d => d.steps.map(s => s.visit)), ...solutionRef.current.unserved.map(u => u.visit)].find(v => v?.id === visitId);
         if (visit?.lat != null && visit.lng != null) adapter.current?.panTo({lat: visit.lat, lng: visit.lng});
@@ -230,7 +256,7 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
       }}
       onApplied={onTacApplied}/>
     <div className="map-selection-panel">
-      <strong>已选 {selected.size} 个停点 · 总货量 {visits.reduce((sum,v)=>sum+(selected.has(v.id)?v.load:0),0)}</strong>
+      <strong>已选 {selected.size} 个停点 · 总货量 {selectedLoad}</strong>
       <span>无坐标 {missing.length}</span>
       {missingSelected > 0 && <span>其中 {missingSelected} 个无坐标，不影响改派</span>}
       <AssignDriverPicker drivers={solution.drivers} value={driver?.id ?? null} onChange={setDriverId}/>

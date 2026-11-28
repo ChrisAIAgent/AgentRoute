@@ -90,13 +90,15 @@ interface Props {
   projectId:number;solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number,shift?:boolean,toggle?:boolean)=>void;busy:boolean;distanceUnit?:string;
   locks:Map<number,boolean>;onToggleLock:(id:number)=>void;savingLock:boolean;
   showDistance?:boolean;hideEmpty?:boolean;hiddenDrivers?:Set<number>;onToggleDriver?:(id:number)=>void;suspended?:boolean;
+  onToggleAllDrivers:()=>void;
   insertion?:Landing|null;group?:number[];onRouteAction?:(driverId:number,action:RouteAction)=>void;
 }
 
-export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,locks,onToggleLock,savingLock,suspended=false,insertion=null,group=[],onRouteAction,onHover}:Props,ref) {
+export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,onToggleAllDrivers,locks,onToggleLock,savingLock,suspended=false,insertion=null,group=[],onRouteAction,onHover}:Props,ref) {
   const [zoom,setZoom]=useState(1);
   const [fullShift,setFullShift]=useState(false);
   const [focusedVisit,setFocusedVisit]=useState<number|null>(null);
+  const allDriversHidden=solution.drivers.every(d=>hiddenDrivers?.has(d.id));
   const bounds=useMemo(()=>{
     const times=solution.drivers.filter(d=>d.steps.some(s=>s.visit_id!=null)).flatMap(d=>[d.steps[0].arrival_min,d.steps[d.steps.length-1].arrival_min]);
     if(fullShift||!times.length)return solution.timeline;
@@ -216,7 +218,14 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
     const block = (event.target as Element).closest<HTMLElement>('.gantt-block[data-visit-id]');
     if (block && !block.contains(event.relatedTarget as Node | null)) onHover(null);
   }}><div className="gantt" style={{width:DRIVER_COL+width}}>
-    <div className="gantt-axis"><div className="driver-heading">Driver · Load · Time <button title="切换路线时段与完整班次" aria-pressed={fullShift} onClick={()=>setFullShift(!fullShift)}>↔</button><button title="切换全览与两倍缩放" aria-pressed={zoom>1} onClick={()=>setZoom(zoom===1?2:1)}>{zoom===1?"＋":"全览"}</button></div><div className="time-heading" style={{width}}>{ticks.filter(t=>t%labelStep===0&&visible((t-start_min)*scale)).map(t=><span key={t} className={t%60===0?'hour':''} style={{left:(t-start_min)*scale}}>{hhmm(t)}</span>)}</div></div>
+    <div className="gantt-axis"><div className="driver-heading">
+      Driver · Load · Time
+      <button title="切换路线时段与完整班次" aria-pressed={fullShift} onClick={()=>setFullShift(!fullShift)}>↔</button>
+      <button title="切换全览与两倍缩放" aria-pressed={zoom>1} onClick={()=>setZoom(zoom===1?2:1)}>{zoom===1?"＋":"全览"}</button>
+      <button type="button" className="driver-visibility-toggle" disabled={!solution.drivers.length}
+        title={allDriversHidden?'在地图显示全部司机停点和路线':'在地图隐藏全部司机停点和路线'}
+        onClick={onToggleAllDrivers}>{allDriversHidden?'全显示':'全隐藏'}</button>
+    </div><div className="time-heading" style={{width}}>{ticks.filter(t=>t%labelStep===0&&visible((t-start_min)*scale)).map(t=><span key={t} className={t%60===0?'hour':''} style={{left:(t-start_min)*scale}}>{hhmm(t)}</span>)}</div></div>
     {rows.map(({d,blocks,clusters,z,colorClass})=>{
       const over=solution.warnings.some(w=>w.code==='OVER_CAPACITY'&&w.driver_id===d.id);
       const overtime=solution.warnings.some(w=>w.code==='OVERTIME'&&w.driver_id===d.id);

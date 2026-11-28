@@ -56,6 +56,10 @@ class VisitPatch(StrictModel):
     duration_min: int = Field(default=10, gt=0, strict=True)
 
 
+class VisitsBulkDelete(StrictModel):
+    visit_ids: list[Annotated[int, Field(gt=0, strict=True)]] = Field(min_length=1)
+
+
 class SolveWeights(StrictModel):
     unserved: float = Field(default=1000, ge=0, allow_inf_nan=False)
     late: float = Field(default=50, ge=0, allow_inf_nan=False)

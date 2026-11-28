@@ -1,7 +1,11 @@
 import json
+import threading
 import time
 
-from app.models import Driver, Project, Solution, Step, TacRun, Visit
+import pytest
+from sqlalchemy import select
+
+from app.models import Driver, Project, Solution, Step, TacEvent, TacRouteChoice, TacRun, Visit
 
 
 def seed_tac_project(client):
@@ -76,7 +80,7 @@ def test_tac_read_only_run_persists_events_without_solution_write(client, monkey
         if snapshot['run']['state'] in ('succeeded', 'failed', 'taken_over'):
             break
         time.sleep(.02)
-    assert snapshot['run']['state'] == 'succeeded', snapshot
+    assert snapshot['run']['state'] == 'succeeded', snapshot['run']['error']
     assert [event['seq'] for event in snapshot['events']] == list(range(1, len(snapshot['events']) + 1))
     assert snapshot['events'][0]['phase'] == 'accepted'
     assert snapshot['events'][-1]['phase'] == 'completed'
@@ -85,6 +89,48 @@ def test_tac_read_only_run_persists_events_without_solution_write(client, monkey
     assert after['id'] == before['id']
     assert after['project_version'] == before['project_version']
     assert [step['visit_id'] for step in after['drivers'][0]['steps']] == [step['visit_id'] for step in before['drivers'][0]['steps']]
+
+
+def test_tac_events_use_dedicated_channel_and_sse_subscribes_to_it(client, monkeypatch):
+    configure_fake_model(monkeypatch)
+    pid = seed_tac_project(client)
+    store = client.app.state.tac
+    bus = client.app.state.events
+    publications = []
+    subscriptions = []
+    original_publish = bus.publish
+    original_subscribe = bus.subscribe
+
+    def record_publish(channel, payload=None):
+        publications.append(channel)
+        return original_publish(channel, payload)
+
+    def record_subscribe(channel):
+        subscriptions.append(channel)
+        return original_subscribe(channel)
+
+    monkeypatch.setattr(bus, 'publish', record_publish)
+    monkeypatch.setattr(bus, 'subscribe', record_subscribe)
+    monkeypatch.setattr(store, 'decide_function', lambda *args: ({'action': 'analyze', 'reply': '完成'}, {}))
+    response = client.post(f'/api/projects/{pid}/tac/runs', json={'driver_id': 1, 'instruction': '分析'})
+    assert response.status_code == 202
+    run_id = response.json()['run_id']
+    for _ in range(100):
+        snapshot = client.get(f'/api/projects/{pid}/tac/runs/{run_id}').json()
+        if snapshot['run']['state'] in ('succeeded', 'failed'):
+            break
+        time.sleep(.02)
+    assert snapshot['run']['state'] == 'succeeded', snapshot['run']['error']
+    assert publications
+    assert set(publications) == {f'tac:{pid}'}
+
+    with client.stream('GET', f'/api/projects/{pid}/tac/runs/{run_id}/events') as stream:
+        assert stream.status_code == 200
+        for line in stream.iter_lines():
+            if line == ': connected':
+                break
+    assert f'tac:{pid}' in subscriptions
+    assert pid not in subscriptions
 
 
 def test_tac_start_replays_same_idempotency_key(client, monkeypatch):
@@ -113,6 +159,63 @@ def test_tac_takeover_stops_queued_work(client, monkeypatch):
     result = client.post(f'/api/projects/{pid}/tac/runs/{run_id}/takeover')
     assert result.status_code == 200
     assert result.json()['run']['state'] == 'taken_over'
+
+
+@pytest.mark.parametrize('stage', ['analysis', 'decision'])
+def test_tac_takeover_wins_analysis_race_without_duplicate_events(client, monkeypatch, stage):
+    configure_fake_model(monkeypatch)
+    pid = seed_tac_project(client)
+    store = client.app.state.tac
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    original_run = store._run
+
+    def tracked_run(run_id):
+        try:
+            original_run(run_id)
+        finally:
+            finished.set()
+
+    def wait_for_takeover():
+        entered.set()
+        assert release.wait(5), 'test did not release the TAC worker'
+
+    def blocked_analysis(*args):
+        wait_for_takeover()
+        return fake_sequence_analysis(*args)
+
+    def blocked_decision(*args):
+        wait_for_takeover()
+        return {'action': 'analyze', 'reply': '这个结果不应写入', 'candidate_id': None}, {}
+
+    monkeypatch.setattr(store, '_run', tracked_run)
+    monkeypatch.setattr(store, 'analysis_function', blocked_analysis if stage == 'analysis' else fake_sequence_analysis)
+    monkeypatch.setattr(store, 'decide_function', blocked_decision if stage == 'decision' else
+                        (lambda *args: ({'action': 'analyze', 'reply': '这个结果不应写入', 'candidate_id': None}, {})))
+    response = client.post(f'/api/projects/{pid}/tac/runs', json={'driver_id': 1, 'instruction': '顺一下'})
+    assert response.status_code == 202
+    run_id = response.json()['run_id']
+    try:
+        assert entered.wait(5), f'TAC worker did not reach {stage}'
+        path = f'/api/projects/{pid}/tac/runs/{run_id}/takeover'
+        assert client.post(path).json()['run']['state'] == 'taken_over'
+        # Repeated takeover requests are idempotent and must not append events.
+        assert client.post(path).json()['run']['state'] == 'taken_over'
+    finally:
+        release.set()
+    assert finished.wait(5), 'TAC worker did not exit after takeover'
+
+    snapshot = client.get(f'/api/projects/{pid}/tac/runs/{run_id}').json()
+    phases = [event['phase'] for event in snapshot['events']]
+    assert snapshot['run']['state'] == 'taken_over'
+    assert phases.count('taken_over') == 1
+    assert 'completed' not in phases
+    assert snapshot['result'] is None
+    assert [message['role'] for message in snapshot['messages']] == ['user']
+    with client.app.state.sessions() as db:
+        assert db.get(TacRun, run_id).result_json == '{}'
+        assert db.scalar(select(TacEvent.id).where(TacEvent.run_id == run_id, TacEvent.phase == 'completed')) is None
 
 
 def fake_sequence_analysis(solution, driver_id, snapshot):
@@ -145,8 +248,31 @@ def completed_sequence_run(client, monkeypatch, instruction='顺一下这车', a
         if snapshot['run']['state'] in ('succeeded', 'failed', 'taken_over'):
             break
         time.sleep(.02)
-    assert snapshot['run']['state'] == 'succeeded', snapshot
+    assert snapshot['run']['state'] == 'succeeded', snapshot['run']['error']
     return pid, run_id
+
+
+def test_tac_result_json_stores_decision_without_duplicate_analysis(client, monkeypatch):
+    def bulky_analysis(*args):
+        analysis = fake_sequence_analysis(*args)
+        for candidate in [analysis['baseline'], *analysis['candidates']]:
+            candidate['steps'] = [{'padding': 'x' * 2000} for _ in range(3)]
+        return analysis
+
+    pid, run_id = completed_sequence_run(client, monkeypatch, analysis_function=bulky_analysis)
+    snapshot = client.get(f'/api/projects/{pid}/tac/runs/{run_id}').json()
+    with client.app.state.sessions() as db:
+        row = db.get(TacRun, run_id)
+        result_json = row.result_json
+        candidate_json = row.candidate_json
+    result = json.loads(result_json)
+    assert result == {'decision': {'action': 'sequence', 'reply': '建议写回 c1。', 'candidate_id': 'c1'}}
+    assert 'analysis' not in result
+    assert json.loads(candidate_json) == snapshot['analysis']
+    assert snapshot['analysis'] is not None
+    assert len(result_json.encode('utf-8')) < 1000
+    assert len(candidate_json.encode('utf-8')) > 10_000
+    assert (result_json + candidate_json).count('"driver_name"') == 1
 
 
 def test_tac_apply_writes_candidate_and_replays_idempotently(client, monkeypatch):
@@ -160,8 +286,15 @@ def test_tac_apply_writes_candidate_and_replays_idempotently(client, monkeypatch
     assert body['changed'] is True
     assert [step['visit_id'] for step in body['solution']['drivers'][0]['steps'] if step['visit_id'] is not None] == [3, 2, 1]
     assert body['run']['result']['applied']['candidate_id'] == 'c1'
+    assert 'analysis' not in body['run']['result']
+    assert body['run']['analysis']['best_candidate_id'] == 'c1'
     assert body['run']['choice'] == {'kind': 'apply', 'candidate_id': 'c1', 'reason': None}
     assert any(event['phase'] == 'writing' for event in body['run']['events'])
+    with client.app.state.sessions() as db:
+        choice = db.get(TacRouteChoice, run_id)
+        # The callback must retain the source solution even though move() replaced
+        # it and expired the ORM objects loaded before the write transaction.
+        assert json.loads(choice.payload_json)['solution_id'] == 1
     second = client.post(f'/api/projects/{pid}/tac/runs/{run_id}/apply', json=payload,
                          headers={'Idempotency-Key': 'tac-apply-1'})
     assert second.status_code == 200

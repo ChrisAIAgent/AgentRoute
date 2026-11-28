@@ -3,26 +3,34 @@ import json
 import os
 import time
 import tempfile
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
 
-from pydantic import BaseModel, Field
-from pydantic_ai import Agent, PromptedOutput, RunContext
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic_ai import Agent, ModelRetry, PromptedOutput, RunContext
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from app.config import TAC_MODEL_API_KEY_ENV, TAC_MODEL_BASE_URL, TAC_MODEL_CONFIG_FILE, TAC_MODEL_NAME, TAC_MODEL_PROVIDER
 from app.errors import AppError
 from app.services.city_knowledge import knowledge_excerpt
+from app.services.tac_explanation import citation_values, model_facts, render
 
 
 class TacDecision(BaseModel):
     action: Literal['analyze', 'sequence', 'clarify'] = 'analyze'
     reply: str = Field(min_length=1, max_length=4000)
     candidate_id: str | None = Field(default=None, max_length=64)
+
+
+class TacExplanation(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    candidate_id: str
+    emphasis: Literal['risk_first', 'cost_first']
 
 
 class TacDeps:
@@ -66,10 +74,29 @@ def _configuration_with_key():
     }, key
 
 
+def _validate_base_url(base_url):
+    if not base_url:
+        return
+    try:
+        parsed = urlsplit(base_url)
+        valid = (
+            parsed.scheme in ('http', 'https')
+            and bool(parsed.netloc)
+            and bool(parsed.hostname)
+            and not any(character.isspace() for character in base_url)
+        )
+        _ = parsed.port  # Access validates a malformed port as well as the netloc.
+    except ValueError:
+        valid = False
+    if not valid:
+        raise AppError(422, 'E_VALIDATION', 'Base URL 必须为空或合法的 HTTP/HTTPS 地址')
+
+
 def save_configuration(data):
     provider = str(data.get('provider') or '').strip()
     model_name = str(data.get('model_name') or '').strip()
     base_url = str(data.get('base_url') or '').strip()
+    _validate_base_url(base_url)
     stored = _stored_configuration()
     api_key = (data.get('api_key') or '').strip()
     if not api_key:
@@ -119,26 +146,42 @@ class AgnesTransport(httpx.AsyncHTTPTransport):
         return httpx.Response(response.status_code, json=payload, headers=headers, request=request)
 
 
-def _provider(base_url, key):
+@asynccontextmanager
+async def _provider(base_url, key):
     options = {}
-    if urlsplit(base_url).hostname == 'apihub.agnes-ai.com':
-        options['http_client'] = httpx.AsyncClient(transport=AgnesTransport())
-    return OpenAIProvider(base_url=base_url or None, api_key=key, **options)
+    owned_client = None
+    provider = None
+    try:
+        if urlsplit(base_url).hostname == 'apihub.agnes-ai.com':
+            owned_client = httpx.AsyncClient(transport=AgnesTransport())
+            options['http_client'] = owned_client
+        provider = OpenAIProvider(base_url=base_url or None, api_key=key, **options)
+        yield provider
+    finally:
+        client = getattr(provider, 'client', None)
+        if client is not None:
+            await client.close()
+        elif owned_client is not None:
+            await owned_client.aclose()
 
 
 def connection_test():
     config, key = _configuration_with_key()
     if not config['configured']:
         raise AppError(503, 'E_MODEL_NOT_CONFIGURED', '调度助手模型尚未配置', {'required_env': config['api_key_env']})
-    provider = _provider(config['base_url'], key)
-    model = OpenAIChatModel(config['model_name'], provider=provider)
-    agent = Agent(model=model, output_type=str, instructions='只回复 OK。', retries=0,
-                  model_settings={'timeout': 15, 'max_tokens': 20})
+
+    async def run():
+        async with _provider(config['base_url'], key) as provider:
+            model = OpenAIChatModel(config['model_name'], provider=provider)
+            agent = Agent(model=model, output_type=str, instructions='只回复 OK。', retries=0,
+                          model_settings={'timeout': 15, 'max_tokens': 20})
+            try:
+                return await agent.run('连接测试')
+            except Exception as exc:
+                raise AppError(502, 'E_MODEL_FAILED', '调度助手模型连接测试失败', {'type': type(exc).__name__}) from exc
+
     started = time.monotonic()
-    try:
-        result = agent.run_sync('连接测试')
-    except Exception as exc:
-        raise AppError(502, 'E_MODEL_FAILED', '调度助手模型连接测试失败', {'type': type(exc).__name__}) from exc
+    result = asyncio.run(run())
     return {'ok': True, 'model': {k: config[k] for k in ('provider', 'model_name', 'config_id')},
             'latency_ms': round((time.monotonic() - started) * 1000), 'reply': result.output[:200]}
 
@@ -164,6 +207,12 @@ def route_context(ctx: RunContext[TacDeps]) -> dict:
                     'group_violations', 'bank_transitions')},
         'findings': analysis['findings'], 'detour_segments': analysis['detour_segments'],
         'measurement': analysis['measurement'], 'recommendation': analysis['recommendation'],
+        'recommended_candidate_id': analysis.get('preference', {}).get('candidate_id', analysis.get('best_candidate_id')),
+        'decision_reason': analysis.get('decision_reason'),
+        'risk': {item['candidate_id']: item.get('risk') for item in analysis['candidates']},
+        'time_breakdown': {
+            item['candidate_id']: item.get('timing') for item in analysis['candidates']
+        },
         'knowledge_version': ctx.deps.knowledge.version,
         'knowledge_excerpt': knowledge_excerpt(ctx.deps.knowledge, 6000),
     }
@@ -179,6 +228,44 @@ def evaluate_candidate(ctx: RunContext[TacDeps], candidate_id: str) -> dict:
     return _candidate(ctx.deps, candidate_id)
 
 
+def explain(analysis, config, key):
+    values = citation_values(analysis)
+    agnes = urlsplit(config['base_url']).hostname == 'apihub.agnes-ai.com'
+
+    async def run():
+        async with _provider(config['base_url'], key) as provider:
+            model = OpenAIChatModel(config['model_name'], provider=provider)
+            agent = Agent(model=model, output_type=PromptedOutput(TacExplanation) if agnes else TacExplanation,
+                          instructions='只选择说明的顺序。保留引擎候选编号。'
+                                       '优先说明关窗或迟到风险时选 risk_first，主要是工时或里程时选 cost_first。',
+                          retries=1, model_settings={'timeout': 40, 'max_tokens': 512})
+
+            @agent.output_validator
+            def validate(output: TacExplanation) -> TacExplanation:
+                if output.candidate_id != values['candidate_id']:
+                    raise ModelRetry(f"候选编号必须是 {values['candidate_id']}")
+                return output
+
+            return (await agent.run(json.dumps(model_facts(values), ensure_ascii=False))).output
+
+    try:
+        selected = asyncio.run(run())
+        emphasis, source = selected.emphasis, 'provider'
+        model_error = None
+    except Exception as exc:
+        # Preserve the engine recommendation during provider failure. The
+        # caller can distinguish validated provider output from local wording.
+        emphasis, source = 'risk_first', 'engine_fallback'
+        model_error = {'type': type(exc).__name__, 'status': getattr(exc, 'status_code', None)}
+
+    return {
+        'action': 'analyze',
+        'candidate_id': values['candidate_id'],
+        'reply': render(values, emphasis),
+        'explanation': {'source': source, 'emphasis': emphasis, 'facts': values, 'error': model_error},
+    }
+
+
 def decide(instruction: str, analysis, knowledge):
     config, key = _configuration_with_key()
     if not config['configured']:
@@ -186,38 +273,65 @@ def decide(instruction: str, analysis, knowledge):
             'provider': config['provider'], 'model_name': config['model_name'],
             'required_env': config['api_key_env'],
         })
-    provider = _provider(config['base_url'], key)
-    model = OpenAIChatModel(config['model_name'], provider=provider)
+    if 'explanation_facts' in analysis:
+        return explain(analysis, config, key), config
     agnes = urlsplit(config['base_url']).hostname == 'apihub.agnes-ai.com'
+    chosen_id = analysis.get('preference', {}).get('candidate_id', analysis.get('best_candidate_id'))
+    if analysis.get('decision_reason'):
+        instruction += (
+            f'\n本轮唯一结论的 candidate_id 是 {chosen_id}。'
+            '请返回这个编号，用两句中文说明切入方向和取舍。卡片负责显示数字，说明写定性理由。'
+            '若编号为 current，说明保留原路线。'
+        )
     if agnes:
         context = {
             'baseline': analysis['baseline'],
             'measurement': analysis['measurement'],
             'findings': analysis['findings'],
             'detour_segments': analysis['detour_segments'],
-            'candidates': [_candidate(TacDeps(analysis, knowledge), item['candidate_id']) for item in analysis['candidates']],
+            'candidates': [
+                {**_candidate(TacDeps(analysis, knowledge), item['candidate_id']),
+                 'timing': item.get('timing'), 'risk': item.get('risk'), 'late_stops': item.get('late_stops')}
+                for item in analysis['candidates']
+            ],
+            'decision_reason': analysis.get('decision_reason'),
+            'recommended_candidate_id': chosen_id,
             'rules': knowledge_excerpt(knowledge, 6000),
         }
         instruction += '\n以下是服务端已计算的只读数据。只依据这些数据判断，候选编号必须来自候选列表。\n' + json.dumps(context, ensure_ascii=False)
-    agent = Agent(
-        model=model,
-        output_type=PromptedOutput(TacDecision) if agnes else TacDecision,
-        deps_type=TacDeps,
-        tools=[] if agnes else [route_context, list_candidates, evaluate_candidate],
-        instructions=(
-            '你是 ChrisDispatch 的 TAC 调度助手。依据提供的只读数据或工具判断，不得编造司机、停点、候选或指标。'
-            '先读取当前路线与私有规则，再判断用户是要分析还是要顺路。分析指令不得写方案。'
-            '顺路指令只能选择已提供的 candidate_id，并核对候选指标。'
-            '若没有更合适候选，明确说明保留原站序及原因。用中文给出可核对的结果。'
-        ),
-        retries=1,
-        model_settings={'timeout': 45, 'max_tokens': 1800},
-    )
-    try:
-        result = agent.run_sync(instruction, deps=TacDeps(analysis, knowledge))
-    except Exception as exc:
-        raise AppError(502, 'E_MODEL_FAILED', '调度助手模型调用失败', {'type': type(exc).__name__}) from exc
+
+    async def run():
+        async with _provider(config['base_url'], key) as provider:
+            model = OpenAIChatModel(config['model_name'], provider=provider)
+            agent = Agent(
+                model=model,
+                output_type=PromptedOutput(TacDecision) if agnes else TacDecision,
+                deps_type=TacDeps,
+                tools=[] if agnes else [route_context, list_candidates, evaluate_candidate],
+                instructions=(
+                    '你是 ChrisDispatch 的 TAC 调度助手。依据提供的只读数据或工具判断，不得编造司机、停点、候选或指标。'
+                    '先读取当前路线与私有规则，再判断用户是要分析还是要顺路。分析指令不得写方案。'
+                    '顺路指令只解释服务端推荐的一个站序，核对它与原路线的用时、等待和迟到变化。'
+                    '若没有更合适候选，明确说明保留原站序及原因。用中文给出可核对的结果。'
+                ),
+                retries=1,
+                model_settings={'timeout': 45, 'max_tokens': 1800},
+            )
+            if analysis.get('decision_reason'):
+                @agent.output_validator
+                def validate_recommendation(decision: TacDecision) -> TacDecision:
+                    if decision.candidate_id != chosen_id:
+                        raise ModelRetry(f'唯一结论的 candidate_id 必须为 {chosen_id}。请返回该编号和相符的说明。')
+                    return decision
+
+            try:
+                return await agent.run(instruction, deps=TacDeps(analysis, knowledge))
+            except Exception as exc:
+                raise AppError(502, 'E_MODEL_FAILED', '调度助手模型调用失败', {'type': type(exc).__name__}) from exc
+
+    result = asyncio.run(run())
     decision = result.output
     if decision.candidate_id and decision.candidate_id not in {item['candidate_id'] for item in analysis['candidates']}:
-        decision.candidate_id = analysis['best_candidate_id']
+        decision.candidate_id = None
+        decision.action = 'analyze'
     return decision.model_dump(), config

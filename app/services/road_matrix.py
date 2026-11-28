@@ -54,16 +54,23 @@ def table_matrix(points):
             _cache.move_to_end(key)
             return _cache[key]
     n = len(points)
+    if not n:
+        return [], []
     distances = [[None] * n for _ in range(n)]
     durations = [[None] * n for _ in range(n)]
-    blocks = chunk_ranges(n, OSRM_TABLE_CHUNK)
+    # A rectangular /table request still includes all coordinates in its URL.
+    # Split both dimensions and send only the union used by that request.
+    blocks = chunk_ranges(n, max(1, OSRM_TABLE_CHUNK // 2)) if n > OSRM_TABLE_CHUNK else [list(range(n))]
     try:
         for source_block in blocks:
             for dest_block in blocks:
                 whole = len(blocks) == 1
+                used = sorted(set(source_block) | set(dest_block))
+                local = {global_index: i for i, global_index in enumerate(used)}
                 with _slots:
-                    body = _get(_table_url(points, None if whole else source_block,
-                                           None if whole else dest_block))
+                    body = _get(_table_url([points[i] for i in used],
+                                           None if whole else [local[i] for i in source_block],
+                                           None if whole else [local[i] for i in dest_block]))
                 if body.get('code') != 'Ok':
                     raise RoadMatrixUnavailable(f'OSRM table 错误：{body.get("code")}')
                 for ri, row in enumerate(body['distances']):

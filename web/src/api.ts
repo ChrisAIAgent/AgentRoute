@@ -5,7 +5,11 @@ export class ApiError extends Error {
 export async function api<T>(path: string, method = 'GET', body?: unknown, version?: number, headers: Record<string,string> = {}): Promise<T> {
   const response = await fetch(`/api${path}`, { method, headers: {'Content-Type': 'application/json', ...(version == null ? {} : {'If-Match': String(version)}), ...headers}, body: body === undefined ? undefined : JSON.stringify(body) });
   if(path.startsWith('/solutions/'))console.debug('dispatch-http',method,path,response.status);
-  if (!response.ok) { const error = await response.json(); throw new ApiError(response.status, error.message || '请求失败，请重试', error.code, error.detail); }
+  if (response.status === 401 && !path.startsWith('/session')) window.dispatchEvent(new Event('dispatch-session-expired'));
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new ApiError(response.status, error?.message || `请求失败（HTTP ${response.status}），请重试`, error?.code, error?.detail);
+  }
   return response.status === 204 ? undefined as T : response.json();
 }
 
@@ -15,6 +19,7 @@ export function upload(path: string, data: FormData, progress: (value: number) =
     xhr.open('POST', `/api${path}`);
     xhr.upload.onprogress = event => { if (event.lengthComputable) progress(Math.round(event.loaded * 100 / event.total)); };
     xhr.onload = () => {
+      if (xhr.status === 401) window.dispatchEvent(new Event("dispatch-session-expired"));
       try { const data = JSON.parse(xhr.responseText); xhr.status < 300 ? resolve(data) : reject(new ApiError(xhr.status, data.message, data.code, data.detail)); }
       catch { reject(new Error('响应无法解析，请重新上传')); }
     };

@@ -2,6 +2,7 @@ import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from sqlalchemy import select, update
 
@@ -12,6 +13,8 @@ from app.services.city_knowledge import load_city_knowledge
 from app.services.idempotency import persist_response
 from app.services.model_provider import configuration, decide
 from app.services.route_analysis import analyze_driver
+from app.services.route_history import saved_candidates
+from app.services.route_snapshots import freeze_initial
 from app.services.solutions import read_solution
 from app.services.tac_choices import preferred_choice, record_choice, route_context, usable_road
 
@@ -105,7 +108,7 @@ class TacStore:
         db.commit()
         if self.bus:
             seq = db.scalar(select(TacEvent.seq).where(TacEvent.run_id == run.id).order_by(TacEvent.seq.desc()).limit(1)) or 0
-            self.bus.publish(run.project_id, {'pid': run.project_id, 'tac_run_id': run.id, 'seq': seq, 'phase': run.phase})
+            self.bus.publish(f'tac:{run.project_id}', {'pid': run.project_id, 'tac_run_id': run.id, 'seq': seq, 'phase': run.phase})
 
     def _run(self, run_id):
         try:
@@ -123,35 +126,51 @@ class TacStore:
                 solution = read_solution(db, run.solution_id)
                 stored = json.loads(db.get(Solution, run.solution_id).options)
                 snapshot = stored.get('_snapshot')
+                driver = next(item for item in solution['drivers'] if item['id'] == run.driver_id)
+                archives = saved_candidates(db, solution, snapshot, driver) if snapshot and self.analysis_function is analyze_driver else ()
                 self._event(db, run, 'evaluating', {'message': '正在生成并比较候选站序'})
                 self._commit(db, run)
-            analysis = self.analysis_function(solution, run.driver_id, snapshot)
+            if self.analysis_function is analyze_driver:
+                analysis = analyze_driver(solution, run.driver_id, snapshot, archives=archives)
+            else:
+                analysis = self.analysis_function(solution, run.driver_id, snapshot)
             with self.sessions() as db:
                 run = db.get(TacRun, run_id)
-                if run.takeover_requested:
-                    run.state = 'taken_over'; run.phase = 'taken_over'
-                    self._event(db, run, 'taken_over', {'message': '人工已接手，停止后续处理'})
-                    self._commit(db, run); return
                 project = db.get(Project, run.project_id)
                 driver = next(item for item in solution['drivers'] if item['id'] == run.driver_id)
                 context = route_context(project, driver)
                 user_key = db.get(TacConversation, run.conversation_id).user_key
-                preference = preferred_choice(db, user_key, knowledge.city, analysis, context)
-                if preference:
+                preference = None if analysis.get('pipeline_version') else preferred_choice(db, user_key, knowledge.city, analysis, context)
+                if preference and not (preference['kind'] == 'keep' and analysis.get('decision_reason') == 'protect_windows'):
                     analysis['preference'] = preference
-                run.candidate_json = json.dumps(analysis, ensure_ascii=False)
+                result = db.execute(
+                    update(TacRun)
+                    .where(TacRun.id == run_id, TacRun.state == 'running', TacRun.takeover_requested == 0)
+                    .values(candidate_json=json.dumps(analysis, ensure_ascii=False)),
+                    execution_options={'synchronize_session': False}
+                )
+                if result.rowcount != 1:
+                    return
+                db.refresh(run)
                 self._event(db, run, 'model_review', {'message': '正在核对规则与候选'})
                 self._commit(db, run)
             decision, _ = self.decide_function(run.instruction, analysis, knowledge)
+            result_json = json.dumps({'decision': decision}, ensure_ascii=False)
             with self.sessions() as db:
                 run = db.get(TacRun, run_id)
-                if run.takeover_requested:
-                    run.state = 'taken_over'; run.phase = 'taken_over'
-                    self._event(db, run, 'taken_over', {'message': '人工已接手，停止后续处理'})
-                    self._commit(db, run); return
-                run.intent = decision['action']
-                run.result_json = json.dumps({'decision': decision, 'analysis': analysis}, ensure_ascii=False)
-                run.state = 'succeeded'; run.phase = 'completed'
+                # Claim completion atomically with the final event/message transaction.
+                # A concurrent takeover wins by making this update affect zero rows.
+                result = db.execute(
+                    update(TacRun)
+                    .where(TacRun.id == run_id, TacRun.state == 'running', TacRun.takeover_requested == 0)
+                    .values(intent=decision['action'], result_json=result_json, state='succeeded', phase='completed',
+                            updated_at=timestamp()),
+                    execution_options={'synchronize_session': False}
+                )
+                if result.rowcount != 1:
+                    return
+                db.refresh(run)
+                freeze_initial(db, db.get(Project, run.project_id), driver, snapshot, analysis)
                 db.add(TacMessage(conversation_id=run.conversation_id, role='assistant', content=decision['reply'],
                                   metadata_json=json.dumps({'run_id': run.id, 'candidate_id': decision.get('candidate_id')})))
                 self._event(db, run, 'completed', {'message': '分析完成，可接手'})
@@ -163,11 +182,17 @@ class TacStore:
 
     def _fail(self, run_id, code, message, detail):
         with self.sessions() as db:
-            run = db.get(TacRun, run_id)
-            if not run or run.state in ('succeeded', 'taken_over'):
+            result = db.execute(
+                update(TacRun)
+                .where(TacRun.id == run_id, TacRun.state.in_(('queued', 'running')), TacRun.takeover_requested == 0)
+                .values(state='failed', phase='failed',
+                        error_json=json.dumps({'code': code, 'message': message, 'detail': detail}, ensure_ascii=False),
+                        updated_at=timestamp()),
+                execution_options={'synchronize_session': False}
+            )
+            if result.rowcount != 1:
                 return
-            run.state = 'failed'; run.phase = 'failed'
-            run.error_json = json.dumps({'code': code, 'message': message, 'detail': detail}, ensure_ascii=False)
+            run = db.get(TacRun, run_id)
             self._event(db, run, 'failed', {'code': code, 'message': message, 'detail': detail})
             db.add(TacMessage(conversation_id=run.conversation_id, role='assistant', content=message))
             self._commit(db, run)
@@ -226,23 +251,36 @@ class TacStore:
                 raise AppError(422, 'E_TAC_RULE_VIOLATION', '候选必须保留该车的全部停点')
             if candidate['order'] == baseline['order']:
                 return {'solution': read_solution(db, run.solution_id), 'run': self._snapshot_response(db, run), 'changed': False}
-            if (not candidate['capacity_ok'] or candidate['group_violations'] or candidate['bank_transitions'] > 2
-                    or candidate['late_min'] > baseline['late_min'] or candidate['overtime_min'] > baseline['overtime_min']):
+            if analysis.get('pipeline_version'):
+                blocked = (candidate['candidate_id'] != analysis['best_candidate_id'] or
+                           not analysis['auto_apply_allowed'] or bool(candidate['risk']['new_red']))
+            else:
+                blocked = (not candidate['capacity_ok'] or candidate['group_violations'] or candidate['bank_transitions'] > 2
+                           or candidate['late_min'] > baseline['late_min'] or candidate['overtime_min'] > baseline['overtime_min'])
+            if blocked:
                 raise AppError(422, 'E_TAC_RULE_VIOLATION', '候选违反容量、整组、河界或时效约束，不能写回')
             moves = [{'visit_id': vid, 'driver_id': run.driver_id, 'position': index + 1}
                      for index, vid in enumerate(candidate['order'])]
             context = route_context(project, driver)
+            # move() rolls back and expires the session before saving. Keep the
+            # historical run values used by the callback instead of refreshing
+            # them after the source solution has been replaced.
+            choice_run = SimpleNamespace(id=run.id, project_id=pid, solution_id=run.solution_id,
+                                         project_version=run.project_version, knowledge_version=run.knowledge_version)
+            conversation_id = run.conversation_id
+            stored_result = run.result_json
 
             def finish(solution):
                 nonlocal response
+                db.refresh(run)
                 self._assert_undecided(db, run_id)
                 self._event(db, run, 'writing', {'message': '正在写回候选站序', 'candidate_id': data.candidate_id})
-                record_choice(db, run, project, user_key, analysis, context, data.candidate_id, data.reason, solution)
-                result = json.loads(run.result_json) if run.result_json else {}
+                record_choice(db, choice_run, project, user_key, analysis, context, data.candidate_id, data.reason, solution)
+                result = json.loads(stored_result) if stored_result else {}
                 result['applied'] = {'candidate_id': data.candidate_id, 'solution_id': solution['id'],
                                      'project_version': solution['project_version']}
                 run.result_json = json.dumps(result, ensure_ascii=False)
-                db.add(TacMessage(conversation_id=run.conversation_id, role='assistant',
+                db.add(TacMessage(conversation_id=conversation_id, role='assistant',
                                   content=f"已写回候选 {data.candidate_id}，方案 v{solution['version_no']}。"))
                 self._event(db, run, 'completed', {'message': '已写回并核对', 'solution_id': solution['id']})
                 response = {'solution': solution, 'run': self._snapshot_response(db, run), 'changed': True}
@@ -258,7 +296,8 @@ class TacStore:
             run.takeover_requested = 1
             if run.state in ('queued', 'running'):
                 run.state = 'taken_over'; run.phase = 'taken_over'
-            self._event(db, run, 'taken_over', {'message': '人工已接手'})
+            if not db.scalar(select(TacEvent.id).where(TacEvent.run_id == run.id, TacEvent.phase == 'taken_over')):
+                self._event(db, run, 'taken_over', {'message': '人工已接手'})
             self._commit(db, run)
             return self.get(pid, run_id, user_key)
 

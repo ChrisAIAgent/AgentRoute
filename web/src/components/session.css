@@ -1,0 +1,74 @@
+.session-page {
+  --session-bg: #f1f6ff;
+  --session-surface: #fff;
+  --session-text: #111827;
+  --session-label: #52637d;
+  --session-border: #8396af;
+  --session-action: #005ce6;
+  --session-action-hover: #004ac2;
+  --session-focus: #004ac2;
+  --session-danger: #a22638;
+
+  min-height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  padding: clamp(20px, 4vw, 52px);
+  background: radial-gradient(ellipse at top right, #e5f0ff, transparent 55%),
+              linear-gradient(155deg, var(--session-bg) 56%, #e8edfc);
+  color: var(--session-text);
+  font-family: Inter, system-ui, sans-serif;
+}
+.session-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 750;
+}
+.session-brand::before {
+  content: '';
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: linear-gradient(135deg, #59a6ff 48%, var(--session-action) 49%);
+}
+.session-panel {
+  width: min(100%, 368px);
+  justify-self: center;
+  align-self: start;
+  margin-top: clamp(36px, 16vh, 160px);
+  padding-bottom: 28px;
+}
+.session-panel h1 {
+  margin: 0 0 28px;
+  font-size: clamp(25px, 5vw, 34px);
+  line-height: 1.2;
+  letter-spacing: -.035em;
+  text-align: center;
+}
+.session-panel form, .session-panel label { display: grid; gap: 8px; }
+.session-panel form { gap: 18px; }
+.session-panel label { color: var(--session-label); font-weight: 600; }
+.session-panel input {
+  min-width: 0;
+  width: 100%;
+  min-height: 50px;
+  padding: 10px 14px;
+  border: 1px solid var(--session-border);
+  border-radius: 7px;
+  background: var(--session-surface);
+  color: var(--session-text);
+}
+.session-panel button {
+  min-height: 50px;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--session-action);
+  color: var(--session-surface);
+  font-weight: 700;
+}
+.session-panel button:hover { background: var(--session-action-hover); }
+.session-panel button:disabled { cursor: wait; }
+.session-panel :focus-visible { outline: 2px solid var(--session-focus); outline-offset: 3px; }
+.session-error { color: var(--session-danger); }

@@ -87,28 +87,41 @@ const CHOICE_REASONS: Record<TacChoiceReason, string> = {
   keep_order: '保持站序',
 };
 
-function ResultCard({analysis, choice, applied, applying, blockedReason, onChoose, onPreview, onLocateStop, onLocateRoute}: {
+function ResultCard({analysis, choice, applied, applying, blockedReason, explanation, onChoose, onPreview, onLocateStop, onLocateRoute}: {
   analysis: TacAnalysis; choice?: TacRouteChoice | null; applied?: string; applying: boolean; blockedReason: string;
+  explanation?: string;
   onChoose: (candidateId: string | null, reason: TacChoiceReason | null) => void; onPreview?: Props['onPreview'];
   onLocateStop?: Props['onLocateStop']; onLocateRoute?: Props['onLocateRoute'];
 }) {
   const [selectedReason, setSelectedReason] = useState<TacChoiceReason | null>(null);
-  const labels = new Map<string, string[]>();
-  const goals = analysis.objective_candidates;
-  for (const [id, label] of goals ? [[goals.time, '时间最短'], [goals.distance, '距离最短'], [goals.smooth, '最顺路']] : [[analysis.best_candidate_id, '路线建议']]) {
-    labels.set(id, [...(labels.get(id) ?? []), label]);
-  }
-  analysis.alternative_candidates?.forEach((id, index) => { if (!labels.has(id)) labels.set(id, [`备选 ${index + 1}`]); });
   const road = analysis.measurement.source === 'osrm' && !analysis.measurement.degraded && !analysis.measurement.fallback_cells;
   const baseline = analysis.baseline;
   const preference = analysis.preference;
   const preferredId = preference?.candidate_id;
-  const options = [...labels];
-  if (preferredId) {
-    const index = options.findIndex(([id]) => id === preferredId);
-    if (index >= 0) options.unshift(...options.splice(index, 1));
-    else if (preferredId === baseline.candidate_id) options.unshift([preferredId, ['原路线']]);
-  }
+  const recommendationId = choice?.candidate_id ?? applied ?? preferredId ?? analysis.best_candidate_id;
+  const candidate = analysis.candidates.find(item => item.candidate_id === recommendationId) ?? baseline;
+  const timing = candidate.timing;
+  const originalTiming = baseline.timing;
+  const increasedWait = timing?.waiting_stops.map(stop => ({
+    ...stop,
+    original: originalTiming?.waiting_stops.find(item => item.visit_id === stop.visit_id)?.wait_min ?? 0,
+  })).filter(stop => stop.wait_min > stop.original);
+  const unchanged = candidate.order.join(',') === baseline.order.join(',');
+  const extraTime = candidate.duration_min - baseline.duration_min;
+  const savedKm = baseline.distance_km - candidate.distance_km;
+  const ruleBlocked = analysis.pipeline_version ? (!unchanged && !analysis.auto_apply_allowed)
+    : !candidate.capacity_ok || candidate.group_violations.length > 0
+    || candidate.bank_transitions > 2 || candidate.late_min > baseline.late_min
+    || candidate.overtime_min > baseline.overtime_min;
+  const reason = blockedReason || (analysis.rules.locked ? '目标司机已锁定。' : '')
+    || (!road ? '路网降级，请恢复 OSRM 后重新分析。' : '')
+    || (ruleBlocked ? '候选未通过容量、整组、跨河或时效校验。' : '');
+  const changes = candidate.operational && baseline.operational ? [
+    (baseline.operational.street_gaps + baseline.operational.local_gaps > candidate.operational.street_gaps + candidate.operational.local_gaps) && '同街或相邻停点更集中',
+    ((baseline.reversals ?? 0) + baseline.operational.street_reversals > (candidate.reversals ?? 0) + candidate.operational.street_reversals) && '减少中途折返',
+    baseline.operational.tight_window_risk > candidate.operational.tight_window_risk && '部分紧窗停点获得更多余量',
+    Boolean(originalTiming && timing && originalTiming.wait_min > timing.wait_min) && '减少等开门时间',
+  ].filter(Boolean) : [];
   return <section className="tac-result" aria-label="路线分析结果">
     <header>
       <div><strong>{analysis.driver_name}</strong><span>{baseline.order.length} 站 · {road ? 'OSRM 路网' : '路网降级／估算'}</span></div>
@@ -128,26 +141,17 @@ function ResultCard({analysis, choice, applied, applying, blockedReason, onChoos
         title={blockedReason || '保存选择，保持当前站序'}
         onClick={() => onChoose(null, selectedReason)}>保留原路线</button>
     </div>}
-    {options.map(([id, names]) => {
-      const candidate = analysis.candidates.find(item => item.candidate_id === id) ?? baseline;
-      const timing = candidate.timing;
-      const originalTiming = baseline.timing;
-      const increasedWait = timing?.waiting_stops.map(stop => ({
-        ...stop,
-        original: originalTiming?.waiting_stops.find(item => item.visit_id === stop.visit_id)?.wait_min ?? 0,
-      })).filter(stop => stop.wait_min > stop.original);
-      const unchanged = candidate.order.join(',') === baseline.order.join(',');
-      const extraTime = candidate.duration_min - baseline.duration_min;
-      const savedKm = baseline.distance_km - candidate.distance_km;
-      const ruleBlocked = !candidate.capacity_ok || candidate.group_violations.length > 0
-        || candidate.bank_transitions > 2 || candidate.late_min > baseline.late_min
-        || candidate.overtime_min > baseline.overtime_min;
-      const reason = blockedReason || (analysis.rules.locked ? '目标司机已锁定。' : '')
-        || (!road ? '路网降级，请恢复 OSRM 后重新分析。' : '')
-        || (ruleBlocked ? '候选未通过容量、整组、跨河或时效校验。' : '');
-      return <div className="tac-result tac-option" key={id}>
-        <strong>{names.join(' · ')}</strong>
-        {preference && preferredId === id && <p className="tac-preference">根据历史选择优先推荐 · 参考 {preference.plan_date} 的相似路线
+      <div className="tac-result tac-option">
+        <strong>{unchanged ? '原路线' : '推荐站序'}</strong>
+        {explanation && <p className="tac-result-note" aria-label="路线说明">{explanation}</p>}
+        {changes.length > 0 && <p className="tac-result-note">{changes.join(' · ')}</p>}
+        {Boolean(candidate.late_stops?.length) && <div className="tac-segments">
+          <span>预计迟到的停点</span>
+          {candidate.late_stops?.map(stop => <button type="button" key={stop.visit_id} onClick={() => onLocateStop?.(stop.visit_id)}>
+            <span>{stop.name}{stop.unavoidable_at_departure && ' · 从仓直达也无法准时'}</span><small>晚 {stop.late_min} 分钟</small>
+          </button>)}
+        </div>}
+        {preference && preferredId === recommendationId && <p className="tac-preference">根据历史选择优先推荐 · 参考 {preference.plan_date} 的相似路线
           {preference.reason && ` · ${CHOICE_REASONS[preference.reason]}`}
         </p>}
         {savedKm >= .005 && extraTime > 0 && <p className="tac-error">
@@ -161,6 +165,21 @@ function ResultCard({analysis, choice, applied, applying, blockedReason, onChoos
           <div><span>迟到</span><strong>{baseline.late_min} → {candidate.late_min} 分钟</strong></div>
           <div><span>河岸切换／方向折返</span><strong>{baseline.bank_transitions} → {candidate.bank_transitions} 次／{baseline.reversals ?? '—'} → {candidate.reversals ?? '—'} 次</strong></div>
         </div>
+        {candidate.risk && baseline.risk && <>
+          <div className="tac-result-metrics" aria-label="关窗风险回算">
+            <div><span>最低关窗余量</span><strong>{baseline.risk.minimum_close_slack ?? '—'} → {candidate.risk.minimum_close_slack ?? '—'} 分钟</strong></div>
+            <div><span>新增红线站</span><strong>{candidate.risk.new_red_count ?? candidate.risk.new_red.length} 站</strong></div>
+            <div><span>可避免迟到</span><strong>{baseline.risk.avoidable_late_min} → {candidate.risk.avoidable_late_min} 分钟</strong></div>
+            {candidate.risk.unavoidable_late_min != null &&
+              <div><span>不可避免迟到</span><strong>{candidate.risk.unavoidable_late_min} 分钟</strong></div>}
+          </div>
+          {candidate.risk.unavoidable.length > 0 && <div className="tac-segments">
+            <span>从仓直达也无法避免的迟到</span>
+            {candidate.risk.unavoidable.map(stop => <button type="button" key={stop.visit_id} onClick={() => onLocateStop?.(stop.visit_id)}>
+              <span>{stop.name}</span><small>{stop.minutes} 分钟</small>
+            </button>)}
+          </div>}
+        </>}
         {timing && originalTiming ? <>
           <div className="tac-result-metrics" aria-label="用时明细">
             {([
@@ -177,15 +196,18 @@ function ResultCard({analysis, choice, applied, applying, blockedReason, onChoos
             </button>)}
           </div>}
         </> : <p className="tac-result-note">重新分析可查看行驶、等待、服务和休息用时。</p>}
-        {unchanged ? <p className="tac-recommendation">建议保留原路线</p> : <div className="tac-option-actions">
+        {unchanged ? <p className="tac-recommendation">
+          建议保留原路线{analysis.decision_reason === 'keep_current' && (baseline.late_min > 0
+            ? '。当前有预计迟到，暂未找到符合约束的替代站序。'
+            : '。候选路线的改善未达到调整条件。')}
+        </p> : <div className="tac-option-actions">
           <button type="button" onClick={() => onPreview?.(analysis.driver_id, candidate.order)}>预览站序</button>
           <button type="button" className="primary" disabled={Boolean(reason || applied || choice) || applying} onClick={() => onChoose(candidate.candidate_id, selectedReason)}>
-            {applied === id ? '已采纳' : applying ? '正在写回…' : '采纳此方案'}
+            {applied === recommendationId ? '已采纳' : applying ? '正在写回…' : '采纳此方案'}
           </button>
         </div>}
         {!unchanged && !applied && !choice && reason && <p className="tac-result-note">{reason}</p>}
-      </div>;
-    })}
+      </div>
     {!road && <p className="tac-result-note">路网降级，恢复 OSRM 后可重新分析并采纳。</p>}
     {analysis.findings.length > 0 && <ul className="tac-findings">{analysis.findings.map((item, index) => <li key={index}>{item.code}</li>)}</ul>}
     {analysis.detour_segments.length > 0 && <div className="tac-segments">
@@ -194,7 +216,7 @@ function ResultCard({analysis, choice, applied, applying, blockedReason, onChoos
         <span>{segment.from_name} → {segment.to_name}</span><small>{segment.distance_km.toFixed(2)} km</small>
       </button>)}
     </div>}
-    <footer>已评估 {analysis.candidates.length} 组站序</footer>
+    <footer>已评估 {analysis.rules.evaluated_orders ?? analysis.candidates.length} 组站序</footer>
   </section>;
 }
 
@@ -351,8 +373,37 @@ export default function TacAssistant({project, solutionId, drivers, preferredDri
     source.current = null;
     const runId = snapshot?.run.run_id;
     if (!runId || !['queued', 'running'].includes(snapshot.run.state)) return;
+    let disposed=false;
+    let polling=false;
+    let pollAttempts=0;
+    let pollTimer:ReturnType<typeof setTimeout>|undefined;
     const stream = new EventSource(`/api/projects/${project.id}/tac/runs/${runId}/events?after=${lastSeq.current}`);
     source.current = stream;
+    const fail=(value:unknown)=>{
+      if(disposed)return;
+      disposed=true;
+      stream.close();
+      if(pollTimer)clearTimeout(pollTimer);
+      setError(value instanceof ApiError?`${value.code}: ${value.message}`:value instanceof Error?value.message:String(value));
+      setPhase('failed');
+      setPendingText('');
+    };
+    const poll=()=>{
+      if(disposed)return;
+      pollAttempts+=1;
+      void refresh(runId).then(value=>{
+        if(disposed)return;
+        if(['completed','failed','taken_over','interrupted'].includes(value.run.state))return;
+        if(pollAttempts>=60){fail(new Error('状态查询超时，请刷新页面后重试'));return;}
+        pollTimer=setTimeout(poll,1000);
+      }).catch(fail);
+    };
+    stream.onerror=()=>{
+      if(disposed||polling)return;
+      polling=true;
+      stream.close();
+      poll();
+    };
     stream.onmessage = message => {
       const event = JSON.parse(message.data) as TacEvent;
       if (event.seq <= lastSeq.current) return;
@@ -361,10 +412,10 @@ export default function TacAssistant({project, solutionId, drivers, preferredDri
       setSnapshot(current => current ? {...current, events: [...current.events.filter(item => item.seq !== event.seq), event].sort((a, b) => a.seq - b.seq)} : current);
       if (['completed', 'failed', 'taken_over', 'interrupted'].includes(event.phase)) {
         stream.close();
-        void refresh(snapshot.run.run_id);
+        void refresh(runId).catch(fail);
       }
     };
-    return () => stream.close();
+    return () => {disposed=true;stream.close();if(pollTimer)clearTimeout(pollTimer);};
   }, [project.id, snapshot?.run.run_id, snapshot?.run.state]);
 
   async function refresh(runId: string) {
@@ -373,6 +424,7 @@ export default function TacAssistant({project, solutionId, drivers, preferredDri
     setPhase(phaseFromSnapshot(value));
     lastSeq.current = value.events.at(-1)?.seq ?? 0;
     setPendingText('');
+    return value;
   }
 
   async function send(text = input) {
@@ -453,8 +505,14 @@ export default function TacAssistant({project, solutionId, drivers, preferredDri
     event.stopPropagation();
   }
 
-  const messages: TacMessage[] = snapshot?.messages ?? [];
-  const analysis = snapshot?.analysis ?? snapshot?.result?.analysis ?? null;
+  const analysis = snapshot?.analysis ?? null;
+  const decision = snapshot?.result?.decision;
+  const shownCandidate = snapshot?.choice?.candidate_id ?? snapshot?.result?.applied?.candidate_id ??
+    analysis?.preference?.candidate_id ?? analysis?.best_candidate_id;
+  const cardExplanation = decision?.explanation && decision.candidate_id === shownCandidate ? decision.reply : undefined;
+  const messages: TacMessage[] = (snapshot?.messages ?? []).filter(message =>
+    !(cardExplanation && message.role === 'assistant' && message.metadata.run_id === snapshot?.run.run_id
+      && message.content === cardExplanation));
   const messagesRef = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
   const showMessages = Boolean(open && displayedSize && !configOpen);
@@ -536,10 +594,10 @@ export default function TacAssistant({project, solutionId, drivers, preferredDri
       }}>
         {messages.length === 0 && !pendingText && <div className="tac-message tac-message--assistant"><img src={tacAvatar} alt=""/><p>我可以分析当前单车路线，或把更合适的站序写回同一个 Plan。请先查看建议，再采纳你选中的站序。</p></div>}
         {messages.map(message => <div key={message.id} className={`tac-message tac-message--${message.role}`}>
-          {message.role === 'assistant' && <><img src={tacAvatar} alt=""/><p>{message.content}</p></>}
+          {message.role === 'assistant' ? <><img src={tacAvatar} alt=""/><p>{message.content}</p></> : <p>{message.content}</p>}
         </div>)}
         {pendingText && <><div className="tac-message tac-message--user"><p>{pendingText}</p></div><div className="tac-message tac-message--assistant" role="status"><img src={tacAvatar} alt=""/><p>{phaseText || '已接单'}</p></div></>}
-        {analysis && <ResultCard key={snapshot?.run.run_id} analysis={analysis} choice={snapshot?.choice} applied={snapshot?.result?.applied?.candidate_id} applying={applying} blockedReason={analysis.solution_id !== solutionId || analysis.project_version !== project.version
+        {analysis && <ResultCard key={snapshot?.run.run_id} analysis={analysis} explanation={cardExplanation} choice={snapshot?.choice} applied={snapshot?.result?.applied?.candidate_id} applying={applying} blockedReason={analysis.solution_id !== solutionId || analysis.project_version !== project.version
           ? 'Plan 已更新，请重新分析。'
           : snapshot?.run.state !== 'succeeded' ? '请等待分析完成。' : ''} onChoose={(id, reason) => void choose(id, reason)} onPreview={onPreview} onLocateStop={onLocateStop} onLocateRoute={onLocateRoute}/>}
       </div>

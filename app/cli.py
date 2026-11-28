@@ -154,10 +154,12 @@ def parser():
 
 class Client:
     def __init__(self, base_url=None, auth=None, verify=None, timeout=60):
+        self.session_auth = None
         if auth is None:
             user = os.environ.get('DISPATCH_AUTH_USER')
-            password = os.environ.get('DISPATCH_AUTH_PASS')
-            auth = (user, password) if user else None
+            password = os.environ.get('DISPATCH_AUTH_PASSWORD') or os.environ.get('DISPATCH_AUTH_PASS')
+            if user and password:
+                self.session_auth = (user, password)
         if verify is None:
             value = os.environ.get('DISPATCH_VERIFY', 'true')
             verify = False if value.lower() == 'false' else True if value.lower() == 'true' else value
@@ -168,6 +170,19 @@ class Client:
 
     def close(self):
         self.http.close()
+
+    def login(self):
+        if not self.session_auth:
+            raise CliError('E_AUTH_CONFIG', '请同时配置 DISPATCH_AUTH_USER 和 DISPATCH_AUTH_PASSWORD')
+        try:
+            response = self.http.post('/api/session/login', json={'username': self.session_auth[0], 'password': self.session_auth[1]})
+            data = response.json()
+        except (httpx.TransportError, ValueError) as exc:
+            raise CliError('E_CONNECTION', str(exc)) from exc
+        if not response.is_success:
+            raise CliError(data.get('code', 'E_HTTP'), data.get('message', response.reason_phrase), data.get('detail'),
+                           2 if response.status_code in (400, 401, 403, 422, 429) else 1)
+        return data
 
     def request(self, method, path, *, raw=False, api_prefix=True, **kwargs):
         headers = kwargs.pop('headers', {})
@@ -184,6 +199,12 @@ class Client:
                     raise CliError('E_CONNECTION', str(exc))
                 print('连接中断，重试相同请求', file=sys.stderr)
                 time.sleep(.1 * (attempt + 1))
+        if response.status_code == 401 and self.session_auth and path != '/session/login':
+            self.login()
+            try:
+                response = self.http.request(method, url, headers=headers, **kwargs)
+            except httpx.TransportError as exc:
+                raise CliError('E_CONNECTION', str(exc)) from exc
         if raw and response.is_success:
             return response.content
         try:

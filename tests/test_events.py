@@ -23,6 +23,29 @@ def test_event_bus_bridges_sync_publish_to_async_queue():
     asyncio.run(scenario())
 
 
+def test_event_bus_isolates_tac_channel_from_project_channel():
+    async def scenario():
+        bus = EventBus()
+        bus.bind_loop(asyncio.get_running_loop())
+        project_queue = bus.subscribe(7)
+        tac_queue = bus.subscribe('tac:7')
+
+        bus.publish('tac:7', {'pid': 7, 'tac_run_id': 'run-1'})
+        await asyncio.sleep(0)
+        assert 'tac_run_id' in await asyncio.wait_for(tac_queue.get(), 1)
+        assert project_queue.empty(), 'TAC activity must not refresh useSolution'
+
+        bus.publish(7, {'pid': 7})
+        await asyncio.sleep(0)
+        assert '"pid"' in await asyncio.wait_for(project_queue.get(), 1)
+        assert tac_queue.empty(), 'project activity must not enter the TAC stream'
+        bus.unsubscribe(7, project_queue)
+        bus.unsubscribe('tac:7', tac_queue)
+        assert not bus._subscribers
+
+    asyncio.run(scenario())
+
+
 def test_sse_endpoint_pushes_on_agent_activity_write(client, project):
     pid = project["id"]
     connected = threading.Event()

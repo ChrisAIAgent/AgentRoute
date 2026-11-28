@@ -119,6 +119,28 @@ class Step(Base):
     load = Column(Integer)
 
 
+class TacRouteSnapshot(Base):
+    __tablename__ = "tac_route_snapshot"
+    project_id = Column(Integer, ForeignKey("project.id", ondelete="CASCADE"), primary_key=True)
+    plan_date = Column(Text, primary_key=True)
+    driver_id = Column(Integer, primary_key=True)
+    initial_json = Column(Text, nullable=False)
+    download_version = Column(Integer)
+    final_json = Column(Text)
+    reason = Column(Text)
+
+
+class TacExportObservation(Base):
+    __tablename__ = "tac_export_observation"
+    project_id = Column(Integer, ForeignKey("project.id", ondelete="CASCADE"), primary_key=True)
+    plan_date = Column(Text, primary_key=True, index=True)
+    download_version = Column(Integer, primary_key=True)
+    driver_id = Column(Integer, primary_key=True)
+    status = Column(Text, nullable=False)
+    final_json = Column(Text, nullable=False)
+    reason = Column(Text)
+
+
 class ColumnConfig(Base):
     __tablename__ = "column_config"
     id = Column(Integer, primary_key=True)
@@ -219,7 +241,7 @@ class TacRun(Base):
     project_id = Column(Integer, ForeignKey('project.id', ondelete='CASCADE'), nullable=False, index=True)
     conversation_id = Column(Text, ForeignKey('tac_conversation.id', ondelete='CASCADE'), nullable=False, index=True)
     driver_id = Column(Integer, ForeignKey('driver.id', ondelete='SET NULL'), nullable=False)
-    solution_id = Column(Integer, ForeignKey('solution.id', ondelete='SET NULL'), nullable=False)
+    solution_id = Column(Integer, ForeignKey('solution.id', ondelete='SET NULL'), nullable=True)
     project_version = Column(Integer, nullable=False)
     instruction = Column(Text, nullable=False)
     intent = Column(Text, nullable=False, default='analyze')

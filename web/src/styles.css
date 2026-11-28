@@ -114,7 +114,7 @@ progress { accent-color: var(--c-primary); }
 .time-window { position:absolute; top:0; bottom:0; background:var(--driver); }
 .depot { position:absolute; bottom:2px; font-size:var(--fs-tiny); color:var(--driver-strong); font-weight:var(--fw-bold); z-index:3; }
 .over-capacity { color:var(--c-danger); }
-.gantt-block,.matrix-cell.assigned,.rail-chip,.drawer-item { touch-action:none; cursor:grab; }
+.gantt-block,.matrix-cell.assigned,.rail-chip,.drawer-item { touch-action:none; cursor:grab; user-select:none; }
 .drag-source { opacity:.3; }
 .drag-group { opacity:.55; box-shadow:inset 0 0 0 2px var(--c-dispatch); }
 .drop-over { box-shadow:inset 0 0 0 2px var(--c-primary); }
@@ -503,6 +503,8 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .gantt-block.late { border-color:#aa4900; background:#fff3dc; }
 .gantt-block.visit-selected,.gantt-block.drag-group { background:var(--driver); color:#131b20; }
 .driver-heading button { padding:0 3px; background:transparent; border:0; color:inherit; }
+.driver-heading .driver-visibility-toggle { flex:none; margin:0 6px 0 auto; padding:0 5px; border:1px solid var(--c-border); border-radius:4px; background:var(--c-bg-surface); }
+.driver-heading .driver-visibility-toggle:hover:not(:disabled) { color:var(--c-primary); border-color:var(--c-primary); }
 @media(min-width:1500px) {
  .app-shell--fixed { font-size:18px; }
  .app-shell--fixed :is(.gantt-driver,.time-heading,.plan-tabs button,.map-search-box input,.rail-chip,.stop-details,.plan-footer) { font-size:16px; }
@@ -605,3 +607,21 @@ button:focus-visible {outline:2px solid #168080;outline-offset:2px}
 .dispatch-stop-tooltip > div { max-width:min(360px,60vw); }
 .dispatch-stop-tooltip > div > div { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .dispatch-stop-tooltip > div > div + div { margin-top:2px; }
+
+.map-panel .leaflet-bottom.leaflet-right:has(.basemap-toggle) {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-end;
+}
+.map-panel .basemap-toggle.leaflet-control {
+  margin: 0 5px 1px 0;
+  padding: 2px 7px;
+  min-height: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.map-panel .basemap-toggle select { font: inherit; padding: 1px 4px; }
+.map-panel .basemap-toggle [role="status"] { background: white; }
+.export-feedback { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--border, #d2dce0); border-radius: 6px; }
+.export-feedback p { margin: 0 0 8px; }

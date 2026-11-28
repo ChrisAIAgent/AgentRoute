@@ -124,8 +124,8 @@ def preview(db, pid):
             'columns':table['columns'],'rows':table['rows'][:5],'total':len(table['rows'])} for kind,table in data.items()}}
 
 
-def download(db, pid, kind):
-    project,plan,data = export_data(db,pid)
+def download(db, pid, kind, *, prepared=None):
+    project,plan,data = prepared if prepared is not None else export_data(db,pid)
     project = serialize(project)
     if kind != 'all':
         return filename(project,kind),encode(data[kind]),'text/csv; charset=utf-8'

@@ -23,10 +23,19 @@ export function useSolution(project:Project,onError:(e:unknown)=>void,syncPaused
   const mounted=useRef(true),onErrorRef=useRef(onError);onErrorRef.current=onError;
   const writing=useRef(false);
   const accept=useCallback((s:Solution)=>{current.current=s;setSolution(s);},[]);
+  const acceptLocal=useCallback((s:Solution)=>{
+    current.current=s;setSolution(s);
+    setExternalUpdate(current=>current?.after.id===s.id?null:current);
+  },[accept]);
   const reload=useCallback(async()=>{
     const p=await api<Project>(`/projects/${project.id}`);
-    if(p.current_solution){const s=await api<Solution>(`/solutions/${p.current_solution}`);if(mounted.current)accept(s);}
-    else if(mounted.current){current.current=null;setSolution(null);}
+    if(p.current_solution){
+      const s=await api<Solution>(`/solutions/${p.current_solution}`);
+      if(mounted.current)accept(s);
+      return s;
+    }
+    if(mounted.current){current.current=null;setSolution(null);}
+    return null;
   },[project.id,accept]);
   useEffect(()=>{mounted.current=true;void reload().catch(onErrorRef.current).finally(()=>{if(mounted.current)setLoading(false);});return()=>{mounted.current=false;};},[reload]);
   useEffect(()=>{
@@ -67,18 +76,25 @@ export function useSolution(project:Project,onError:(e:unknown)=>void,syncPaused
       document.removeEventListener('visibilitychange',onVisible);
     };
   },[project.id,loading,syncPaused,accept]);
+  async function runExclusive<T>(task:()=>Promise<T>){
+    if(writing.current)throw new Error('正在保存方案，请稍后重试');
+    writing.current=true;
+    setBusy(true);setError('');
+    try{return await task();}
+    finally{writing.current=false;if(mounted.current)setBusy(false);}
+  }
   async function write(action:EditAction,payload?:EditPayload,optimize=false,onSaved?:()=>void,expected?:Solution){
     const s=expected??current.current;if(!s||writing.current)return;
     writing.current=true;
     setBusy(true);setError('');
     try{
       const next=await api<Solution>(`/solutions/${s.id}/${action}`,action==='steps'?'PATCH':'POST',Array.isArray(payload)?{moves:payload,optimize}:payload,s.project_version);
-      if(mounted.current){accept(next);onSaved?.();} // Complete response; no second GET.
+      if(mounted.current){acceptLocal(next);onSaved?.();} // Complete response; no second GET.
     }catch(e){
       if(e instanceof ApiError&&e.status===409){
         setError('方案已被其他窗口修改');await reload();
       }else{setError(e instanceof Error?e.message:String(e));onErrorRef.current(e);}
     }finally{writing.current=false;if(mounted.current)setBusy(false);}
   }
-  return {solution,accept,busy,error,loading,write,reload,externalUpdate,agentActivity};
+  return {solution,accept,acceptLocal,busy,error,loading,write,runExclusive,reload,externalUpdate,agentActivity};
 }

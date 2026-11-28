@@ -3,6 +3,7 @@ import 'leaflet/dist/leaflet.css';
 import type {Visit} from '../../types';
 import {hhmm} from '../time';
 import {mergeSelection,selectPolygon, type GeoPoint} from './geometry';
+import {resilientTileLayer} from './resilientTiles';
 
 export interface StopMarker extends GeoPoint {
   id: number;
@@ -58,8 +59,73 @@ class PaneAnimatedMarker extends L.Marker {
 
 export class MapAdapter {
   private map?: L.Map;
+  private stopTooltip?: L.Tooltip;
+  private tooltipOwner?: L.Marker;
+  private draggingMap = false;
+  private zoomingMap = false;
+
+  private clearStopTooltip(marker?: L.Marker): void {
+    if (!this.tooltipOwner || (marker && marker !== this.tooltipOwner)) return;
+    const showHighlight = this.tooltipOwner !== this.markers.get(-1);
+    this.stopTooltip?.remove();
+    this.tooltipOwner = undefined;
+    if (showHighlight) this.hooks.onStopHover?.(null);
+  }
+
+  private original?: L.TileLayer;
+  private cancelBasemap?: () => void;
+  private stopsPane?: HTMLElement;
+
+  private disableStopHits(): void {
+    if (this.stopsPane) this.stopsPane.style.pointerEvents = 'none';
+  }
+
+  private restoreStopHits(): void {
+    if (this.stopsPane) this.stopsPane.style.pointerEvents = '';
+  }
+
+  showBasemap(style: 'original' | 'bright' | 'positron', failed: () => void) {
+    this.cancelBasemap?.();
+    const map = this.map;
+    if (!map || !this.original) return;
+    this.original.addTo(map);
+    if (style === 'original') return;
+    let active = true;
+    let layer: L.MaplibreGL | undefined;
+    const fallback = () => {
+      if (!active) return;
+      this.cancelBasemap?.();
+      this.original?.addTo(map);
+      failed();
+    };
+    const timer = window.setTimeout(fallback, 60000);
+    this.cancelBasemap = () => {
+      active = false;
+      clearTimeout(timer);
+      if (layer && map.hasLayer(layer)) map.removeLayer(layer);
+      this.cancelBasemap = undefined;
+    };
+    void import('./vectorBasemap').then(({vectorLayer}) => {
+      if (!active) return;
+      layer = vectorLayer(style);
+      layer.addTo(map);
+      layer.getContainer().style.visibility = 'hidden';
+      const maplibre = layer.getMaplibreMap();
+      let loaded = false;
+      maplibre.once('load', () => {
+        if (!active || !layer) return;
+        loaded = true;
+        clearTimeout(timer);
+        layer.getContainer().style.visibility = '';
+        this.original?.remove();
+      });
+      maplibre.on('error', () => { if (!loaded) fallback(); });
+    }).catch(fallback);
+  }
+
   private markers = new Map<number, L.Marker>();
   private renderedStops = new Map<number, StopMarker>();
+  private renderedDense = false;
   private hovered: number | null = null;
   private selected = new Set<number>();
   private markerFrame = 0;
@@ -96,6 +162,7 @@ export class MapAdapter {
     // positions on zoom as usual, preserving hit testing and tooltip anchors.
     const map = this.map;
     const pins = map.createPane('denseStops');
+    this.stopsPane = pins;
     pins.style.zIndex = '600';
     pins.style.transformOrigin = '0 0';
     pins.style.willChange = 'transform';
@@ -116,7 +183,7 @@ export class MapAdapter {
     roadPane.style.zIndex = '450';
     roadPane.style.pointerEvents = 'none';
     const env = (import.meta as ImportMeta & {env: Record<string, string>}).env;
-    L.tileLayer(this.tiles.url || env.VITE_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    this.original = resilientTileLayer(this.tiles.url || env.VITE_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: this.tiles.attribution || env.VITE_TILE_ATTRIBUTION || '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(this.map);
@@ -124,6 +191,17 @@ export class MapAdapter {
     // scene every time the split, the lasso or the window changes the canvas height.
     this.resize = new ResizeObserver(() => this.map?.invalidateSize({pan: true}));
     this.resize.observe(el);
+    this.map.on('dragstart', () => {
+      this.draggingMap = true;
+      this.clearStopTooltip();
+      this.disableStopHits();
+    });
+    this.map.on('dragend', () => { this.draggingMap = false; this.restoreStopHits(); });
+    this.map.on('zoomstart', () => {
+      this.zoomingMap = true;
+      this.clearStopTooltip();
+    });
+    this.map.on('zoomend', () => { this.zoomingMap = false; });
     this.map.on('moveend', () => {
       const centre = this.map!.getCenter();
       this.hooks.onView?.({center: {lat: centre.lat, lng: centre.lng}, zoom: this.map!.getZoom()});
@@ -334,6 +412,13 @@ export class MapAdapter {
     const control = (event: PointerEvent) => { if ((event.target as Element).closest('.leaflet-control-zoom')) adjusted(); };
     el.addEventListener('wheel', adjusted, {passive: true});
     el.addEventListener('pointerdown', control);
+    const stopHitDown = (event: PointerEvent) => {
+      if (event.button === 0 && !(event.target as Element).closest('[data-visit-id]')) this.disableStopHits();
+    };
+    const stopHitUp = () => this.restoreStopHits();
+    el.addEventListener('pointerdown', stopHitDown, true);
+    window.addEventListener('pointerup', stopHitUp, true);
+    window.addEventListener('pointercancel', stopHitUp, true);
     this.map.on('dragstart', adjusted);
     this.cleanup = () => {
       cancelAnimationFrame(editFrame);
@@ -350,7 +435,11 @@ export class MapAdapter {
       el.removeEventListener('click', clickGuard, true);
       window.removeEventListener('keydown', escape);
       el.removeEventListener('wheel', adjusted);
-        el.removeEventListener('pointerdown', control);
+      el.removeEventListener('pointerdown', control);
+      el.removeEventListener('pointerdown', stopHitDown, true);
+      window.removeEventListener('pointerup', stopHitUp, true);
+      window.removeEventListener('pointercancel', stopHitUp, true);
+      this.restoreStopHits();
       this.map?.off('dragstart', adjusted);
     };
   }
@@ -436,6 +525,13 @@ export class MapAdapter {
   setStops(stops: StopMarker[], rendered: () => void): void {
     cancelAnimationFrame(this.markerFrame);
     this.stops = stops;
+    const dense = stops.filter(stop => !stop.depot).length >= 300;
+    if (dense !== this.renderedDense) {
+      for (const marker of this.markers.values()) marker.remove();
+      this.markers.clear();
+      this.renderedStops.clear();
+      this.renderedDense = dense;
+    }
     const pending = stops.filter(stop => !this.markers.has(stop.id) || !sameMarker(this.renderedStops.get(stop.id)!, stop));
     const nextIds = new Set(stops.map(stop => stop.id));
     for (const [id, marker] of this.markers) {
@@ -470,15 +566,15 @@ export class MapAdapter {
     // 落点圆点中心对准经纬度：外框 28×36，锚点 (14,33)，圆形主体沿用优化前的 28px。
     // 外圈只描圆形主体，不缩放，选中/悬停时地理锚点不动。
     const preview = stop.preview;
-    const dense = this.stops.length >= 300;
+    const dense = this.renderedDense;
     const Marker = dense ? PaneAnimatedMarker : L.Marker;
     const marker = new Marker([stop.lat, stop.lng], {pane: dense ? 'denseStops' : 'markerPane', icon: L.divIcon({html, className: 'dispatch-marker',
-      iconSize: stop.depot ? [28, 28] : [28, 36], iconAnchor: stop.depot ? [14, 14] : [14, 33],
-      // 提示箭头对准编号圆心 (14,14)，地图坐标仍锚定在下方小圆点。
-      tooltipAnchor: preview ? [0, 14 - 33] : [0, 0]})});
-    if (preview) {
-      marker.bindTooltip(() => {
-        const content = document.createElement('div');
+      iconSize: stop.depot ? [28, 28] : [28, 36], iconAnchor: stop.depot ? [14, 14] : [14, 33]})});
+    marker.on('mousemove', () => {
+      if (!this.map || this.enabled || this.draggingMap || this.zoomingMap || this.tooltipOwner === marker) return;
+      this.clearStopTooltip();
+      const content = document.createElement('div');
+      if (preview) {
         const start = preview.tw_start == null ? '不限' : hhmm(preview.tw_start);
         const end = preview.tw_end == null ? '不限' : hhmm(preview.tw_end);
         const merchant = preview.notes2?.trim().replace(/\s+/g, ' ');
@@ -487,16 +583,20 @@ export class MapAdapter {
           row.textContent = value;
           content.append(row);
         }
-        return content;
-      }, {className: 'dispatch-stop-tooltip', offset: [16, 0]});
-    } else {
-      const name = document.createElement('span');
-      name.textContent = stop.name;
-      marker.bindTooltip(name);
-    }
-    marker.on('mouseover', () => { if (!stop.depot && !this.enabled) this.hooks.onStopHover?.(stop.id); });
-    marker.on('mouseout', () => { if (!stop.depot) this.hooks.onStopHover?.(null); });
+      } else {
+        content.textContent = stop.name;
+      }
+      const tooltip = this.stopTooltip ??= L.tooltip();
+      tooltip.options.className = preview ? 'dispatch-stop-tooltip' : '';
+      tooltip.options.offset = L.point(preview ? 16 : 0, preview ? -19 : 0);
+      tooltip.getElement()?.classList.toggle('dispatch-stop-tooltip', Boolean(preview));
+      this.tooltipOwner = marker;
+      tooltip.setLatLng(marker.getLatLng()).setContent(content).addTo(this.map);
+      if (!stop.depot) this.hooks.onStopHover?.(stop.id);
+    });
+    marker.on('mouseout remove', () => this.clearStopTooltip(marker));
     marker.on('click', event => {
+      this.clearStopTooltip();
       if (this.enabled || stop.depot) return;
       const original = event.originalEvent as MouseEvent;
       // Ctrl/Cmd 切换选择并保留点击顺序；不触发定位，地图视野保持稳定。
@@ -640,6 +740,8 @@ export class MapAdapter {
   }
 
   destroy(): void {
+    this.clearStopTooltip();
+    this.cancelBasemap?.();
     this.setCandidatePreview([]);
     cancelAnimationFrame(this.markerFrame);
     this.cleanup?.();

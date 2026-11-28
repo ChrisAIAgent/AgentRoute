@@ -17,13 +17,13 @@ def retained_layout(driver, previous, visits):
                 returned_min=returned, overtime_min=max(0, returned-shift_end(driver)))
 
 
-def recompute(snapshot, orders, departures, unserved, solver_version, start_overrides=None, *, retained=None):
+def recompute(snapshot, orders, departures, unserved, solver_version, start_overrides=None, *, retained=None, matrix=None):
     visits = {v['id']: v for v in snapshot['visits']}
     indices = {v['id']: i for i, v in enumerate(snapshot['visits'])}
-    matrix = None
     retained = retained or {}
     drivers, warnings = [], []
     distance, total_time, late, late_count, overtime, used = 0.0, 0, 0, 0, 0, 0
+    matrix_used = False
     for number, driver in enumerate(snapshot['drivers']):
         indices[('depot', driver['id'])] = len(visits)+number
         departure = departures.get(driver['id'], driver['shift_start'])
@@ -35,6 +35,7 @@ def recompute(snapshot, orders, departures, unserved, solver_version, start_over
         else:
             if matrix is None:
                 matrix = build_matrix(snapshot)
+            matrix_used = True
             layout = lay_out_route(driver, ids, visits, indices, matrix, departure, overrides)
         steps = layout['steps']
         drivers.append(dict(driver, steps=steps, total_load=layout['load'], number_of_stops=len(ids)))
@@ -54,9 +55,9 @@ def recompute(snapshot, orders, departures, unserved, solver_version, start_over
         used += int(bool(ids))
     start = math.floor((min((min(d['shift_start'], d['steps'][0]['arrival_min']) for d in drivers), default=0)-30)/30)*30
     end = math.ceil((max((max(shift_end(d), d['steps'][-1]['arrival_min']) for d in drivers), default=1440)+30)/30)*30
-    if matrix is not None and matrix.get('degraded'):
+    if matrix_used and matrix.get('degraded'):
         warnings.append(dict(code='MATRIX_DEGRADED', mode=matrix.get('mode'), reason=matrix['degraded']))
-    if matrix is not None and matrix.get('fallback_cells'):
+    if matrix_used and matrix.get('fallback_cells'):
         warnings.append(dict(code='MATRIX_FALLBACK_CELLS', count=matrix['fallback_cells']))
     return dict(drivers=drivers, unserved=sorted(unserved, key=lambda u:u['visit_id']), warnings=warnings,
                 fingerprint=fingerprint(drivers), timeline=dict(start_min=start, end_min=end, ticks=list(range(start, end+1, 30))),
@@ -64,7 +65,7 @@ def recompute(snapshot, orders, departures, unserved, solver_version, start_over
                              total_time_min=total_time, late_minutes=late, late_count=late_count, overtime_minutes=overtime,
                              solve_ms=0, feasible=not any(w['code'] in ('OVER_CAPACITY','LATE','OVERTIME') for w in warnings),
                              solver='ortools', solver_version=solver_version,
-                             matrix_mode=matrix.get('mode', 'geometric') if matrix is not None else 'retained',
-                             distance_source=matrix.get('source', 'geometric') if matrix is not None else 'retained',
-                             fallback_cells=matrix.get('fallback_cells', 0) if matrix is not None else 0,
-                             degraded=matrix.get('degraded') if matrix is not None else None))
+                             matrix_mode=matrix.get('mode', 'geometric') if matrix_used else 'retained',
+                             distance_source=matrix.get('source', 'geometric') if matrix_used else 'retained',
+                             fallback_cells=matrix.get('fallback_cells', 0) if matrix_used else 0,
+                             degraded=matrix.get('degraded') if matrix_used else None))

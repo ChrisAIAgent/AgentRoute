@@ -1,5 +1,5 @@
 # ChrisDispatch single-tenant stack for a 2C2G Ubuntu VPS.
-# Public surface = Caddy only (80/443, basic auth + TLS). app and osrm stay on the internal network.
+# Public surface = Caddy only (80/443, TLS). app and osrm stay on the internal network.
 # OSRM uses the PRE-BUILT MLD index uploaded to ./data/osrm — never preprocess on 2G (it OOMs).
 services:
   app:
@@ -7,6 +7,9 @@ services:
     image: chrisdispatch-app:latest
     environment:
       CHRISDISPATCH_DATABASE_URL: sqlite:////app/data/app.db
+      CHRISDISPATCH_AUTH_USER: ${AUTH_USER:?Set AUTH_USER}
+      CHRISDISPATCH_AUTH_PASSWORD: ${AUTH_PASS:?Set AUTH_PASS}
+      CHRISDISPATCH_AUTH_SECURE: "1"
       CHRISDISPATCH_OSRM_URL: http://osrm:5000
     volumes:
       - ./data:/app/data
@@ -41,8 +44,6 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     environment:
-      AUTH_USER: ${AUTH_USER}
-      AUTH_HASH: ${AUTH_HASH}
       DOMAIN: ${DOMAIN:-:443}
     depends_on:
       - app

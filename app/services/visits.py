@@ -1,6 +1,18 @@
 from app.errors import AppError
 from app.models import Visit
+from app.services.matrix import build_matrix
 from app.services.projects import claim_version, serialize, get_project
+
+
+def _require_visits(db, project_id, ids):
+    from sqlalchemy import select
+    query = select(Visit).where(Visit.id.in_(ids), Visit.archived == 0)
+    if project_id is not None:
+        query = query.where(Visit.project_id == project_id)
+    visits = list(db.scalars(query))
+    if not visits or len(visits) != len(ids):
+        raise AppError(404, 'E_NOT_FOUND', '部分停点不存在，请刷新后重试')
+    return visits
 
 
 def patch_visit(db, vid, data, header):
@@ -8,6 +20,27 @@ def patch_visit(db, vid, data, header):
     from app.models import Solution
     from app.services import solution_edits as edits
     from app.services.manual_plan import recompute
+
+    visit = db.get(Visit, vid)
+    if visit is None or visit.archived:
+        raise AppError(404, "E_NOT_FOUND", "停点不存在，请刷新列表")
+    claim_version(db, visit.project_id, header, check_only=True)
+    project = get_project(db, visit.project_id)
+    active = db.get(Solution, project.active_solution_id) if project.active_solution_id else None
+    warm_matrix = None
+    if active:
+        stored = json.loads(active.options)
+        snapshot = stored.get('_snapshot', {})
+        existing = next((v for v in snapshot.get('visits', []) if v['id'] == vid), None)
+        if existing is not None:
+            updated = dict(existing)
+            updated.update(data)
+            updated['geocode_state'] = 'manual' if updated['lat'] is not None and updated['lng'] is not None else 'pending'
+            if updated != existing:
+                warm_snapshot = dict(snapshot)
+                warm_snapshot['visits'] = [updated if v['id'] == vid else v for v in snapshot['visits']]
+                db.rollback()
+                warm_matrix = build_matrix(warm_snapshot)
 
     with edits.transaction(db):
         visit = db.get(Visit, vid)
@@ -31,36 +64,60 @@ def patch_visit(db, vid, data, header):
                 existing.update(serialize(visit))
                 retained = {d['id']:d for d in current['drivers'] if vid not in orders[d['id']]}
                 plan = recompute(snapshot, orders, departures, list(pending.values()),
-                                 current['metrics']['solver_version'], retained=retained)
+                                 current['metrics']['solver_version'], retained=retained, matrix=warm_matrix)
                 edits.append_version(db, active, snapshot, stored, plan)
         return {"item": serialize(visit), "version": project.version, "project_id": visit.project_id}
 
 
 def delete_visit(db, vid, header):
+    return delete_visits(db, None, [vid], header)
+
+
+def delete_visits(db, project_id, ids, header):
     import json
     from sqlalchemy import select, func
     from app.models import Solution
     from app.services import solution_edits as edits
     from app.services.manual_plan import recompute
+
+    ids = set(ids)
+    visits = _require_visits(db, project_id, ids)
+    project_id = visits[0].project_id
+    claim_version(db, project_id, header, check_only=True)
+    project = get_project(db, project_id)
+    active = db.get(Solution, project.active_solution_id) if project.active_solution_id else None
+    warm_matrix = None
+    if active:
+        stored = json.loads(active.options)
+        snapshot = stored['_snapshot']
+        remaining = [v for v in snapshot['visits'] if v['id'] not in ids]
+        if len(remaining) != len(snapshot['visits']):
+            warm_snapshot = dict(snapshot)
+            warm_snapshot['visits'] = remaining
+            db.rollback()
+            warm_matrix = build_matrix(warm_snapshot)
+
     with edits.transaction(db):
-        visit = db.get(Visit, vid)
-        if visit is None or visit.archived:
-            from app.errors import AppError
-            raise AppError(404, 'E_NOT_FOUND', '停点不存在')
-        claim_version(db, visit.project_id, header)
-        project = get_project(db, visit.project_id)
-        visit.archived = 1
+        visits = _require_visits(db, project_id, ids)
+        project_id = visits[0].project_id
+        claim_version(db, project_id, header)
+        project = get_project(db, project_id)
+        for visit in visits:
+            visit.archived = 1
         active = db.get(Solution, project.active_solution_id) if project.active_solution_id else None
+        solution_id = None
         if active:
             current = edits.complete(db, active)
             stored = json.loads(active.options)
             snapshot = stored['_snapshot']
-            snapshot['visits'] = [v for v in snapshot['visits'] if v['id'] != vid]
-            orders = {d['id']: [s['visit_id'] for s in d['steps'] if s['visit_id'] is not None and s['visit_id'] != vid] for d in current['drivers']}
-            departures = {d['id']: d['steps'][0]['arrival_min'] for d in current['drivers'] if d['steps']}
-            unserved = [{k:v for k,v in u.items() if k != 'visit'} for u in current['unserved'] if u['visit_id'] != vid]
-            plan = recompute(snapshot, orders, departures, unserved, current['metrics']['solver_version'])
+            snapshot['visits'] = [v for v in snapshot['visits'] if v['id'] not in ids]
+            previous_orders, departures, pending = edits.route_state(current)
+            orders = {did: [vid for vid in order if vid not in ids] for did, order in previous_orders.items()}
+            unserved = [item for vid, item in pending.items() if vid not in ids]
+            touched = {did for did, order in orders.items() if order != previous_orders[did]}
+            retained = {d['id']: d for d in current['drivers'] if d['id'] not in touched}
+            plan = recompute(snapshot, orders, departures, unserved, current['metrics']['solver_version'], retained=retained, matrix=warm_matrix)
             identity = (db.scalar(select(func.max(Solution.id))) or 0) + 1
             edits.truncate(db, project.id, active.version_no)
-            edits.persist(db, snapshot, {k:v for k,v in stored.items() if not k.startswith('_')}, plan, active.version_no + 1, 'edited', identity)
-        return {'version': project.version, 'project_id': visit.project_id}
+            solution_id = edits.persist(db, snapshot, {k:v for k,v in stored.items() if not k.startswith('_')}, plan, active.version_no + 1, 'edited', identity).id
+        return {'version': project.version, 'project_id': project_id, 'deleted': len(ids), 'solution_id': solution_id}

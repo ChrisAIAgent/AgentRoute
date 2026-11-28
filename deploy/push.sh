@@ -61,4 +61,4 @@ ssh_run "docker image inspect chrisdispatch-app:latest osrm/osrm-backend:latest 
 echo "[5/5] Run bootstrap on the VPS (swap + docker + auth + compose up + health)..."
 ssh_run "cd $REMOTE_DIR && bash deploy/bootstrap.sh"
 
-echo "DONE. Public URL: https://${DOMAIN:-120.55.117.18}/  (basic auth user: ${AUTH_USER})"
+echo "DONE. Public URL: https://${DOMAIN:-120.55.117.18}/  (login user: ${AUTH_USER})"

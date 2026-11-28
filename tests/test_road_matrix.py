@@ -42,14 +42,19 @@ def _fake_osrm(monkeypatch, points, null_pairs=(), fail=None, record=None):
             record.append(url)
         if fail:
             raise fail
-        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-        n = len(points)
+        parsed = urllib.parse.urlsplit(url)
+        query = urllib.parse.parse_qs(parsed.query)
+        requested = parsed.path.rsplit('/', 1)[-1].split(';')
+        expected = [f'{lng:.6f},{lat:.6f}' for lat, lng in points]
+        global_indices = list(range(len(points))) if requested == expected else [expected.index(p) for p in requested]
+        n = len(requested)
+        assert n <= road_matrix.OSRM_TABLE_CHUNK
         sources = list(range(n)) if query['sources'][0] == 'all' else [int(x) for x in query['sources'][0].split(';')]
         dests = list(range(n)) if query['destinations'][0] == 'all' else [int(x) for x in query['destinations'][0].split(';')]
         distances, durations = [], []
-        for i in sources:
+        for i in (global_indices[x] for x in sources):
             drow, srow = [], []
-            for j in dests:
+            for j in (global_indices[x] for x in dests):
                 if (i, j) in null_pairs:
                     drow.append(None)
                     srow.append(None)
@@ -166,9 +171,11 @@ def test_chunked_table_assembles_full_matrix(monkeypatch):
     record = []
     road_m, road_s = _fake_osrm(monkeypatch, points, record=record)
     result = build_matrix(snapshot)
-    assert len(record) == 4  # 150 points -> 2x2 blocks of <=100
+    assert len(record) == 9  # Three 50-point blocks keep every request at <=100 coordinates.
     for url in record:
-        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        parsed = urllib.parse.urlsplit(url)
+        query = urllib.parse.parse_qs(parsed.query)
+        assert len(parsed.path.rsplit('/', 1)[-1].split(';')) <= 100
         for side in ('sources', 'destinations'):
             assert len(query[side][0].split(';')) <= 100
     for i in (0, 99, 100, 149):

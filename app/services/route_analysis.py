@@ -1,10 +1,16 @@
-import json
 import math
 from collections import defaultdict
 
 from app.services.matrix import build_matrix, haversine_m
 from app.services.road_route import road_route
 from app.services.scheduler import lay_out_route, shift_end
+from app.services.route_pipeline import FixedRoute, optimize
+from app.services.tac_explanation import explain_facts
+
+
+_MAX_CANDIDATES = 20
+_MAX_GENERATED_ORDERS = 128
+_RESERVED_DETERMINISTIC_ORDERS = 4
 
 
 def _norm(value):
@@ -95,16 +101,34 @@ def _candidate_orders(current, visits, indices, matrix, departure, depot_index, 
     blocks = _blocks(current, hard_groups)
     soft_blocks = _blocks(current, soft_groups)
     orders = [list(current), _flatten(list(reversed(blocks))), _flatten([tuple(reversed(block)) for block in reversed(soft_blocks)])]
+    attempted = len(orders)
+    neighbourhood_limit = max(attempted, _MAX_GENERATED_ORDERS - _RESERVED_DETERMINISTIC_ORDERS)
+
+    def neighbourhood_full():
+        return attempted >= neighbourhood_limit
+
     for left in range(len(blocks) - 1):
+        if neighbourhood_full():
+            break
         for right in range(left + 2, len(blocks) + 1):
+            if neighbourhood_full():
+                break
             orders.append(_flatten(blocks[:left] + list(reversed(blocks[left:right])) + blocks[right:]))
+            attempted += 1
     for width in range(1, min(3, len(blocks) - 1) + 1):
+        if neighbourhood_full():
+            break
         for begin in range(len(blocks) - width + 1):
+            if neighbourhood_full():
+                break
             block = blocks[begin:begin + width]
             remaining = blocks[:begin] + blocks[begin + width:]
             for gap in range(len(remaining) + 1):
+                if neighbourhood_full():
+                    break
                 if gap != begin:
                     orders.append(_flatten(remaining[:gap] + block + remaining[gap:]))
+                    attempted += 1
 
     travel = matrix.get('vehicle_travel', {}).get(depot_index[0], matrix['travel'])
     driver_id, start_index = depot_index
@@ -157,7 +181,6 @@ def _candidate_orders(current, visits, indices, matrix, departure, depot_index, 
 
 
 def _alternative_candidates(allowed, baseline, winners):
-    # Ignore small variations in the same operational outcome.
     def differs(first, second):
         return (abs(first['duration_min'] - second['duration_min']) >= 5
                 or abs(first['distance_km'] - second['distance_km']) >= 0.5
@@ -179,16 +202,47 @@ def _alternative_candidates(allowed, baseline, winners):
     return alternatives
 
 
-def _evaluate(driver, order, expected, snapshot, matrix, departure, hard_groups):
+def _rank(item):
+    return (len(item['group_violations']), item['late_min'], item['overtime_min'],
+            not item['capacity_ok'], item['distance_km'], item['duration_min'], item['order'])
+
+
+def _representative_candidates(evaluated):
+    baseline = evaluated[0]
+    eligible = [item for item in evaluated if item['capacity_ok'] and not item['group_violations']
+                and item['late_min'] <= baseline['late_min'] and item['overtime_min'] <= baseline['overtime_min']]
+    best = min(eligible or evaluated, key=_rank)
+    allowed = [item for item in eligible if item['bank_transitions'] <= 2] or [baseline]
+    objectives = {
+        'time': lambda item: (item['duration_min'], item['distance_km']),
+        'distance': lambda item: (item['distance_km'], item['duration_min']),
+        'smooth': lambda item: (item['bank_transitions'], item['reversals'], item['duration_min']),
+    }
+    winners = {goal: min(allowed, key=score)['candidate_id'] for goal, score in objectives.items()}
+    required = {baseline['candidate_id'], best['candidate_id'], *winners.values(),
+                *_alternative_candidates(allowed, baseline, winners)}
+    selected = [item for item in evaluated if item['candidate_id'] in required]
+    for item in sorted(allowed, key=_rank):
+        if len(selected) >= _MAX_CANDIDATES:
+            break
+        if item['candidate_id'] not in required:
+            selected.append(item)
+            required.add(item['candidate_id'])
+    return [item for item in evaluated if item['candidate_id'] in required]
+
+
+def _evaluate(driver, order, expected, snapshot, matrix, departure, hard_groups, *,
+              collect_timing=False, collect_steps=False):
     visits = {visit['id']: visit for visit in snapshot['visits']}
     indices = {vid: index for index, vid in enumerate(visits)}
     indices[('depot', driver['id'])] = len(visits) + next(index for index, item in enumerate(snapshot['drivers']) if item['id'] == driver['id'])
     if sorted(order) != sorted(expected) or len(order) != len(set(order)):
         raise ValueError('candidate must preserve the complete visit set exactly once')
-    layout = lay_out_route(driver, order, visits, indices, matrix, departure, collect_timing=True)
+    layout = lay_out_route(driver, order, visits, indices, matrix, departure,
+                           collect_steps=collect_steps, collect_timing=collect_timing)
     violations = _group_violations(order, hard_groups)
     capacity = driver.get('capacity') or 0
-    return {
+    result = {
         'order': order,
         'distance_km': layout['distance_m'] / 1000,
         'late_min': layout['late_min'],
@@ -199,9 +253,12 @@ def _evaluate(driver, order, expected, snapshot, matrix, departure, hard_groups)
         'load': layout['load'],
         'capacity_ok': not capacity or layout['load'] <= capacity,
         'group_violations': violations,
-        'steps': layout['steps'],
-        'timing': layout['timing'],
     }
+    if collect_steps:
+        result['steps'] = layout['steps']
+    if collect_timing:
+        result['timing'] = layout['timing']
+    return result
 
 
 def _segments(baseline, visits):
@@ -223,7 +280,14 @@ def _segments(baseline, visits):
     return sorted(rows, key=lambda row: row['distance_km'], reverse=True)
 
 
-def analyze_driver(solution, driver_id, snapshot=None):
+def card_risk(item):
+    return {key: item[key] for key in (
+        'minimum_close_slack', 'new_red', 'new_red_count', 'red_count', 'yellow_deficit',
+        'avoidable_late_min', 'avoidable_late_count', 'unavoidable', 'unavoidable_late_min',
+        'street_reentries', 'zone_reentries')}
+
+
+def analyze_driver(solution, driver_id, snapshot=None, *, archives=()):
     if driver_id not in {driver['id'] for driver in solution['drivers']}:
         raise ValueError('driver does not belong to this solution')
     driver = next(driver for driver in solution['drivers'] if driver['id'] == driver_id)
@@ -239,10 +303,15 @@ def analyze_driver(solution, driver_id, snapshot=None):
     visits = {visit['id']: visit for visit in snapshot['visits']}
     if not set(current) <= set(visits):
         raise ValueError('route references missing visits')
+    # Build just the selected driver's matrix. A large fleet must not change
+    # the single-route work or introduce a cross-vehicle search.
+    current_set = set(current)
+    snapshot = {**snapshot, 'drivers': [driver],
+                'visits': [visit for visit in snapshot['visits'] if visit['id'] in current_set]}
+    visits = {visit['id']: visit for visit in snapshot['visits']}
     matrix = build_matrix(snapshot)
     departure = driver['steps'][0]['arrival_min']
-    current_set = set(current)
-    hard_groups = [group for group in same_address_groups(list(visits.values())) if set(group) <= current_set]
+    hard_groups = same_address_groups(list(visits.values()))
     soft_groups = proximity_groups([visits[vid] for vid in current])
     start = (driver.get('start_lat') if driver.get('start_lat') is not None else snapshot['project']['depot_lat'],
              driver.get('start_lng') if driver.get('start_lng') is not None else snapshot['project']['depot_lng'])
@@ -261,40 +330,39 @@ def analyze_driver(solution, driver_id, snapshot=None):
         return sum(ax * bx + ay * by < -0.5 * math.hypot(ax, ay) * math.hypot(bx, by)
                    for (ax, ay), (bx, by) in zip(legs, legs[1:]))
 
-    candidates = _candidate_orders(current, visits, {vid: index for index, vid in enumerate(visits)}, matrix,
-                                   departure, depot_index, hard_groups, soft_groups)
-    evaluated = []
-    for index, order in enumerate(candidates):
-        result = _evaluate(driver, order, current, snapshot, matrix, departure, hard_groups)
-        result['candidate_id'] = f'c{index + 1}'
-        result['bank_transitions'] = _bank_transitions(order, visits, start)
-        result['reversals'] = reversals(order)
-        evaluated.append(result)
-    baseline = evaluated[0]
-    baseline['candidate_id'] = 'current'
-
-    def rank(item):
-        return (len(item['group_violations']), item['late_min'], item['overtime_min'],
-                not item['capacity_ok'], item['distance_km'], item['duration_min'], item['order'])
-
-    eligible = [item for item in evaluated if item['capacity_ok'] and not item['group_violations']
-                and item['late_min'] <= baseline['late_min'] and item['overtime_min'] <= baseline['overtime_min']]
-    best = min(eligible or evaluated, key=rank)
-    allowed = [item for item in eligible if item['bank_transitions'] <= 2] or [baseline]
-    objectives = {
-        'time': lambda item: (item['duration_min'], item['distance_km']),
-        'distance': lambda item: (item['distance_km'], item['duration_min']),
-        'smooth': lambda item: (item['bank_transitions'], item['reversals'], item['duration_min']),
-    }
-    winners = {goal: min(allowed, key=score)['candidate_id'] for goal, score in objectives.items()}
-    changed = best['order'] != baseline['order']
-    rule_ok = not best['group_violations'] and best['capacity_ok'] and best['bank_transitions'] <= 2
+    indices = {vid: index for index, vid in enumerate(visits)}
+    indices['depot', driver_id] = depot_index[1]
+    from app.services.road_topology import load_topology
     source = matrix.get('source', 'geometric')
-    auto_apply = bool(changed and rule_ok and not driver.get('locked') and source == 'osrm' and not matrix.get('degraded')
-                      and best['late_min'] <= baseline['late_min'] and best['overtime_min'] <= baseline['overtime_min']
-                      and (best['distance_km'] < baseline['distance_km'] - .05 or baseline['group_violations']))
-    if best['duration_min'] > baseline['duration_min']:
-        auto_apply = False
+    road_ready = source == 'osrm' and not matrix.get('degraded') and not matrix.get('fallback_cells')
+    topology = load_topology(snapshot['project'], visits.values()) if road_ready else None
+    route = FixedRoute(driver, visits, indices, matrix, departure, current, topology=topology, hard_groups=hard_groups)
+    local = _candidate_orders(current, visits, indices, matrix, departure, depot_index, hard_groups, soft_groups)
+    result = optimize(route, archives=archives, local_orders=local)
+    explanation_facts = explain_facts(result, visits)
+    baseline, best = result['baseline'], result['selected']
+    changed = best is not baseline
+    candidates = [baseline, best] if changed else [baseline]
+    for item in candidates:
+        order = item['order']
+        item['group_violations'] = _group_violations(order, hard_groups)
+        item['bank_transitions'] = _bank_transitions(order, visits, start)
+        item['reversals'] = reversals(order)
+        item['risk'] = card_risk(item)
+        for field in ('slack', 'avoidable', 'new_red', 'new_red_count', 'unavoidable', 'unavoidable_late_min',
+                      'zone_path', 'street_runs', 'precise_streets'):
+            item.pop(field)
+    detour_segments = _segments(dict(baseline, steps=route.schedule(current)['steps']), visits)[:5]
+    auto_apply = bool(changed and not driver.get('locked') and road_ready and not best['group_violations'])
+    if not changed:
+        reason = 'keep_current'
+    elif (best['avoidable_late_min'], best['red_count'], best['yellow_deficit']) < (
+            baseline['avoidable_late_min'], baseline['red_count'], baseline['yellow_deficit']):
+        reason = 'protect_windows'
+    elif (best['street_reentries'], best['zone_reentries']) < (baseline['street_reentries'], baseline['zone_reentries']):
+        reason = 'keep_area_together'
+    else:
+        reason = 'save_time'
     geometry = None
     if source == 'osrm':
         coordinates = [start] + [(visits[vid]['lat'], visits[vid]['lng']) for vid in best['order']] + [end]
@@ -315,14 +383,17 @@ def analyze_driver(solution, driver_id, snapshot=None):
         'solution_id': solution['id'],
         'project_version': solution['project_version'],
         'baseline': baseline,
-        'candidates': evaluated,
-        'objective_candidates': winners,
-        'alternative_candidates': _alternative_candidates(allowed, baseline, winners),
+        'candidates': candidates,
+        'pipeline_version': 1,
+        'decision_reason': reason,
+        'explanation_facts': explanation_facts,
+        'solve_ms': result['solve_ms'],
+        'diagnostics': result['diagnostics'],
         'best_candidate_id': best['candidate_id'],
         'recommendation': 'apply' if auto_apply else 'keep' if not changed else 'review',
         'auto_apply_allowed': auto_apply,
         'findings': findings,
-        'detour_segments': _segments(baseline, visits)[:5],
+        'detour_segments': detour_segments,
         'measurement': {
             'source': source,
             'matrix_mode': matrix.get('mode'),
@@ -334,5 +405,8 @@ def analyze_driver(solution, driver_id, snapshot=None):
             'river_boundary': 'operational heuristic; OSRM geometry required for cross-river claims',
         },
         'rules': {'same_address_groups': hard_groups, 'proximity_groups': soft_groups,
-                  'shift_end': shift_end(driver), 'locked': bool(driver.get('locked'))},
+                  'shift_end': shift_end(driver), 'locked': bool(driver.get('locked')),
+                  'evaluated_orders': result['diagnostics']['candidate_count'],
+                  'topology': 'osm' if topology else 'road_distance_proxy',
+                  'directed_way_matches': len(topology.ways) if topology else 0},
     }

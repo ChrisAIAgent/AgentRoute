@@ -77,3 +77,24 @@ def test_generic_api_writes_raw_export(tmp_path):
 def test_read_json_supports_stdin(monkeypatch):
     monkeypatch.setattr('sys.stdin',io.StringIO('{"name":"x"}'))
     assert read_json('-')=={'name':'x'}
+
+
+def test_client_logs_in_with_environment_credentials(monkeypatch):
+    monkeypatch.setenv('DISPATCH_AUTH_USER','dispatcher')
+    monkeypatch.setenv('DISPATCH_AUTH_PASSWORD','secret')
+    requests=[]
+    def handler(request):
+        requests.append(request)
+        if request.url.path=='/api/session/login':
+            return httpx.Response(200,json={'authenticated':True},headers={'set-cookie':'chrisdispatch_session=token; Path=/'})
+        if 'chrisdispatch_session=token' not in request.headers.get('cookie',''):
+            return httpx.Response(401,json={'code':'E_AUTH_REQUIRED','message':'Authentication required'})
+        return httpx.Response(200,json={'id':1,'name':'Plan'})
+    client=Client('http://example.test')
+    client.http.close()
+    client.http=httpx.Client(base_url='http://example.test',transport=httpx.MockTransport(handler))
+    try:
+        assert client.request('GET','/projects/1')=={'id':1,'name':'Plan'}
+        assert [request.url.path for request in requests]==['/api/projects/1','/api/session/login','/api/projects/1']
+        assert json.loads(requests[1].content)=={'username':'dispatcher','password':'secret'}
+    finally:client.close()

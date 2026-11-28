@@ -1,4 +1,4 @@
-"""In-memory per-project SSE event bus.
+"""In-memory per-channel SSE event bus.
 
 Single uvicorn worker (see Dockerfile CMD), so a process-local bus is sufficient —
 no external broker. Sync write routes publish from the threadpool; the async SSE

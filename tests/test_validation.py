@@ -1,3 +1,5 @@
+import pytest
+
 from conftest import preview,commit
 
 
@@ -24,3 +26,20 @@ def test_patch_visit(client,project):
     assert result.json()['version']==2 and result.json()['item']['geocode_state']=='manual'
     assert client.patch(path,json={'duration_min':None},headers={'If-Match':'2'}).status_code==422
     assert client.get(f"/api/projects/{project['id']}/visits?limit=0").status_code==422
+
+
+@pytest.mark.parametrize('body', [
+    [1],
+    {'ids': [1]},
+    {'visit_ids': [1], 'unexpected': True},
+    {'visit_ids': [0]},
+    {'visit_ids': [-1]},
+    {'visit_ids': ['1']},
+    {'visit_ids': [True]},
+    {'visit_ids': [1.0]},
+])
+def test_bulk_delete_request_is_strict(client, project, body):
+    response = client.post(f"/api/projects/{project['id']}/visits/bulk-delete",
+                           json=body, headers={'If-Match': '0'})
+    assert response.status_code == 422
+    assert response.json()['code'] == 'E_VALIDATION'

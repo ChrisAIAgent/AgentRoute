@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {DndContext,DragOverlay,PointerSensor,KeyboardSensor,useSensor,useSensors,pointerWithin,rectIntersection,MeasuringStrategy} from '@dnd-kit/core';
+import {DndContext,DragOverlay,PointerSensor,KeyboardSensor,useSensor,useSensors,rectIntersection,MeasuringStrategy} from '@dnd-kit/core';
 import type {CollisionDetection,DragEndEvent,DragMoveEvent} from '@dnd-kit/core';
 import {api,ApiError,listAll} from '../api';
 import type {Job,Project,Solution,PlanWarning,RoadRoute,RoadRoutes} from '../types';
@@ -34,7 +34,11 @@ const measuring={droppable:{strategy:MeasuringStrategy.Always,measure:(element:H
   return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height};
 }}};
 const collision:CollisionDetection=args=>{
-  const hits=args.pointerCoordinates?pointerWithin(args):rectIntersection(args);
+  const pointer=args.pointerCoordinates;
+  const hit=pointer?document.elementFromPoint(pointer.x,pointer.y):null;
+  const hits=pointer
+    ?args.droppableContainers.filter(c=>hit&&c.node.current?.contains(hit)).map(c=>({id:c.id}))
+    :rectIntersection(args);
   // The overlap popover floats above the row: a 5px block underneath must not steal its drop.
   const rank=(id:unknown)=>{const data=args.droppableContainers.find(c=>c.id===id)?.data.current as DropTarget|undefined;
     return data?.float?-1:(priority[String(data?.kind)]??9);};
@@ -73,6 +77,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   const [jobId,setJobId]=useState<string|null>(()=>localStorage.getItem(`solve-${project.id}`)),[job,setJob]=useState<Job|null>(null);
   const [renderingSolutionId, setRenderingSolutionId] = useState<number | null>(null);
   const [starting,setStarting]=useState(false),[expanded,setExpanded]=useState(false),[error,setError]=useState('');
+  const [localNotice,setLocalNotice]=useState<{title:string;solutionId:number}|null>(null);
   const [optimizeOpen,setOptimizeOpen]=useState(false);
   const [view,setView]=useState('timeline'),[drawerOpen,setDrawerOpen]=useState(false);
   const [drawing,setDrawing]=useState(false),[showDistance,setShowDistance]=useState(false);
@@ -82,6 +87,16 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   const [activeId,setActiveId]=useState<number|null>(null),[landing,setLanding]=useState<Landing|null>(null),[selected,setSelected]=useState<Set<number>>(()=>new Set(scene.selected));
   const [group,setGroup]=useState<number[]>([]);
   const anchor=useRef<number|null>(null);
+  const pointer=useRef<{x:number;y:number}|null>(null);
+  useEffect(()=>{
+    const track=(e:PointerEvent)=>{if(e.isPrimary)pointer.current={x:e.clientX,y:e.clientY};};
+    window.addEventListener('pointermove',track,true);
+    window.addEventListener('pointerup',track,true);
+    return ()=>{
+      window.removeEventListener('pointermove',track,true);
+      window.removeEventListener('pointerup',track,true);
+    };
+  },[]);
   const [detailId,setDetailId]=useState<number|null>(()=>scene.detailId),[editing,setEditing]=useState(false);
   const hoverStop = useCallback((id: number | null) => {
     const next = activeId == null && !drawing ? id : null;
@@ -124,7 +139,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     if(!locks.has(id)||savingLock)return;
     setSavingLock(true);
     try{
-      const result=await api<{items:{id:number;locked:number}[]}>(`/projects/${project.id}/drivers/lock`,'POST',{driver_ids:[id],locked:!locks.get(id)},project.version);
+      const result=await api<{items:{id:number;locked:number}[]}>(`/projects/${project.id}/drivers/lock`,'POST',{driver_ids:[id],locked:!locks.get(id)},solution?.project_version??project.version);
       setLocks(new Map(result.items.map(d=>[d.id,Boolean(d.locked)])));
       await changed();await plan.reload();
     }catch(error){onError(error);}finally{setSavingLock(false);}
@@ -156,6 +171,11 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   },[mapSelect,solution]);
   const closeStop=()=>setDetailId(null);
   const toggleDriver=useCallback((id:number)=>setHiddenDrivers(previous=>{const next=new Set(previous);if(next.has(id))next.delete(id);else next.add(id);return next;}),[]);
+  const toggleAllDrivers=useCallback(()=>{
+    if(!solution?.drivers.length)return;
+    const ids=solution.drivers.map(d=>d.id);
+    setHiddenDrivers(previous=>ids.every(id=>previous.has(id))?new Set():new Set(ids));
+  },[solution]);
   const toggleStop=useCallback((id:number)=>setHiddenStops(previous=>{const next=new Set(previous);if(next.has(id))next.delete(id);else next.add(id);return next;}),[]);
   const changeHideEmpty=useCallback((value:boolean)=>{setHideEmpty(value);localStorage.setItem('chrisdispatch.hideEmpty',value?'1':'0');},[]);
   // ADR-023: hiding a route or a stop drops it from the selection right away; the plan itself is untouched.
@@ -246,11 +266,23 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     mapSelect([],'replace');
   };window.addEventListener('keydown',clear);return()=>window.removeEventListener('keydown',clear);},[mapSelect,detailId,editing,localTargets,drawerOpen,swapFor]);
   async function deleteSelected(ids:number[]){
+    if(!ids.length)return;
     try{
-      let version=(await api<Project>(`/projects/${project.id}`)).version;
-      for(const id of ids){const result=await api<{version:number}>(`/visits/${id}`,'DELETE',undefined,version);version=result.version;}
-      mapSelect([],'replace');await changedRef.current();await plan.reload();
-    }catch(error){onError(error);}
+      const {result,next}=await plan.runExclusive(async()=>{
+        const result=await api<{deleted:number;solution_id:number|null;version:number}>(`/projects/${project.id}/visits/bulk-delete`,'POST',{visit_ids:ids},solution?.project_version??project.version);
+        const next=await plan.reload();
+        if(next)plan.acceptLocal(next);
+        return {result,next};
+      });
+      mapSelect([],'replace');
+      setLocalNotice(next?{title:`已删除 ${result.deleted} 个停点`,solutionId:next.id}:null);
+      await changedRef.current().catch(onError);
+    }catch(error){
+      if(error instanceof ApiError&&error.status===409){
+        setError('方案已被其他窗口修改');await plan.reload().catch(onError);
+      }else setError(error instanceof Error?error.message:String(error));
+      onError(error);
+    }
   }
   const sensors=useSensors(useSensor(PointerSensor,{activationConstraint:{distance:5}}),useSensor(KeyboardSensor));
   const key=`solve-${project.id}`;
@@ -276,7 +308,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
           // Let the browser paint the status before committing the incoming plan.
           await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
           if (!active) return;
-          plan.accept(result);
+          plan.acceptLocal(result);
           clearJob();
           await changedRef.current();
         } else if (value.state === 'failed' || value.state === 'cancelled') {
@@ -370,9 +402,14 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     if(!solution||!e.over)return null;
     const vid=Number(e.active.data.current?.visitId),target=e.over.data.current as DropTarget;
     const origin=e.activatorEvent as PointerEvent;
-    const rect=e.over.rect;
-    const x=typeof origin.clientX==='number'?origin.clientX+e.delta.x:(e.active.rect.current.translated?.left??0)+(e.active.rect.current.translated?.width??0)/2;
-    const y=typeof origin.clientY==='number'?origin.clientY+e.delta.y:(e.active.rect.current.translated?.top??0)+(e.active.rect.current.translated?.height??0)/2;
+    const point=typeof origin.clientX==='number'?pointer.current:null;
+    const hit=point?document.elementFromPoint(point.x,point.y):null;
+    const liveTarget=hit?.closest('[data-drop-id="'+CSS.escape(String(e.over.id))+'"]');
+    // A pending scroll can leave dnd-kit's last collision one row behind the pointer.
+    if(point&&!liveTarget)return null;
+    const rect=liveTarget?.getBoundingClientRect()??e.over.rect;
+    const x=point?.x??(e.active.rect.current.translated?.left??0)+(e.active.rect.current.translated?.width??0)/2;
+    const y=point?.y??(e.active.rect.current.translated?.top??0)+(e.active.rect.current.translated?.height??0)/2;
     const span=Math.max(1,(target.endMin??solution.timeline.end_min)-(target.startMin??solution.timeline.start_min));
     const minute=(target.startMin??solution.timeline.start_min)+(x-rect.left)*span/Math.max(1,rect.width);
     // The pointer's half of the target picks the edge; an explicit popover edge overrides it inside resolveLanding.
@@ -427,10 +464,11 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   const total = saved + (solution?.unserved.length??0);
   const agentPhases = {preparing:'准备分单',assigning:'分配停点',optimizing:'调整单车路线',completed:'已完成，可接手',paused:'已暂停'};
   const running = agent && ['preparing','assigning','optimizing'].includes(agent.phase);
-  const activityTitle = agent
+  const localTitle = localNotice && localNotice.solutionId===solution?.id ? localNotice.title : null;
+  const activityTitle = localTitle || (agent
     ? [`Agent ${agentPhases[agent.phase]}`,agent.driver,agent.batches ? `第 ${agent.batch}/${agent.batches} 批` : ''].filter(Boolean).join(' · ')
-    : '外部方案已同步';
-  const activity = (agent || update) && <div className={`agent-activity${running?' is-running':''}`} title={[activityTitle,agent?.note].filter(Boolean).join(' · ')} role="status" aria-live="polite">
+    : '外部方案已同步');
+  const activity = (agent || update || localTitle) && <div className={`agent-activity${running?' is-running':''}`} title={[activityTitle,agent?.note].filter(Boolean).join(' · ')} role="status" aria-live="polite">
     <div key={`${solution?.id}:${activityTitle}`} className="agent-activity-message">
       <span className="agent-activity-dot" aria-hidden="true"/>
       <span>{activityTitle}</span>
@@ -438,6 +476,9 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     <small>{saved}/{total} 站 · v{solution?.version_no??'—'}{update?.after.id===solution?.id && changedStops.length>0 ? ` · 已更新 ${changedStops.length} 站` : ''}</small>
     <progress value={saved} max={Math.max(total,1)} aria-label="已分配停点"/>
   </div>;
+  useEffect(()=>{
+    if(localNotice && solution?.id!==localNotice.solutionId)setLocalNotice(null);
+  },[localNotice,solution?.id]);
   const history = <PlanHistory activity={activity} canUndo={solution?.can_undo} canRedo={solution?.can_redo}
     canRevert={solution?.can_revert} busy={busy} act={navigateHistory}/>;
   return <DndContext sensors={sensors} collisionDetection={collision} measuring={measuring} autoScroll={{threshold:{x:0.05,y:0.06}}}
@@ -464,9 +505,9 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
       {(view!=='timeline'||manage)&&history}
       {(view==='timeline'||manage)&&<MapSplit projectId={project.id} lasso={drawing} expanded={expanded} history={manage?undefined:history}
         details={!manage&&detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onDelete={()=>{if(confirm('从项目删除停点 '+detailVisit.name+'？'))void deleteSelected([detailVisit.id]);}} onClose={closeStop} onEdit={()=>setEditing(true)} hidden={hiddenStops.has(detailVisit.id)} onToggleHidden={()=>toggleStop(detailVisit.id)} distanceKm={detailOwner?.step.distance_km} distanceUnit={settings.distance_unit} onLocate={()=>locateStop(detailVisit.id)} onLocateRoute={()=>detailOwner&&locateRoute(detailOwner.driver.id)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}
-        map={<MapPanel onHover={hoverStop} ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openMapStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver} road={activeId==null&&roadDriver!=null?{driverId:roadDriver,data:roadData&&roadData.solution_id===solution.id&&roadData.driver_id===roadDriver?roadData:null,loading:roadLoading,error:roadError}:null} onRoadClose={()=>setRoadDriver(null)} overlayDrivers={activeId==null&&showRoads?roadOverlay:null} showRoads={showRoads} onShowRoadsChange={setShowRoads} onTacApplied={()=>void plan.reload()}/>}>
+        map={<MapPanel onHover={hoverStop} ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openMapStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver} road={activeId==null&&roadDriver!=null?{driverId:roadDriver,data:roadData&&roadData.solution_id===solution.id&&roadData.driver_id===roadDriver?roadData:null,loading:roadLoading,error:roadError}:null} onRoadClose={()=>setRoadDriver(null)} overlayDrivers={activeId==null&&showRoads?roadOverlay:null} showRoads={showRoads} onShowRoadsChange={setShowRoads} onTacApplied={()=>{void plan.reload().then(next=>{if(next)plan.acceptLocal(next);return changedRef.current();}).catch(onError);}}/>}>
         <UnservedRail ref={railRef} solution={solution} selected={selected} busy={busy} onSelect={openStop} onOpen={()=>setDrawerOpen(!drawerOpen)} drawerOpen={drawerOpen} group={group}/>
-        <Gantt onHover={hoverStop} ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={(id,shift,toggle)=>{openStop(id,shift,toggle);if(!shift&&!toggle)requestAnimationFrame(()=>mapRef.current?.locateStop(id));}} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} locks={locks} onToggleLock={toggleLock} savingLock={savingLock} onToggleDriver={toggleDriver} suspended={!!manage} insertion={previewKey?(preview?.key===previewKey?preview.location:null):landing?.mode==='optimize'?null:landing} group={group} onRouteAction={routeAction}/>
+        <Gantt onHover={hoverStop} ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={(id,shift,toggle)=>{openStop(id,shift,toggle);if(!shift&&!toggle)requestAnimationFrame(()=>mapRef.current?.locateStop(id));}} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} locks={locks} onToggleLock={toggleLock} savingLock={savingLock} onToggleDriver={toggleDriver} onToggleAllDrivers={toggleAllDrivers} suspended={!!manage} insertion={previewKey?(preview?.key===previewKey?preview.location:null):landing?.mode==='optimize'?null:landing} group={group} onRouteAction={routeAction}/>
         {drawerOpen&&<UnservedDrawer ref={drawerRef} solution={solution} selected={selected} busy={busy} detail={item=>reasonDetail(item.detail,solution)} onSelect={openStop} onClose={()=>setDrawerOpen(false)} onForceAll={()=>void plan.write('force-schedule-all')} group={group}/>}
         {managePanel}
       </MapSplit>}
@@ -495,6 +536,6 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     </div></div>}
     {editing&&detailVisit&&solution&&<StopEditDialog key={detailVisit.id} visit={detailVisit} project={{...project,version:solution.project_version}} changed={async()=>{await changed();await plan.reload();}} onError={onError} onClose={()=>setEditing(false)} onOptimize={setJobId}/>}
     {optimizeOpen&&<OptimizeDialog projectId={project.id} onSubmit={options=>void start(options)} onClose={()=>setOptimizeOpen(false)} onError={onError}/>}
-    <DragOverlay dropAnimation={null}>{activeId!=null&&<div className="drag-overlay">{group.length>1?<strong>{group.length} 个停点成组</strong>:null}{activeName??activeId}{landing&&<small>{previewKey?(preview?.key===previewKey?preview.label:'正在计算最佳位置…'):landingLabel(solution!,landing)}</small>}</div>}</DragOverlay>
+    <DragOverlay dropAnimation={null} style={{pointerEvents:'none'}}>{activeId!=null&&<div className="drag-overlay">{group.length>1?<strong>{group.length} 个停点成组</strong>:null}{activeName??activeId}{landing&&<small>{previewKey?(preview?.key===previewKey?preview.label:'正在计算最佳位置…'):landingLabel(solution!,landing)}</small>}</div>}</DragOverlay>
   </DndContext>;
 }

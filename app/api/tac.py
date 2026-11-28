@@ -69,11 +69,12 @@ def takeover(pid: int, run_id: str, request: Request):
 async def events(pid: int, run_id: str, request: Request, after: int = Query(0, ge=0)):
     identity = user_key(request)
     store = request.app.state.tac
-    queue = request.app.state.events.subscribe(pid)
+    channel = f'tac:{pid}'
+    queue = request.app.state.events.subscribe(channel)
     try:
         initial = store.events(pid, run_id, identity, after)
     except Exception:
-        request.app.state.events.unsubscribe(pid, queue)
+        request.app.state.events.unsubscribe(channel, queue)
         raise
     seen = {event['seq'] for event in initial}
 
@@ -99,7 +100,7 @@ async def events(pid: int, run_id: str, request: Request, after: int = Query(0, 
                     seen.add(event['seq'])
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         finally:
-            request.app.state.events.unsubscribe(pid, queue)
+            request.app.state.events.unsubscribe(channel, queue)
 
     return StreamingResponse(stream(), media_type='text/event-stream',
                              headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})

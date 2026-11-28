@@ -3,9 +3,9 @@ from sqlalchemy import select, func, or_
 
 from app.db import get_db
 from app.models import Visit
-from app.schemas import VisitPatch
+from app.schemas import VisitPatch, VisitsBulkDelete
 from app.services.projects import get_project, serialize
-from app.services.visits import patch_visit, delete_visit
+from app.services.visits import patch_visit, delete_visit, delete_visits
 from app.api.events import publish_project
 
 router = APIRouter(prefix="/api")
@@ -31,4 +31,10 @@ def patch(vid: int, data: VisitPatch, request:Request, if_match: str | None = He
 def delete(vid: int, request:Request, if_match: str | None = Header(None), db=Depends(get_db)):
     result=delete_visit(db, vid, if_match)
     publish_project(request,result['project_id'])
+    return result
+
+@router.post('/projects/{pid}/visits/bulk-delete')
+def bulk_delete(pid: int, data: VisitsBulkDelete, request: Request, if_match: str | None = Header(None), db=Depends(get_db)):
+    result = delete_visits(db, pid, data.visit_ids, if_match)
+    publish_project(request, pid)
     return result
