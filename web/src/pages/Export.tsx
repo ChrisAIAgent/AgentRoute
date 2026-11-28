@@ -99,6 +99,7 @@ export default function Export({project,onError}:{project:Project;onError:(e:unk
     </div>
     {feedback[0] && <aside className="export-feedback" aria-label="路线调整原因">
       <p>{feedback[0].driver_name} 的切入点或片区顺序有调整。主要原因是什么？</p>
+      <p>选填，仅用于改进 TAC 调度助手。留空即跳过，测试车请留空。</p>
       <div className="actions">{(Object.keys(reasons) as (keyof typeof reasons)[]).map(reason=><button
         type="button" key={reason} onClick={()=>confirm(feedback[0].driver_id,reason)}>{reasons[reason]}</button>)}</div>
     </aside>}
@@ -106,7 +107,7 @@ export default function Export({project,onError}:{project:Project;onError:(e:unk
       <summary>本项目影子采纳统计</summary>
       <p>原样 {observation.counts.EXACT}（{percent(observation.shares.EXACT)}） · 骨架 {observation.counts.SKELETON}（{percent(observation.shares.SKELETON)}） · 重构 {observation.counts.REBUILT}（{percent(observation.shares.REBUILT)}）</p>
       <p>有效比较 {observation.comparable_routes} / {observation.observed_routes} 车次 · {observation.batch_count} 个导出版次</p>
-      <p>重构归因 · 临时异常 {observation.rebuilt_reasons.temporary_exception ?? 0} · 时间窗 {observation.rebuilt_reasons.window ?? 0} · 固定走廊 {observation.rebuilt_reasons.corridor ?? 0} · 待填写 {observation.rebuilt_reasons.unanswered ?? 0}</p>
+      <p>重构归因 · 临时异常 {observation.rebuilt_reasons.temporary_exception ?? 0} · 时间窗 {observation.rebuilt_reasons.window ?? 0} · 固定走廊 {observation.rebuilt_reasons.corridor ?? 0} · 未填写 {observation.rebuilt_reasons.unanswered ?? 0}</p>
     </details>}
     {table?<><p>{table.filename} · {table.total} 行 · 前 5 行预览</p>
       <details><summary>冻结列配置（{table.columns.length} 列）</summary><ol>{table.columns.map(column=><li key={column}>{column}</li>)}</ol></details>
