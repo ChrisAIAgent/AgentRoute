@@ -625,5 +625,3 @@ button:focus-visible {outline:2px solid #168080;outline-offset:2px}
 }
 .map-panel .basemap-toggle select { font: inherit; padding: 1px 4px; }
 .map-panel .basemap-toggle [role="status"] { background: white; }
-.export-feedback { margin: 12px 0; padding: 10px 14px; border: 1px solid var(--border, #d2dce0); border-radius: 6px; }
-.export-feedback p { margin: 0 0 8px; }

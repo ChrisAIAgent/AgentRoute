@@ -4,6 +4,8 @@ import re
 from copy import deepcopy
 from pathlib import Path
 import pytest
+from sqlalchemy import func, select
+from app.models import TacExportObservation, TacRouteSnapshot
 from app.services import exporter
 from test_solution_moves import seed
 from regression_exports import from_baseline,compare
@@ -76,3 +78,17 @@ def test_export_blocks_broken_structure(client,project):
     with pytest.raises(Exception) as error:
         exporter.rows_for(project,plan)
     assert error.value.code == 'E_EXPORT_BLOCKED'
+
+
+def test_solution_export_does_not_create_agent_observations(client, project):
+    seed(client, project, 2)
+    url = f"/api/projects/{project['id']}/export"
+    preview = client.get(f"{url}/preview").json()
+    response = client.get(f"{url}/solution")
+    assert response.is_success
+    assert response.headers["X-Dispatch-Export-Version"] == str(preview["project_version"])
+    assert all(len(row) == 31 for row in csv.reader(io.StringIO(response.text)))
+    assert client.get(f"{url}/feedback/{preview['project_version']}").status_code == 404
+    with client.app.state.sessions() as db:
+        assert db.scalar(select(func.count()).select_from(TacExportObservation)) == 0
+        assert db.scalar(select(func.count()).select_from(TacRouteSnapshot)) == 0

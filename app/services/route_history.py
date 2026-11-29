@@ -3,7 +3,7 @@ import json
 
 from sqlalchemy import select
 
-from app.models import Solution, Step, TacRouteSnapshot
+from app.models import Solution, Step
 
 
 def input_key(snapshot, driver_id, departure, order):
@@ -24,12 +24,6 @@ def saved_candidates(db, solution, snapshot, driver):
     origin = [s["visit_id"] for s in steps if s["visit_id"] is not None]
     expected = input_key(snapshot, driver["id"], steps[0]["arrival_min"], origin)
     archives = []
-    day = snapshot["project"].get("plan_date")
-    initial = db.get(TacRouteSnapshot, (solution["project_id"], day, driver["id"])) if day else None
-    if initial:
-        frozen_initial = json.loads(initial.initial_json)
-        if frozen_initial["signature"] == expected:
-            archives.append(("first_tac_snapshot", frozen_initial["order"]))
     rows = db.execute(select(Solution.id, Solution.version_no, Solution.options)
                      .where(Solution.project_id == solution["project_id"], Solution.id != solution["id"])
                      .order_by(Solution.version_no.desc(), Solution.id.desc()).limit(20)).all()

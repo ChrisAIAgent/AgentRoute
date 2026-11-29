@@ -14,7 +14,6 @@ from app.services.idempotency import persist_response
 from app.services.model_provider import configuration, decide
 from app.services.route_analysis import analyze_driver
 from app.services.route_history import saved_candidates
-from app.services.route_snapshots import freeze_initial
 from app.services.solutions import read_solution
 from app.services.tac_choices import preferred_choice, record_choice, route_context, usable_road
 
@@ -170,7 +169,6 @@ class TacStore:
                 if result.rowcount != 1:
                     return
                 db.refresh(run)
-                freeze_initial(db, db.get(Project, run.project_id), driver, snapshot, analysis)
                 db.add(TacMessage(conversation_id=run.conversation_id, role='assistant', content=decision['reply'],
                                   metadata_json=json.dumps({'run_id': run.id, 'candidate_id': decision.get('candidate_id')})))
                 self._event(db, run, 'completed', {'message': '分析完成，可接手'})
