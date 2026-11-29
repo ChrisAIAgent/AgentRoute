@@ -34,11 +34,12 @@ function useLocate(axis:'x'|'y'){
 }
 
 interface RailProps {
+  occupiedVisits?:Map<number,string>;
   solution:Solution;selected:Set<number>;busy:boolean;onSelect:(id:number,shift?:boolean)=>void;onOpen:()=>void;drawerOpen:boolean;group?:number[];
 }
 
 /** M6-06: 25px vertical rail left of the gantt. It stays the unassigned drop zone, so dragging back still works. */
-export const UnservedRail=forwardRef<UnservedHandle,RailProps>(function UnservedRail({solution,selected,busy,onSelect,onOpen,drawerOpen,group=[]},ref){
+export const UnservedRail=forwardRef<UnservedHandle,RailProps>(function UnservedRail({solution,selected,busy,onSelect,onOpen,drawerOpen,group=[],occupiedVisits},ref){
   const items=solution.unserved;
   const shown=useMemo(()=>[...items].sort((a,b)=>a.visit_id-b.visit_id),[items]);
   const {box,locate}=useLocate('x');
@@ -46,19 +47,20 @@ export const UnservedRail=forwardRef<UnservedHandle,RailProps>(function Unserved
   return <DropZone id="unassigned" target={{kind:'unassigned'}} className={`unserved-rail${items.length?'':' rail-empty'}`}>
     <button className="rail-count" onClick={onOpen} aria-expanded={drawerOpen} aria-label={`未分配 ${items.length} 个停点，展开查看原因`} title={`未分配 ${items.length} 个停点 · 点击展开原因抽屉`}>未分配 {items.length}</button>
     <div className="rail-chips" ref={box}>
-      {shown.map((u,index)=><DragVisit key={u.visit_id} id={`unassigned-${u.visit_id}`} visitId={u.visit_id} onSelect={onSelect} disabled={busy} selected={selected.has(u.visit_id)} className="rail-chip" inGroup={group.includes(u.visit_id)} attributes={{'data-visit-id':u.visit_id}} title={`${u.visit?.name??u.visit_id} · ${reasonLabel(u.reason)} · 拖到司机行即可分配`}>{index+1}</DragVisit>)}
+      {shown.map((u,index)=><DragVisit key={u.visit_id} id={`unassigned-${u.visit_id}`} visitId={u.visit_id} onSelect={onSelect} disabled={busy||occupiedVisits?.has(u.visit_id)} selected={selected.has(u.visit_id)} className="rail-chip" inGroup={group.includes(u.visit_id)} attributes={{'data-visit-id':u.visit_id}} title={occupiedVisits?.has(u.visit_id)?occupiedVisits.get(u.visit_id)+' 正在操作':`${u.visit?.name??u.visit_id} · ${reasonLabel(u.reason)} · 拖到司机行即可分配`}>{index+1}</DragVisit>)}
     </div>
     {!items.length&&<span className="rail-done" title="全部停点已排入路线">✓</span>}
   </DropZone>;
 });
 
 interface DrawerProps {
+  occupiedVisits?:Map<number,string>;
   solution:Solution;selected:Set<number>;busy:boolean;detail:(item:Solution['unserved'][number])=>string;
   onSelect:(id:number,shift?:boolean)=>void;onClose:()=>void;onForceAll:()=>void;group?:number[];
 }
 
 /** Full unassigned list grouped by reason; every row keeps its own select / details / drag path. */
-export const UnservedDrawer=forwardRef<UnservedHandle,DrawerProps>(function UnservedDrawer({solution,selected,busy,detail,onSelect,onClose,onForceAll,group=[]},ref){
+export const UnservedDrawer=forwardRef<UnservedHandle,DrawerProps>(function UnservedDrawer({solution,selected,busy,detail,onSelect,onClose,onForceAll,group=[],occupiedVisits},ref){
   const {box,locate}=useLocate('y');
   useImperativeHandle(ref,()=>({locate}),[locate]);
   useEffect(()=>{
@@ -81,7 +83,7 @@ export const UnservedDrawer=forwardRef<UnservedHandle,DrawerProps>(function Unse
       {!groups.length&&<p className="drawer-empty">全部停点已排入路线。把甘特块拖回未分配栏即可移出。</p>}
       {groups.map(([reason,items])=><section key={reason}>
         <h3>{reasonLabel(reason)} · {items.length}</h3>
-        {items.map(u=><DragVisit key={u.visit_id} id={`drawer-${u.visit_id}`} visitId={u.visit_id} onSelect={onSelect} disabled={busy} selected={selected.has(u.visit_id)} className="drawer-item" inGroup={group.includes(u.visit_id)} attributes={{'data-visit-id':u.visit_id}} title={`${u.visit?.name??u.visit_id} · ${reasonLabel(u.reason)}`}>
+        {items.map(u=><DragVisit key={u.visit_id} id={`drawer-${u.visit_id}`} visitId={u.visit_id} onSelect={onSelect} disabled={busy||occupiedVisits?.has(u.visit_id)} selected={selected.has(u.visit_id)} className="drawer-item" inGroup={group.includes(u.visit_id)} attributes={{'data-visit-id':u.visit_id}} title={occupiedVisits?.has(u.visit_id)?occupiedVisits.get(u.visit_id)+' 正在操作':`${u.visit?.name??u.visit_id} · ${reasonLabel(u.reason)}`}>
           <strong>{u.visit?.name??u.visit_id}</strong>
           <small>{detail(u)}</small>
         </DragVisit>)}

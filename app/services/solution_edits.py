@@ -1,6 +1,6 @@
 """Only owner of solution writes and version transactions."""
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from sqlalchemy import select, delete, func
 from app.config import retired_placeholder_name
 from app.engine_versions import local_engine_identity
@@ -22,6 +22,13 @@ def transaction(db):
         # Acquire the SQLite writer before reads, so stale snapshots become 409s.
         db.connection().exec_driver_sql('BEGIN IMMEDIATE')
         yield
+
+
+@contextmanager
+def lease_transaction(db):
+    # Release the route lease only after the SQL transaction commits or rolls back.
+    with ExitStack() as leases, transaction(db):
+        yield leases
 
 
 def require_solution(db, sid):
@@ -129,11 +136,14 @@ def require_current_locations(plan, driver_ids=None):
         raise AppError(409, 'E_INPUT_CHANGED', '该方案的司机起终点已过期，请核对司机坐标后重新求解')
 
 
-def best_gap(db, sid, group, did, header):
-    row = require_solution(db, sid)
-    claim_active(db, row, header, check_only=True)
+def best_gap(db, sid, group, did, header, *, command=None):
+    if command:
+        _, row, current, _ = command.active(db, sid, header, [did], group)
+    else:
+        row = require_solution(db, sid)
+        claim_active(db, row, header, check_only=True)
+        current = complete(db,row)
     stored = json.loads(row.options)
-    current = complete(db, row)
     routes = {d['id']: [s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in current['drivers']}
     moving = set(group)
     known = {v['id'] for v in stored['_snapshot']['visits']}
@@ -152,18 +162,26 @@ def best_gap(db, sid, group, did, header):
     return {'gap': min(range(len(base) + 1), key=rank)}
 
 
-def move(db, sid, moves, header, *, optimize=False, on_saved=None):
+def move(db, sid, moves, header, *, optimize=False, on_saved=None, command=None):
     # Pre-warm matrix cache outside write lock to avoid OSRM HTTP inside transaction
-    if optimize:
+    matrix = None
+    if optimize or command:
         _pre = require_solution(db, sid)
-        claim_active(db, _pre, header, check_only=True)
+        if not command:
+            claim_active(db, _pre, header, check_only=True)
         _snap = json.loads(_pre.options).get('_snapshot')
         if _snap:
-            build_matrix(_snap)
-    with transaction(db):
-        row = require_solution(db, sid)
-        project = claim_active(db, row, header)
-        current = complete(db, row)
+            matrix = build_matrix(_snap)
+    with lease_transaction(db) as leases:
+        if command:
+            project, row, current, keys = command.active(db, sid, header,
+                [m['driver_id'] for m in moves if m['driver_id'] is not None], [m['visit_id'] for m in moves])
+            leases.enter_context(command.store.reserve(project.id, command.actor, keys))
+            project = claim_active(db, row, str(project.version))
+        else:
+            row = require_solution(db, sid)
+            project = claim_active(db, row, header)
+            current = complete(db, row)
         stored = json.loads(row.options)
         snapshot = stored['_snapshot']
         orders = {d['id']:[s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in current['drivers']}
@@ -200,15 +218,18 @@ def move(db, sid, moves, header, *, optimize=False, on_saved=None):
         recipients = {did for did, order in orders.items() if moved_ids.intersection(order)}
         require_current_locations(current, touched | (recipients if optimize else set()))
         if optimize and recipients:
-            engine = LocalRoutes(snapshot, departures, stored)
+            engine = LocalRoutes(snapshot, departures, stored, matrix=matrix)
             for did in sorted(recipients):
                 orders[did] = engine.sort(did, orders[did])
             touched.update(recipients)
-        retained = {d['id']: d for d in current['drivers'] if d['id'] not in touched} if optimize else None
-        plan = recompute(snapshot, orders, departures, list(remaining.values()), current['metrics']['solver_version'], retained=retained)
+        retained = {d['id']: d for d in current['drivers'] if d['id'] not in touched} if optimize or command else None
+        plan = recompute(snapshot, orders, departures, list(remaining.values()), current['metrics']['solver_version'],
+                         retained=retained, matrix=matrix)
         if optimize and recipients:
             plan['metrics']['local_engine'] = {**local_engine_identity(engine.version), 'driver_ids': sorted(recipients)}
         saved = complete(db, append_version(db, row, snapshot, stored, plan))
+        if command:
+            command.record(db, project, current, saved)
         if on_saved:
             on_saved(saved)
         return saved
@@ -234,17 +255,22 @@ def route_state(current):
     return orders, departures, pending
 
 
-def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None):
+def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None, command=None):
     # Pre-warm matrix cache outside write lock to avoid OSRM HTTP inside transaction
     _pre = require_solution(db, sid)
-    claim_active(db, _pre, header, check_only=True)
+    if not command:
+        claim_active(db, _pre, header, check_only=True)
     _snap = json.loads(_pre.options).get('_snapshot')
-    if _snap:
-        build_matrix(_snap)
-    with transaction(db):
-        active = require_solution(db, sid)
-        claim_active(db, active, header, check_only=True)
-        current = complete(db, active)
+    matrix = build_matrix(_snap) if _snap else None
+    with lease_transaction(db) as leases:
+        if command:
+            project, active, current, keys = command.active(db, sid, header, driver_ids, visit_ids or ())
+            leases.enter_context(command.store.reserve(project.id, command.actor, keys))
+            header = str(project.version)
+        else:
+            active = require_solution(db, sid)
+            claim_active(db, active, header, check_only=True)
+            current = complete(db, active)
         stored = json.loads(active.options)
         snapshot = stored['_snapshot']
         targets = sorted(set(driver_ids))
@@ -265,17 +291,21 @@ def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None):
             sources = {did for did, order in orders.items() if selected.intersection(order)}
             if sources - set(targets):
                 raise AppError(422, 'E_VALIDATION', '请将选中停点的原司机一并纳入优化范围', {'driver_ids': sorted(sources - set(targets))})
-        claim_version(db, active.project_id, header)
-        engine = LocalRoutes(snapshot, departures, stored)
+        project = claim_active(db, active, header)
+        engine = LocalRoutes(snapshot, departures, stored, matrix=matrix)
         bounds = engine.assign(orders, targets, selected, pending) if visit_ids is not None else {}
         for did in targets:
             orders[did] = engine.sort(did, orders[did], bounds.get(did))
         retained = {d['id']: d for d in current['drivers'] if d['id'] not in targets}
         if visit_ids is None:
             retained.update({d['id']: d for d in current['drivers'] if not orders[d['id']]})
-        plan = recompute(snapshot, orders, departures, list(pending.values()), current['metrics']['solver_version'], retained=retained)
+        plan = recompute(snapshot, orders, departures, list(pending.values()), current['metrics']['solver_version'],
+                         retained=retained, matrix=matrix)
         plan['metrics']['local_engine'] = {**local_engine_identity(engine.version), 'driver_ids': targets}
-        return complete(db, append_version(db, active, snapshot, stored, plan))
+        after = complete(db, append_version(db, active, snapshot, stored, plan))
+        if command:
+            command.record(db, project, current, after)
+        return after
 
 
 def refresh_import(db, project, *, is_visits):
@@ -360,7 +390,7 @@ def activate(db, sid, header):
         return dict(solution_id=sid, version=project.version, project_id=row.project_id)
 
 
-def swap(db, sid, driver_a, driver_b, header):
+def swap(db, sid, driver_a, driver_b, header, *, command=None):
     current = complete(db, require_solution(db, sid))
     orders = {d['id']:[s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in current['drivers']}
     if driver_a == driver_b or driver_a not in orders or driver_b not in orders:
@@ -371,7 +401,7 @@ def swap(db, sid, driver_a, driver_b, header):
     db.rollback()
     if not moves:
         raise AppError(422, 'E_VALIDATION', '两条路线均为空，无需交换')
-    return move(db, sid, moves, header)
+    return move(db, sid, moves, header, command=command)
 
 
 def force_schedule(db, sid, header):

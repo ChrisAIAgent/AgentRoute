@@ -6,6 +6,22 @@ from sqlalchemy.orm import declarative_base
 Base = declarative_base()
 
 
+class PlanEdit(Base):
+    __tablename__ = 'plan_edit'
+    __table_args__ = (UniqueConstraint('project_id', 'version'),)
+
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey('project.id', ondelete='CASCADE'), nullable=False)
+    version = Column(Integer, nullable=False)
+    account = Column(Text, nullable=False)
+    before_solution = Column(Integer, nullable=False)
+    after_solution = Column(Integer, nullable=False)
+    resources = Column(Text, nullable=False)
+    delta = Column(Text)
+    state = Column(Text)
+    transition_version = Column(Integer)
+
+
 class EngineReview(Base):
     __tablename__ = "engine_review"
 

@@ -63,6 +63,14 @@ progress { accent-color: var(--c-primary); }
 .timeline-toolbar>div { display:flex; align-items:center; gap:var(--sp-2); min-width:0; }
 .timeline-toolbar .toolbar-left { flex-wrap:wrap; }
 .timeline-toolbar .toolbar-right { margin-left:auto; }
+.plan-presence { position:relative; display:inline-flex; align-items:center; gap:6px; padding:4px 8px; white-space:nowrap; color:var(--c-text); }
+.plan-presence-dot { width:7px; height:7px; border-radius:50%; background:#258653; }
+.plan-presence-list { display:none; position:absolute; z-index:1100; top:100%; right:0; min-width:125px; margin:0; padding:6px 10px; list-style:none; background:var(--c-bg-surface); border:1px solid var(--c-border); border-radius:5px; box-shadow:0 3px 10px #16273120; }
+.plan-presence:hover .plan-presence-list,.plan-presence:focus-within .plan-presence-list { display:block; }
+.plan-presence-list li { padding:2px 0; max-width:230px; overflow:hidden; text-overflow:ellipsis; }
+.plan-driver-occupied { display:flex; flex:0 1 auto; align-items:center; gap:3px; max-width:5.5em; min-width:1.5em; overflow:hidden; padding:1px 2px; color:#89500d; background:#fff3db; white-space:nowrap; font-size:.75em; }
+.plan-driver-occupied svg { flex-shrink:0; }
+.gantt-row[data-occupied-by] .gantt-track { box-shadow:inset 0 1px #d5bb89,inset 0 -1px #d5bb89; }
 .timeline-toolbar button { padding:4px 10px; }
 .plan-history { flex:none; display:flex; align-items:center; justify-content:center; gap:6px; padding:3px 8px; background:var(--c-bg-subtle); border-bottom:1px solid var(--c-border); }
 .plan-history button { min-height:24px; padding:1px 9px; font-size:var(--fs-label); white-space:nowrap; }

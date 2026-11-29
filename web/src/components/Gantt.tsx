@@ -88,13 +88,14 @@ function RouteMenu({state,busy,onAction,onClose}:{state:MenuState;busy:boolean;o
 interface Props {
   onHover:(id:number|null)=>void;
   projectId:number;solution:Solution;expanded:boolean;selected:Set<number>;onSelect:(id:number,shift?:boolean,toggle?:boolean)=>void;busy:boolean;distanceUnit?:string;
+  occupiedDrivers?:Map<number,string>;
   locks:Map<number,boolean>;onToggleLock:(id:number)=>void;savingLock:boolean;
   showDistance?:boolean;hideEmpty?:boolean;hiddenDrivers?:Set<number>;onToggleDriver?:(id:number)=>void;suspended?:boolean;
   onToggleAllDrivers:()=>void;
   insertion?:Landing|null;group?:number[];onRouteAction?:(driverId:number,action:RouteAction)=>void;
 }
 
-export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,onToggleAllDrivers,locks,onToggleLock,savingLock,suspended=false,insertion=null,group=[],onRouteAction,onHover}:Props,ref) {
+export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solution,expanded,selected,onSelect,busy,distanceUnit='km',showDistance=false,hideEmpty=false,hiddenDrivers,onToggleDriver,onToggleAllDrivers,occupiedDrivers,locks,onToggleLock,savingLock,suspended=false,insertion=null,group=[],onRouteAction,onHover}:Props,ref) {
   const [zoom,setZoom]=useState(1);
   const [fullShift,setFullShift]=useState(false);
   const [focusedVisit,setFocusedVisit]=useState<number|null>(null);
@@ -238,18 +239,20 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
       const capacityTitle=`已分配货量 ${d.total_load} · 容量 ${d.capacity || '不限'}${d.capacity ? `（${loadPercent.toFixed(1)}%）` : ''}${over?' · OVER_CAPACITY':''}`;
       const timeTitle=`班次占用 ${timePercent.toFixed(1)}% · ${hhmm(d.shift_start)}–${hhmm(d.shift_end)}${overtime?' · OVERTIME':''}`;
       const landing=insertion?.driverId===d.id?insertion:null;
+      const occupant=occupiedDrivers?.get(d.id)??occupiedDrivers?.get(-1);
       const edgeBefore=landing&&landing.gap>0?landing.base[landing.gap-1]:undefined;
       const edgeAfter=landing&&landing.gap<landing.base.length?landing.base[landing.gap]:undefined;
-      return <div key={d.id} className={`gantt-row ${colorClass}${hidden?' row-hidden':''}`} data-driver-id={d.id} data-empty={empty?'1':'0'}>
+      return <div key={d.id} className={`gantt-row ${colorClass}${hidden?' row-hidden':''}`} data-driver-id={d.id} data-occupied-by={occupant} data-empty={empty?'1':'0'}>
         <div className={`gantt-driver ${over?'over-capacity':''}${landing?' drop-target':''}`} title={`${d.name} · ${d.number_of_stops} 停 · ${capacityTitle} · ${timeTitle}`}>
           <span className="driver-dot" aria-hidden="true"/>
-          {group.length && !locks.get(d.id) ? <div className="driver-drop-actions">
+          {group.length && !locks.get(d.id) && !occupant ? <div className="driver-drop-actions">
             <DropZone id={`best-${d.id}`} target={{kind:'best',driverId:d.id}}>{d.name} · 最佳插入</DropZone>
             <DropZone id={`optimize-${d.id}`} target={{kind:'optimize',driverId:d.id}}>放入并优化该车</DropZone>
           </div> : <strong className="driver-name">{d.name}</strong>}
-          <button className="driver-eye route-lock" disabled={busy||savingLock||!locks.has(d.id)} aria-pressed={locks.get(d.id)??false} aria-label={`${locks.get(d.id)?'解锁':'锁定'} ${d.name}`} title={locks.get(d.id)?'解锁路线':'锁定路线'} onClick={()=>onToggleLock(d.id)}>{locks.get(d.id)?<Lock size={13}/>:<Unlock size={13}/>}</button>
+          {occupant&&<span className="plan-driver-occupied" title={occupant+' 正在操作'}><Lock size={11}/>{occupant}</span>}
+          <button className="driver-eye route-lock" disabled={busy||!!occupant||savingLock||!locks.has(d.id)} aria-pressed={locks.get(d.id)??false} aria-label={`${locks.get(d.id)?'解锁':'锁定'} ${d.name}`} title={locks.get(d.id)?'解锁路线':'锁定路线'} onClick={()=>onToggleLock(d.id)}>{locks.get(d.id)?<Lock size={13}/>:<Unlock size={13}/>}</button>
           <button className="driver-eye" aria-pressed={hidden} aria-label={hidden?`显示 ${d.name} 路线`:`隐藏 ${d.name} 路线`} title={hidden?'显示路线（圈选重新命中）':'隐藏路线（圈选不再命中）'} onClick={()=>onToggleDriver?.(d.id)}>{hidden?<EyeOff size={12}/>:<Eye size={12}/>}</button>
-          {onRouteAction&&!d.is_placeholder&&<button className="driver-menu" aria-label={`${d.name} 路线操作`} aria-haspopup="menu" aria-expanded={menu?.driverId===d.id} onClick={event=>{const r=event.currentTarget.getBoundingClientRect();setMenu(previous=>previous?.driverId===d.id?null:{x:r.right-184,y:r.bottom+4,driverId:d.id,driverName:d.name,stops:stopCount});}}><MoreHorizontal size={10}/></button>}
+          {onRouteAction&&!d.is_placeholder&&!occupant&&<button className="driver-menu" aria-label={`${d.name} 路线操作`} aria-haspopup="menu" aria-expanded={menu?.driverId===d.id} onClick={event=>{const r=event.currentTarget.getBoundingClientRect();setMenu(previous=>previous?.driverId===d.id?null:{x:r.right-184,y:r.bottom+4,driverId:d.id,driverName:d.name,stops:stopCount});}}><MoreHorizontal size={10}/></button>}
           <span className={`pill pill-capacity${over?' pill-danger':''}${empty?' pill-empty':''}`} title={capacityTitle}>{over&&<AlertTriangle size={9} aria-hidden="true"/>}{d.total_load}</span>
           <span className={`pill pill-time${overtime?' pill-danger':''}`} title={timeTitle}>{overtime&&<AlertTriangle size={9} aria-hidden="true"/>}{`${timePercent.toFixed(0)}%`}</span>
         </div>
@@ -290,7 +293,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
             const warning=visitWarnings.length>1?'multi':late?'late':visitWarnings.length?'other':null;
             const showWarning=warning!=null&&blockWidth>=24;
             const focused = !group.length && ((s.visit_id===focusedVisit && selected.has(s.visit_id!)));
-            return <DragVisit key={s.id} id={`gantt-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:d.id,visitId:s.visit_id!}} className={`gantt-block${compact?' compact':''}${late?' late':''}${showWarning?' has-warning':''}${s.visit_id===edgeBefore?' edge-before':''}${s.visit_id===edgeAfter?' edge-after':''}`} selected={selected.has(s.visit_id!)} inGroup={groupSet.has(s.visit_id!)} disabled={busy} onSelect={onSelect} attributes={{'data-step-id':s.id,'data-visit-id':s.visit_id,'data-arrival-min':s.arrival_min,'data-start-min':s.start_min,'data-finish-min':s.finish_min,'data-warning':warning??''}} style={{left,width:blockWidth,top:BLOCK_TOP,zIndex:focused?z.size+6:z.get(s.id)}} title={`${s.visit?.name} · 到达 ${hhmm(s.arrival_min)} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 时间窗 ${s.visit?.tw_start==null?'不限':hhmm(s.visit.tw_start)}–${s.visit?.tw_end==null?'不限':hhmm(s.visit.tw_end)} · 货量 ${s.load} · 里程 ${displayDistance(s.distance_km??0,distanceUnit)}`}>
+            return <DragVisit key={s.id} id={`gantt-${s.visit_id}`} visitId={s.visit_id!} target={{kind:'block',driverId:d.id,visitId:s.visit_id!}} className={`gantt-block${compact?' compact':''}${late?' late':''}${showWarning?' has-warning':''}${s.visit_id===edgeBefore?' edge-before':''}${s.visit_id===edgeAfter?' edge-after':''}`} selected={selected.has(s.visit_id!)} inGroup={groupSet.has(s.visit_id!)} disabled={busy||!!occupant} onSelect={onSelect} attributes={{'data-step-id':s.id,'data-visit-id':s.visit_id,'data-arrival-min':s.arrival_min,'data-start-min':s.start_min,'data-finish-min':s.finish_min,'data-warning':warning??''}} style={{left,width:blockWidth,top:BLOCK_TOP,zIndex:focused?z.size+6:z.get(s.id)}} title={`${s.visit?.name} · 到达 ${hhmm(s.arrival_min)} · ${hhmm(s.start_min)}–${hhmm(s.finish_min)} · 时间窗 ${s.visit?.tw_start==null?'不限':hhmm(s.visit.tw_start)}–${s.visit?.tw_end==null?'不限':hhmm(s.visit.tw_end)} · 货量 ${s.load} · 里程 ${displayDistance(s.distance_km??0,distanceUnit)}`}>
               {showNumber&&<strong>{s.stop_number}</strong>}
               {showWarning&&(warning==='late'?<Clock size={9} className="block-warning" aria-label="迟到"/>:<AlertTriangle size={9} className="block-warning" aria-label="告警"/>)}
             </DragVisit>;
@@ -302,7 +305,7 @@ export default memo(forwardRef<GanttHandle,Props>(function Gantt({projectId,solu
       </div>;
     })}
   </div>
-  {cluster&&<ClusterPopover state={cluster} busy={busy} onSelect={onSelect} onClose={()=>setCluster(null)}/>}
-  {menu&&onRouteAction&&<RouteMenu state={menu} busy={busy} onAction={onRouteAction} onClose={()=>setMenu(null)}/>}
+  {cluster&&<ClusterPopover state={cluster} busy={busy||!!occupiedDrivers?.get(cluster.driverId)||!!occupiedDrivers?.get(-1)} onSelect={onSelect} onClose={()=>setCluster(null)}/>}
+  {menu&&onRouteAction&&<RouteMenu state={menu} busy={busy||!!occupiedDrivers?.get(menu.driverId)||!!occupiedDrivers?.get(-1)} onAction={onRouteAction} onClose={()=>setMenu(null)}/>}
   </div>;
 }));

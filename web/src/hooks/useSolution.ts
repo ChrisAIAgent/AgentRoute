@@ -92,7 +92,7 @@ export function useSolution(project:Project,onError:(e:unknown)=>void,syncPaused
       if(mounted.current){acceptLocal(next);onSaved?.();} // Complete response; no second GET.
     }catch(e){
       if(e instanceof ApiError&&e.status===409){
-        setError('方案已被其他窗口修改');await reload();
+        setError(e.message);await reload();
       }else{setError(e instanceof Error?e.message:String(e));onErrorRef.current(e);}
     }finally{writing.current=false;if(mounted.current)setBusy(false);}
   }
