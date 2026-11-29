@@ -1,4 +1,5 @@
 import TacModelSettings from '../components/TacModelSettings';
+import DriverAddressBook from '../components/DriverAddressBook';
 import './settings-swiss.css';
 import {useEffect, useState, type FormEvent} from 'react';
 import {api} from '../api';
@@ -41,6 +42,11 @@ export default function Settings({project, changed, onError, engines, engineStat
   const [disabled,setDisabled] = useState('');
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState('');
+  const [depot,setDepot] = useState({lat:'',lng:''});
+  const [depotMessage,setDepotMessage] = useState('');
+  useEffect(() => {
+    setDepot({lat: String(project.depot_lat ?? ''), lng: String(project.depot_lng ?? '')});
+  }, [project.id, project.depot_lat, project.depot_lng]);
   useEffect(() => {
     api<{settings:Values;version:number;disabled_reason:string}>(`/projects/${project.id}/settings`).then(result => {
       setValues(result.settings);
@@ -64,6 +70,23 @@ export default function Settings({project, changed, onError, engines, engineStat
       setBusy(false);
     }
   }
+  async function saveDepot() {
+    setBusy(true);
+    setDepotMessage('');
+    try {
+      const result = await api<Project>(`/projects/${project.id}`, 'PATCH', {
+        depot_lat: depot.lat === '' ? null : Number(depot.lat),
+        depot_lng: depot.lng === '' ? null : Number(depot.lng),
+      }, version);
+      setVersion(result.version);
+      setDepotMessage('项目仓库已保存');
+      await changed();
+    } catch (error) {
+      setDepotMessage(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
   if (!values) return <ViewState kind="loading">加载设置…</ViewState>;
   return <div className="settings-page"><form onSubmit={save} className="settings-form settings-swiss">
     <h1>{values.language === 'en' ? 'Settings' : '设置'}</h1>
@@ -78,6 +101,15 @@ export default function Settings({project, changed, onError, engines, engineStat
         <p>路网 {engines.road.name} · {engines.road.configured ? '已配置' : '未配置'}</p>
       </> : <p>{LOCAL_ENGINE_NAME} · {engineStatusUnavailable ? '运行版本暂不可用' : '正在读取运行版本…'}</p>}
       <p>距离与 ETA 优先使用 OSRM 路网。路网不可用时使用几何估算，方案底栏会显示实际计算来源。</p>
+    </fieldset>
+    <fieldset disabled={busy || Boolean(disabled)}><legend>项目仓库</legend>
+      <p>司机未填写发车位置时使用项目仓库。可同时填写经纬度，或同时留空。</p>
+      <label>仓库纬度<input type="number" min="-90" max="90" step="any" value={depot.lat}
+        onChange={e => setDepot({...depot,lat:e.target.value})}/></label>
+      <label>仓库经度<input type="number" min="-180" max="180" step="any" value={depot.lng}
+        onChange={e => setDepot({...depot,lng:e.target.value})}/></label>
+      <button type="button" onClick={() => void saveDepot()}>保存仓库</button>
+      {depotMessage && <p role="status">{depotMessage}</p>}
     </fieldset>
     {groups.map(([title, fields]) => <fieldset key={title} disabled={busy || Boolean(disabled)}><legend>{title}</legend>
       {fields.map(key => <label key={key}>{values.language === 'en' ? key.replaceAll('_',' ') : labels[key]}
@@ -98,6 +130,7 @@ export default function Settings({project, changed, onError, engines, engineStat
       <a className="download-link" href="/api/maintenance/diagnostics" download>下载诊断包</a>
     </fieldset>
   </form>
+  <DriverAddressBook/>
   <TacModelSettings onError={onError}/>
   </div>;
 }

@@ -19,7 +19,8 @@ from app.services.solutions import capture_inputs
 engine = make_engine(os.environ['CHRISDISPATCH_DATABASE_URL'])
 migrate(engine)
 with Session(engine) as db:
-    project = create_project(db, {'name': '司机速度倍率验收', 'plan_date': '2026-11-19'})
+    project = create_project(db, {'name': '司机速度倍率验收', 'plan_date': '2026-11-19',
+                                  'depot_lat': 45.40021, 'depot_lng': -73.51757})
     pid = project['id']
     driver = Driver(project_id=pid, seq=1, name='SPEED-1', person_key='SPEED-1',
                     capacity=0, shift_start=480, shift_end=1200, start_address='depot')

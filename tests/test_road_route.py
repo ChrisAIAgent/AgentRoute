@@ -181,7 +181,7 @@ def _save_route(client, project, specs, driver_kwargs=None):
     """One driver, depot -> specs -> depot. Coordinates are frozen into the saved snapshot."""
     with client.app.state.sessions() as db:
         d = Driver(project_id=project['id'], seq=1, name='D1', person_key='P1', capacity=30,
-                   shift_start=480, shift_end=1200, start_address='depot', **(driver_kwargs or {}))
+                   shift_start=480, shift_end=1200, start_address='depot')
         db.add(d)
         vs = [Visit(project_id=project['id'], name=n, lat=lat, lng=lng, duration_min=10, load=3,
                     tw_start=540, tw_end=1100) for n, lat, lng in specs]
@@ -190,6 +190,9 @@ def _save_route(client, project, specs, driver_kwargs=None):
         did, ids = d.id, [v.id for v in vs]
         snapshot, options = capture_inputs(db, project['id'], {})
         plan = recompute(snapshot, {did: ids}, {did: 540}, [], 'test')
+        # Seed pre-fix snapshots directly. New plans reject these inputs.
+        if driver_kwargs:
+            snapshot['drivers'][0].update(driver_kwargs)
         result = save_plan(db, snapshot, options, plan)
     return result['solution_id'], did, ids
 

@@ -1,0 +1,24 @@
+.engine-review {padding: 1rem; overflow: auto; min-height: 0; width: 100%;}
+.engine-review-header {display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:1rem;}
+.engine-review-header h1, .engine-review-vehicle h2 {margin:0;}
+.engine-review-header p, .engine-review-vehicle p {margin:.35rem 0;}
+.engine-review-body {display:grid; grid-template-columns:minmax(145px, 205px) minmax(0,1fr); gap:1rem;}
+.engine-review-body aside {display:flex; flex-direction:column; gap:.4rem;}
+.engine-review button[aria-pressed=true] {background:#24363b; color:#fff;}
+.engine-review-actions, .engine-review-metrics {display:flex; flex-wrap:wrap; gap:.55rem; margin:.6rem 0;}
+.engine-review-metrics span {padding:.4rem .6rem; border:1px solid #d3dee1; border-radius:5px;}
+.engine-review-evidence {display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:.7rem;}
+.engine-review-map {height:clamp(300px, 45vh, 530px); border:1px solid #d3dee1;}
+.engine-review-map-tools {display:flex; align-items:center; justify-content:space-between; gap:.4rem; margin-top:.25rem;}
+.engine-review-map-tools button {font-size:.85rem;}
+.engine-review-stops {overflow:auto; max-height:clamp(300px,45vh,530px);}
+.engine-review-stops table {width:100%;}
+.engine-review-stops td:nth-child(n+2) {white-space:nowrap;}
+.engine-review-locate {text-align:left;}
+.engine-review-pin {border:2px solid white; border-radius:50%; background:#344f59; color:#fff; text-align:center; line-height:19px; font-weight:700;}
+.engine-review-risk {color:#a12424;}
+.engine-review-vehicle fieldset {margin:.7rem 0; border:1px solid #d3dee1;}
+.engine-review-notes {display:block; margin-top:.7rem;}
+.engine-review-notes textarea {width:100%; display:block; margin-top:.25rem;}
+@media(max-width:950px) {.engine-review-evidence {grid-template-columns:minmax(0,1fr);}}
+@media(max-width:650px) {.engine-review-body {grid-template-columns:minmax(0,1fr);} .engine-review-body aside {max-height:10rem; overflow:auto;}}

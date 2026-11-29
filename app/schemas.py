@@ -18,8 +18,8 @@ class ProjectCreate(StrictModel):
     plan_date: date
     timezone: str = "America/Toronto"
     distance_unit: Literal["km", "mi"] = "km"
-    depot_lat: float = Field(default=45.40021, ge=-90, le=90, allow_inf_nan=False)
-    depot_lng: float = Field(default=-73.51757, ge=-180, le=180, allow_inf_nan=False)
+    depot_lat: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    depot_lng: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
 
     @field_validator("timezone")
     @classmethod
@@ -45,6 +45,27 @@ class Duplicate(StrictModel):
 
 class ImportCommit(StrictModel):
     import_id: str
+
+
+DriverAddressText = Annotated[str, Field(min_length=1, max_length=500)]
+
+
+class DriverAddressLocationInput(StrictModel):
+    city: str = Field(min_length=1, max_length=100, pattern=r'.*\S.*')
+    name: str = Field(min_length=1, max_length=200, pattern=r'.*\S.*')
+    lat: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    lng: float = Field(ge=-180, le=180, allow_inf_nan=False)
+
+
+class DriverAddressLocationEdit(DriverAddressLocationInput):
+    addresses: list[DriverAddressText] = Field(min_length=1, max_length=500)
+    version: int = Field(ge=0)
+
+
+class DriverAddressBinding(StrictModel):
+    addresses: list[DriverAddressText] = Field(min_length=1, max_length=500)
+    location_id: int | None = Field(default=None, gt=0)
+    new_location: DriverAddressLocationInput | None = None
 
 
 class VisitPatch(StrictModel):
@@ -129,6 +150,9 @@ class DriverPatch(StrictModel):
     breaks: list[Break] | None = None
     speed_kmh: float | None = Field(default=None, gt=0, le=150)
     speed_factor: float | None = Field(default=None, ge=0.1, le=1.9)
+    start_address: str | None = None
+    start_lat: float | None = Field(default=None, ge=-90, le=90)
+    start_lng: float | None = Field(default=None, ge=-180, le=180)
     end_address: str | None = None
     end_lat: float | None = Field(default=None, ge=-90, le=90)
     end_lng: float | None = Field(default=None, ge=-180, le=180)
@@ -204,9 +228,9 @@ class TacModelConfig(StrictModel):
 
 class DriverCreate(StrictModel):
     name: str = Field(min_length=1, max_length=200, pattern=r".*\S.*")
-    start_address: str = Field(min_length=1)
-    start_lat: float = Field(ge=-90, le=90)
-    start_lng: float = Field(ge=-180, le=180)
+    start_address: str = ''
+    start_lat: float | None = Field(default=None, ge=-90, le=90)
+    start_lng: float | None = Field(default=None, ge=-180, le=180)
     shift_start: int = Field(ge=0, lt=1440)
     shift_end: int = Field(ge=0, lt=1440)
     capacity: int = Field(ge=0)

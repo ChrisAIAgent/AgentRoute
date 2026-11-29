@@ -36,4 +36,10 @@ describe('project routes are deep-linkable', () => {
     expect(sameRoute(stops, drivers)).toBe(false);
     expect(sameRoute(stops, {project: 7, view: 'upload'})).toBe(false);
   });
+
+  it('opens the exported project review as a separate deep link', () => {
+    const review = {project: 7, view: 'export', reviewId: 'a'.repeat(64)} as const;
+    expect(parseHash(hrefFor(review))).toEqual(review);
+    expect(sameRoute(review, {project: 7, view: 'export'})).toBe(false);
+  });
 });

@@ -11,14 +11,10 @@ import threading
 from collections import OrderedDict
 from app.config import DEFAULT_MATRIX_MODE, DEFAULT_ROAD_FACTOR, TRAVEL_TIME_FACTOR, OSRM_URL
 from app.services import road_matrix
+from app.services.driver_locations import coordinate_ok, driver_locations
 
 _cache = OrderedDict()
 _lock = threading.Lock()
-
-
-def coordinate_ok(lat, lng):
-    return (lat is not None and lng is not None and math.isfinite(lat) and math.isfinite(lng)
-            and -90 <= lat <= 90 and -180 <= lng <= 180 and lat != 0 and lng != 0)
 
 
 def haversine_m(a, b, factor=DEFAULT_ROAD_FACTOR):
@@ -30,16 +26,15 @@ def haversine_m(a, b, factor=DEFAULT_ROAD_FACTOR):
 def build_matrix(snapshot):
     project, visits, drivers = snapshot['project'], snapshot['visits'], snapshot['drivers']
     visit_hash = hashlib.sha1(json.dumps(sorted((v['id'],v['lat'],v['lng']) for v in visits), separators=(',',':')).encode()).hexdigest()
-    depots = [(d['start_lat'] if d['start_lat'] is not None else project['depot_lat'],
-               d['start_lng'] if d['start_lng'] is not None else project['depot_lng']) for d in drivers]
+    locations = [driver_locations(d, project) for d in drivers]
+    depots = [start for start, _ in locations]
     # Version+visit-coordinate hash is mandated; project and ordered depots also
     # isolate projects/driver overrides and prevent collisions between matrices.
     settings = project.get('settings', {})
     settings = json.loads(settings) if isinstance(settings, str) else settings
     factor = settings.get('road_factor', DEFAULT_ROAD_FACTOR)
     mode = DEFAULT_MATRIX_MODE
-    ends = [(d.get('end_lat') if d.get('end_lat') is not None else depots[i][0],
-             d.get('end_lng') if d.get('end_lng') is not None else depots[i][1]) for i,d in enumerate(drivers)]
+    ends = [end for _, end in locations]
     separate_ends = ends != depots
     key = (project['id'], project['version'], visit_hash, tuple(depots), tuple(ends), factor,
            tuple(d.get('speed_kmh') for d in drivers), tuple(d.get('speed_factor') for d in drivers),

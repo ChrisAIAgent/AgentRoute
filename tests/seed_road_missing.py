@@ -26,7 +26,8 @@ migrate(engine)
 Session = sessionmaker(bind=engine)
 
 with Session() as db:
-    project = create_project(db, {'name': '缺坐标道路路线验收', 'plan_date': '2026-11-19'})
+    project = create_project(db, {'name': '缺坐标道路路线验收', 'plan_date': '2026-11-19',
+                                  'depot_lat': 45.40021, 'depot_lng': -73.51757})
     pid = project['id']
     drivers = [Driver(project_id=pid, seq=i + 1, name=name, person_key=f'P{i}', capacity=30,
                       shift_start=480, shift_end=1200, start_address='depot')

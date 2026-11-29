@@ -9,6 +9,8 @@ from app.models import Driver, Solution, Step, Visit
 from app.services.projects import claim_version, get_project, serialize
 from app.services.manual_plan import recompute
 from app.services.matrix import build_matrix
+from app.services.engine_reviews import sources_for_edit
+from app.services.driver_locations import require_driver_locations
 from app.services.route_optimization import LocalRoutes
 
 
@@ -122,6 +124,11 @@ def complete(db, row):
     return read_solution(db, row.id)
 
 
+def require_current_locations(plan, driver_ids=None):
+    if any(d['route_location_stale'] for d in plan['drivers'] if driver_ids is None or d['id'] in driver_ids):
+        raise AppError(409, 'E_INPUT_CHANGED', '该方案的司机起终点已过期，请核对司机坐标后重新求解')
+
+
 def best_gap(db, sid, group, did, header):
     row = require_solution(db, sid)
     claim_active(db, row, header, check_only=True)
@@ -132,6 +139,9 @@ def best_gap(db, sid, group, did, header):
     known = {v['id'] for v in stored['_snapshot']['visits']}
     if did not in routes or len(moving) != len(group) or not moving <= known:
         raise AppError(422, 'E_VALIDATION', '停点或司机无效')
+    require_current_locations(current, {did})
+    snapshot = stored['_snapshot']
+    require_driver_locations((d for d in snapshot['drivers'] if d['id'] == did), snapshot['project'])
     departures = {d['id']: d['steps'][0]['arrival_min'] for d in current['drivers'] if d['steps']}
     engine = LocalRoutes(stored['_snapshot'], departures, stored)
     original = routes[did]
@@ -188,6 +198,7 @@ def move(db, sid, moves, header, *, optimize=False, on_saved=None):
         touched = {did for did, order in orders.items() if order != previous[did]}
         moved_ids = {item['visit_id'] for item in moves}
         recipients = {did for did, order in orders.items() if moved_ids.intersection(order)}
+        require_current_locations(current, touched | (recipients if optimize else set()))
         if optimize and recipients:
             engine = LocalRoutes(snapshot, departures, stored)
             for did in sorted(recipients):
@@ -208,7 +219,11 @@ def append_version(db, active, snapshot, stored, plan, *, status='edited'):
     pid = snapshot['project']['id']
     if active:
         truncate(db, pid, active.version_no)
-    return persist(db, snapshot, {k:v for k,v in stored.items() if not k.startswith('_')}, plan,
+    options = {k:v for k,v in stored.items() if not k.startswith('_')}
+    sources = sources_for_edit(snapshot, plan, stored.get('_engine_review_sources', {}))
+    if sources:
+        options['_engine_review_sources'] = sources
+    return persist(db, snapshot, options, plan,
                    active.version_no+1 if active else 1, status, identity)
 
 
@@ -238,6 +253,7 @@ def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None):
         allowed = {d['id'] for d in current['drivers'] if not d.get('is_placeholder')}
         if set(targets) - allowed:
             raise AppError(422, 'E_VALIDATION', '请选择本方案的实际司机', {'driver_ids': sorted(set(targets) - allowed)})
+        require_current_locations(current, set(targets))
         orders, departures, pending = route_state(current)
         if visit_ids is None and not any(orders[did] for did in targets):
             return current
@@ -326,9 +342,11 @@ def navigate(db, sid, action, header):
         removed = set(db.scalars(select(Visit.id).where(Visit.project_id == row.project_id, Visit.archived == 1)))
         if removed.intersection(v['id'] for v in json.loads(target.options).get('_snapshot', {}).get('visits', [])):
             raise AppError(409, 'E_INPUT_CHANGED', '该历史版本含已删除停点，不能恢复，请重新优化')
+        restored = complete(db, target)
+        require_current_locations(restored)
         project.active_solution_id = target.id
         db.flush()
-        return complete(db, target)
+        return restored
 
 
 def activate(db, sid, header):
@@ -336,6 +354,7 @@ def activate(db, sid, header):
         row = require_solution(db, sid)
         claim_version(db, row.project_id, header)
         project = get_project(db, row.project_id)
+        require_current_locations(complete(db, row))
         project.active_solution_id = row.id
         db.flush()
         return dict(solution_id=sid, version=project.version, project_id=row.project_id)
@@ -366,6 +385,7 @@ def force_schedule(db, sid, header):
         row = require_solution(db, sid)
         claim_active(db, row, header)
         current = complete(db, row)
+        require_current_locations(current)
         stored = json.loads(row.options)
         snapshot = stored['_snapshot']
         orders = {d['id']:[s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in current['drivers']}

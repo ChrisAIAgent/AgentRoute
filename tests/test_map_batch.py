@@ -70,7 +70,8 @@ def test_bulk_delete_empty_array_is_validation_error(client, project):
 
 def test_bulk_delete_foreign_project_visit_is_not_found(client, project):
     original = seed(client, project)
-    other_project = client.post('/api/projects', json={'name': '其他项目', 'plan_date': '2026-11-17'}).json()
+    depot = {key: project[key] for key in ('depot_lat', 'depot_lng')}
+    other_project = client.post('/api/projects', json={'name': '其他项目', 'plan_date': '2026-11-17', **depot}).json()
     other = seed(client, other_project)
     foreign_id = original['drivers'][0]['steps'][1]['visit_id']
     response = client.post(f"/api/projects/{other_project['id']}/visits/bulk-delete",

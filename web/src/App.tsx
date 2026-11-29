@@ -14,6 +14,7 @@ const QuickPlanning = lazy(() => import('./pages/QuickPlanning'));
 const Timeline = lazy(() => import('./pages/Timeline'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Export = lazy(() => import('./pages/Export'));
+const EngineReview = lazy(() => import('./pages/EngineReview'));
 const Upload = lazy(() => import('./pages/Upload'));
 const Drivers = lazy(() => import('./pages/Drivers'));
 const Stops = lazy(() => import('./pages/Stops'));
@@ -138,7 +139,9 @@ function Workspace(){
         manageBackLabel={uploadSource === 'stops' ? '返回停点' : uploadSource === 'drivers' ? '返回司机' : undefined}/>}
     {project&&route.view==='settings'&&<Settings project={project} changed={refresh} onError={onError}
       engines={engines} engineStatusUnavailable={engineStatusUnavailable}/>}
-    {project&&route.view==='export'&&<Export project={project} onError={onError}/>}
+    {project&&project.id===route.project&&route.view==='export'&&(route.reviewId
+      ? <EngineReview key={route.reviewId} projectId={project.id} reviewId={route.reviewId}/>
+      : <Export key={project.id} project={project} onError={onError}/>)}
     {route.project!=null&&!project&&!error&&<ViewState kind="loading">加载项目…</ViewState>}
     </Suspense>
   </PageLayout>;

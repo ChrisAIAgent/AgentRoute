@@ -4,6 +4,7 @@ from sqlalchemy import select, update, func
 
 from app.errors import AppError
 from app.models import Project, Driver, Visit, Solution, ColumnConfig, timestamp
+from app.services.driver_locations import coordinate_ok, driver_locations, missing_endpoints
 
 DEFAULT_COLUMNS = [
     "Driver Name", "Driver Phone", "Stop Number", "Visit Name", "Address", "Street",
@@ -12,6 +13,7 @@ DEFAULT_COLUMNS = [
     "Distance(km)", "Load", "Phone", "Email", "Types", "Notes", "Notes 2", "Photo Url",
     "赠品", "大小件数量", "联系ID", "合并订单号", "支付方式",
 ]
+DEPOT_FIELDS = ('depot_lat', 'depot_lng')
 
 
 def get_project(db, pid):
@@ -40,6 +42,7 @@ def detail(db, project):
 
 
 def create_project(db, data):
+    validate_depot(tuple(data.get(field) for field in DEPOT_FIELDS))
     project = Project(**data)
     db.add(project)
     db.flush()
@@ -73,13 +76,63 @@ def claim_version(db, pid, header, *, check_only=False):
         raise AppError(409, "VERSION_CONFLICT", "数据已被其他窗口修改，已刷新")
 
 
+def validate_depot(point):
+    if point != (None, None) and not coordinate_ok(*point):
+        raise AppError(422, 'E_VALIDATION', '项目仓库需同时填写有效的纬度和经度，或同时留空')
+
+
+def prepare_depot_update(db, project, depot):
+    from app.services import solution_edits as edits
+    from app.services.manual_plan import recompute
+
+    active = db.get(Solution, project.active_solution_id) if project.active_solution_id else None
+    if active is None:
+        return None
+    stored = json.loads(active.options)
+    snapshot = stored.get('_snapshot')
+    if not snapshot:
+        return None
+    current = edits.complete(db, active)
+    orders, departures, pending = edits.route_state(current)
+    before = snapshot['project']
+    after = {**before, **dict(zip(DEPOT_FIELDS, depot))}
+    affected = {d['id'] for d in snapshot['drivers'] if orders[d['id']]
+                and driver_locations(d, before) != driver_locations(d, after)
+                and not missing_endpoints(d, after)}
+    snapshot['project'] = after
+    retained = {d['id']: d for d in current['drivers'] if d['id'] not in affected}
+    plan = recompute(snapshot, orders, departures, list(pending.values()),
+                     current['metrics']['solver_version'], retained=retained)
+    return active.id, snapshot, stored, plan
+
+
 def patch_project(db, pid, data, header):
-    claim_version(db, pid, header)
+    from app.services import settings, solution_edits as edits
+
+    claim_version(db, pid, header, check_only=True)
     project = get_project(db, pid)
+    original_depot = tuple(getattr(project, field) for field in DEPOT_FIELDS)
+    depot = tuple(data.get(field, previous) for field, previous in zip(DEPOT_FIELDS, original_depot))
+    depot_changed = depot != original_depot
+    if any(field in data for field in DEPOT_FIELDS):
+        validate_depot(depot)
     for key, value in data.items():
-        if value is None:
+        if key not in DEPOT_FIELDS and value is None:
             raise AppError(422, "E_VALIDATION", f"{key} 不可为空")
+    prepared = None
+    if depot_changed:
+        if settings.unavailable(db, project):
+            raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '求解中或已派单，不能更改项目仓库')
+        prepared = prepare_depot_update(db, project, depot)
+    claim_version(db, pid, header)
+    if depot_changed and settings.unavailable(db, project):
+        raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '求解中或已派单，不能更改项目仓库')
+    for key, value in data.items():
         setattr(project, key, value)
+    if prepared:
+        sid, snapshot, stored, plan = prepared
+        snapshot['project']['version'] = project.version
+        edits.append_version(db, db.get(Solution, sid), snapshot, stored, plan)
     db.commit()
     return detail(db, project)
 

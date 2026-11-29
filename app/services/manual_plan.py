@@ -1,6 +1,7 @@
 """Manual order policy; all route arithmetic belongs to scheduler.lay_out_route."""
 import math
 from app.services.matrix import build_matrix
+from app.services.driver_locations import require_driver_locations
 from app.services.scheduler import lay_out_route, fingerprint, shift_end
 
 STEP_FIELDS = ('visit_id', 'stop_number', 'seq', 'arrival_min', 'start_min', 'finish_min', 'idle_min', 'distance_m', 'load')
@@ -21,6 +22,10 @@ def recompute(snapshot, orders, departures, unserved, solver_version, start_over
     visits = {v['id']: v for v in snapshot['visits']}
     indices = {v['id']: i for i, v in enumerate(snapshot['visits'])}
     retained = retained or {}
+    require_driver_locations(
+        (d for d in snapshot['drivers'] if orders[d['id']] and not retained.get(d['id'], {}).get('steps')),
+        snapshot['project'],
+    )
     drivers, warnings = [], []
     distance, total_time, late, late_count, overtime, used = 0.0, 0, 0, 0, 0, 0
     matrix_used = False

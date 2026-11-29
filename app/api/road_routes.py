@@ -2,9 +2,9 @@ from fastapi import APIRouter, Depends
 
 from app.db import get_db
 from app.errors import AppError
-from app.services.projects import get_project
 from app.services.solutions import read_solution
 from app.services.road_route import road_route
+from app.services.driver_locations import coordinate_ok
 
 router = APIRouter(prefix='/api')
 
@@ -16,33 +16,25 @@ def driver_road_route(sid: int, did: int, db=Depends(get_db)):
     driver = next((d for d in solution['drivers'] if d['id'] == did), None)
     if driver is None:
         raise AppError(404, 'E_DRIVER_NOT_FOUND', '司机不属于此方案', {'driver_id': did})
-    project = get_project(db, solution['project_id'])
-    return _driver_payload(solution, driver, project)
+    return _driver_payload(solution, driver)
 
 
 @router.get('/solutions/{sid}/road-routes')
 def solution_road_routes(sid: int, db=Depends(get_db)):
     """Read-only road geometry for every driver's saved stop order, for the default map overlay."""
     solution = read_solution(db, sid)
-    project = get_project(db, solution['project_id'])
     return {'solution_id': solution['id'], 'version_no': solution['version_no'],
             'project_version': solution['project_version'],
-            'drivers': [_driver_payload(solution, d, project) for d in solution['drivers']]}
+            'drivers': [_driver_payload(solution, d) for d in solution['drivers']]}
 
 
-def _driver_payload(solution, driver, project):
-    # A depot pair is atomic: fully unset falls back (driver -> project depot, end -> start), but a
-    # half-geocoded depot must surface as a gap instead of borrowing the other component's value.
-    start = (driver.get('start_lat'), driver.get('start_lng'))
-    if start[0] is None and start[1] is None:
-        start = (project.depot_lat, project.depot_lng)
-    end = (driver.get('end_lat'), driver.get('end_lng'))
-    if end[0] is None and end[1] is None:
-        end = start
+def _driver_payload(solution, driver):
+    start = tuple(driver['route_start']) if driver['route_start'] else (None, None)
+    end = tuple(driver['route_end']) if driver['route_end'] else (None, None)
     order, coordinates, missing = [], [start], []
 
     def check(lat, lng, kind, label, index=None, visit_id=None, name=None):
-        if lat is None or lng is None:
+        if not coordinate_ok(lat, lng):
             missing.append({'kind': kind, 'label': label, 'index': index, 'visit_id': visit_id, 'name': name})
 
     check(start[0], start[1], 'depot', '出发仓')
@@ -65,6 +57,9 @@ def _driver_payload(solution, driver, project):
                   else f'{len(missing)} 处停点/仓库缺少坐标，无法计算完整道路路线')
         result = {'status': 'missing_coords', 'source': 'offline', 'reason': reason, 'geometry': None,
                   'road_km': None, 'base_drive_min': None, 'legs': [], 'waypoints': [], 'missing': missing}
+    elif driver['route_location_stale']:
+        result = {'status': 'error', 'source': 'offline', 'reason': '方案起终点已过期，请在司机页核对坐标并重算',
+                  'geometry': None, 'road_km': None, 'base_drive_min': None, 'legs': [], 'waypoints': []}
     else:
         result = road_route(coordinates)
     return {'solution_id': solution['id'], 'driver_id': driver['id'], 'version_no': solution['version_no'],

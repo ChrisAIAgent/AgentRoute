@@ -9,6 +9,7 @@ from app.errors import AppError
 from app.models import ColumnConfig
 from app.services.projects import DEFAULT_COLUMNS, get_project, serialize
 from app.services.solutions import read_solution
+from app.services.driver_locations import coordinate_ok, driver_locations
 
 SUMMARY_COLUMNS = ['Driver Name', 'Time(min)', 'Distance(km)', 'Number of Stops']
 CUSTOM_COLUMNS = ['赠品', '大小件数量', '联系ID', '合并订单号', '支付方式']
@@ -28,6 +29,14 @@ def number(item):
     if item is None:
         return ''
     return '0' if item == 0 else str(item)
+
+
+def valid_export_point(point):
+    # Historical CSV replays pass coordinate strings through verbatim.
+    try:
+        return coordinate_ok(*(float(value) for value in point))
+    except (TypeError, ValueError):
+        return False
 
 
 def filename(project, kind):
@@ -64,19 +73,31 @@ def rows_for(project, plan, columns=None):
     solution_rows = []
     summary_rows = []
     for driver in sorted(plan['drivers'],key=lambda d:(d['steps'][0]['arrival_min'],d.get('seq',0),d['id'])):
+        start, end = driver_locations(driver, project)
+        if 'route_start' in driver:
+            start = driver['route_start'] or (None, None)
+            end = driver['route_end'] or (None, None)
+        valid_start, valid_end = valid_export_point(start), valid_export_point(end)
+        if any(s['visit_id'] is not None for s in driver['steps']) and (
+            driver.get('route_location_stale') or not (valid_start and valid_end)
+        ):
+            raise AppError(422, 'E_EXPORT_BLOCKED',
+                           f"{driver['name']} 的方案起终点缺失或已过期，请在司机页核对坐标并重算",
+                           {'driver_id': driver['id']})
+        start_address = driver.get('start_address', '')
+        end_address = driver.get('end_address')
+        if not end_address and driver.get('end_lat') is None and driver.get('end_lng') is None:
+            end_address = start_address
+        start = start if valid_start else (None, None)
+        end = end if valid_end else (None, None)
         computed = all(s['distance_m'] is not None for s in driver['steps'])
         for step in driver['steps']:
             visit = step.get('visit') or {}
             depot = step['visit_id'] is None
             returning = step['stop_number'] == 999
             custom = visit.get('custom_notes') or {}
-            lat = driver.get('end_lat') if returning and driver.get('end_lat') is not None else driver.get('start_lat',project.get('depot_lat'))
-            lng = driver.get('end_lng') if returning and driver.get('end_lng') is not None else driver.get('start_lng',project.get('depot_lng'))
-            if lat is None:
-                lat = project.get('depot_lat')
-            if lng is None:
-                lng = project.get('depot_lng')
-            address = (driver.get('end_address') if returning else None) or driver.get('start_address','')
+            lat, lng = end if returning else start
+            address = end_address if returning else start_address
             row = [driver['name'],value(driver.get('phone')),str(step['stop_number']),value(visit.get('name')),
                    value(address if depot else visit.get('location_name')),value(visit.get('street')),value(visit.get('city')),
                    value(visit.get('state')),value(visit.get('zip')),value(lat if depot else visit.get('lat')),

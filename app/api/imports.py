@@ -4,14 +4,25 @@ from fastapi import APIRouter, Depends, File, Form, Header, Request, UploadFile
 
 from app.db import get_db
 from app.errors import AppError
-from app.schemas import ImportCommit
-from app.services import importer
+from app.schemas import DriverAddressBinding, DriverAddressLocationEdit, ImportCommit
+from app.services import driver_address_book, importer
 from app.services.projects import get_project
 from app.api.events import publish_project
 from app.services.validator import coordinate, integer, text
 
 router = APIRouter(prefix="/api/projects/{pid}/imports")
 lab_router = APIRouter(prefix="/api/lab/planning")
+address_router = APIRouter(prefix="/api/driver-addresses")
+
+
+@address_router.get("")
+def address_locations(db=Depends(get_db)):
+    return driver_address_book.locations(db)
+
+
+@address_router.put("/{location_id}", status_code=204)
+def edit_address_location(location_id: int, data: DriverAddressLocationEdit, db=Depends(get_db)):
+    driver_address_book.edit(db, location_id, data)
 
 
 def read_planning_sheet(file, kind, fields):
@@ -92,8 +103,12 @@ async def preview(pid: int, request: Request, kind: str = Form(...), file: Uploa
 
 @router.get("/{key}")
 def status(pid: int, key: str, request: Request, db=Depends(get_db)):
-    get_project(db, pid)
-    return request.app.state.imports.snapshot(pid, key)
+    return request.app.state.imports.snapshot(db, get_project(db, pid), key)
+
+
+@router.post("/{key}/addresses")
+def bind_driver_addresses(pid: int, key: str, data: DriverAddressBinding, request: Request, db=Depends(get_db)):
+    return importer.bind_addresses(db, request.app.state.imports, get_project(db, pid), key, data)
 
 @router.post("/commit")
 def commit(pid: int, data: ImportCommit, request: Request, if_match: str | None = Header(None),

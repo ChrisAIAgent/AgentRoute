@@ -8,6 +8,7 @@ from app.models import Driver, Project, Solution, Step, Visit
 from app.schemas import SolveOptions
 from app.services.projects import claim_version, get_project, serialize
 from app.services.scheduler import fingerprint, shift_end
+from app.services.driver_locations import driver_locations, coordinate_ok, location_changed, require_driver_locations
 
 
 def capture_inputs(db, pid, overrides):
@@ -29,11 +30,6 @@ def capture_inputs(db, pid, overrides):
               'drivers':[serialize(d) for d in db.scalars(select(Driver).where(Driver.archived == 0, Driver.project_id==pid).order_by(Driver.id))],
               'visits':[serialize(v) for v in db.scalars(select(Visit).where(Visit.project_id==pid,Visit.archived==0).order_by(Visit.id))]}
     ids={d['id'] for d in snapshot['drivers']}
-    for driver in snapshot['drivers']:
-        if driver.get('is_placeholder'):
-            continue
-        if driver.get('end_address') and driver['end_address'] != driver['start_address'] and driver.get('end_lat') is None:
-            raise AppError(422,'E_VALIDATION','终点不同于起点，请补充终点坐标',{'driver_id':driver['id']})
     if set(options['driver_ids'])-ids:
         raise AppError(422,'E_DRIVER_NOT_FOUND','参与求解的司机不属于该项目',{'driver_ids':sorted(set(options['driver_ids'])-ids)})
     if options['driver_ids'] and not any(d['id'] in options['driver_ids'] and not d.get('is_placeholder') for d in snapshot['drivers']):
@@ -44,6 +40,13 @@ def capture_inputs(db, pid, overrides):
         previous=read_solution(db,project.active_solution_id)
         snapshot['locked_routes']={str(d['id']):{'visits':[s['visit_id'] for s in d['steps'] if s['visit_id'] is not None],
                                   'departure':d['steps'][0]['arrival_min']} for d in previous['drivers'] if d['steps']}
+    selected = set(options['driver_ids']) or ids
+    locked_routes = snapshot.get('locked_routes', {})
+    require_driver_locations(
+        (d for d in snapshot['drivers'] if not d.get('is_placeholder')
+         and (d['id'] in selected or (d.get('locked') and locked_routes.get(str(d['id']), {}).get('visits')))),
+        snapshot['project'],
+    )
     if db.scalar(select(Project.version).where(Project.id==pid)) != version:
         raise AppError(409,'E_INPUT_CHANGED','读取输入期间数据已变更，请重跑')
     return snapshot,options
@@ -66,6 +69,11 @@ def read_solution(db,sid):
     unserved=json.loads(solution.unserved)
     metadata=summary(solution)
     warnings=options.get('_warnings',[])
+    project = get_project(db, solution.project_id)
+    live_project = serialize(project)
+    saved_project = snapshot.get('project') or live_project
+    roster = {d.id: serialize(d) for d in db.scalars(
+        select(Driver).where(Driver.project_id == solution.project_id, Driver.archived == 0))}
     legacy_ids=[did for did,d in grouped.items() if 'is_placeholder' not in d]
     placeholders=set()
     if legacy_ids:
@@ -105,13 +113,26 @@ def read_solution(db,sid):
                                          start_min=steps[0]['arrival_min'],distance_m=0,distance_km=0)]
         driver['total_load']=sum(s['load'] or 0 for s in driver['steps'])
         driver['number_of_stops']=sum(s['visit_id'] is not None for s in driver['steps'])
+        start, end = driver_locations(driver, saved_project)
+        driver['route_start'] = list(start) if coordinate_ok(*start) else None
+        driver['route_end'] = list(end) if coordinate_ok(*end) else None
+        live = roster.get(driver['id'])
+        driver['route_location_stale'] = (live is not None
+                                          and location_changed(driver, saved_project, live, live_project))
+        if driver['number_of_stops']:
+            if driver['route_start'] is None or driver['route_end'] is None:
+                warnings.append({'code': 'DRIVER_LOCATION_MISSING', 'driver_id': driver['id'],
+                                 'detail': f"{driver['name']} 的方案缺少有效起终点，里程和时间待重算。请在司机页补齐坐标。"})
+            elif driver['route_location_stale']:
+                warnings.append({'code': 'DRIVER_LOCATION_STALE', 'driver_id': driver['id'],
+                                 'detail': f"{driver['name']} 的方案起终点已过期，里程和时间待重算。请在司机页核对坐标并重新求解。"})
     for item in unserved:
         item['visit']=visits.get(item['visit_id'])
     history = list(db.execute(select(Solution.id, Solution.version_no, Solution.status).where(Solution.project_id==solution.project_id)))
     first_solved = next((r.id for r in sorted(history,key=lambda r:r.version_no) if r.status=='solved'),None)
     if legacy_ids and parked_any:
         metadata['fingerprint']=fingerprint(grouped.values())
-    return {'solution_id':solution.id,'project_version':get_project(db,solution.project_id).version,
+    return {'solution_id':solution.id,'project_version':project.version,
             'version_total':len(history),
             'can_undo':any(r.version_no==solution.version_no-1 for r in history),
             'can_redo':any(r.version_no==solution.version_no+1 for r in history),

@@ -1,7 +1,9 @@
 import math
 from collections import defaultdict
 
+from app.errors import AppError
 from app.services.matrix import build_matrix, haversine_m
+from app.services.driver_locations import driver_locations, require_driver_locations
 from app.services.road_route import road_route
 from app.services.scheduler import lay_out_route, shift_end
 from app.services.route_pipeline import FixedRoute, optimize
@@ -291,6 +293,8 @@ def analyze_driver(solution, driver_id, snapshot=None, *, archives=()):
     if driver_id not in {driver['id'] for driver in solution['drivers']}:
         raise ValueError('driver does not belong to this solution')
     driver = next(driver for driver in solution['drivers'] if driver['id'] == driver_id)
+    if driver.get('route_location_stale'):
+        raise AppError(409, 'E_INPUT_CHANGED', '该方案的司机起终点已过期，请核对坐标后重新求解')
     if driver.get('is_placeholder'):
         raise ValueError('placeholder drivers cannot be analyzed')
     current = [step['visit_id'] for step in driver['steps'] if step['visit_id'] is not None]
@@ -309,15 +313,13 @@ def analyze_driver(solution, driver_id, snapshot=None, *, archives=()):
     snapshot = {**snapshot, 'drivers': [driver],
                 'visits': [visit for visit in snapshot['visits'] if visit['id'] in current_set]}
     visits = {visit['id']: visit for visit in snapshot['visits']}
+    require_driver_locations([driver], snapshot['project'])
     matrix = build_matrix(snapshot)
     departure = driver['steps'][0]['arrival_min']
     hard_groups = same_address_groups(list(visits.values()))
     soft_groups = proximity_groups([visits[vid] for vid in current])
-    start = (driver.get('start_lat') if driver.get('start_lat') is not None else snapshot['project']['depot_lat'],
-             driver.get('start_lng') if driver.get('start_lng') is not None else snapshot['project']['depot_lng'])
+    start, end = driver_locations(driver, snapshot['project'])
     depot_index = (driver_id, len(visits) + next(index for index, item in enumerate(snapshot['drivers']) if item['id'] == driver['id']))
-    end = (driver.get('end_lat') if driver.get('end_lat') is not None else start[0],
-           driver.get('end_lng') if driver.get('end_lng') is not None else start[1])
     points = {vid: (visits[vid]['lat'], visits[vid]['lng']) for vid in current}
     longitude_scale = math.cos(math.radians(start[0] or 0))
 

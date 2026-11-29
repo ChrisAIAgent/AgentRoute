@@ -99,9 +99,10 @@ def test_append_independent_trip(client,project):
     first=preview(client,project,'one.csv',(head+'MTL-A,addr,11:30,14:00\r\n').encode(),'drivers')
     assert commit(client,project,first).status_code==200
     second=preview(client,project,'two.csv',(head+'MTL-A-2,addr,13:00,20:00\r\n').encode(),'drivers')
-    assert second['warnings']==0
+    assert second['warnings']==1
+    assert second['issues'][0]['field']=='start_lat/start_lng'
     result=commit(client,project,second,1)
-    assert result.status_code==200 and result.json()['warnings']==0
+    assert result.status_code==200 and result.json()['warnings']==1
 
 
 @pytest.mark.parametrize('internal,shop,expected',[('Primary','Shop','Primary'),('', 'Shop','Shop'),('','', 'Fallback')])

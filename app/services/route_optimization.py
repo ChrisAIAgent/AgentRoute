@@ -5,6 +5,7 @@ from math import cos, hypot, radians
 from app import engine_versions
 from app.schemas import SolveWeights
 from app.services.matrix import build_matrix, coordinate_ok
+from app.services.driver_locations import require_driver_locations
 from app.services.route_pipeline import FixedRoute, optimize
 from app.services.scheduler import lay_out_route, shift_end
 
@@ -113,6 +114,7 @@ def corridor_pickups(route, order):
 
 class LocalRoutes:
     def __init__(self, snapshot, departures, options, *, matrix=None):
+        self.project = snapshot['project']
         self.visits = {v['id']: v for v in snapshot['visits']}
         self.drivers = {d['id']: d for d in snapshot['drivers']}
         self.departures = departures
@@ -142,6 +144,8 @@ class LocalRoutes:
                    for i in range(len(order)+1) for route in (order[:i]+[vid]+order[i:],))
 
     def sort(self, did, order, latest=None):
+        if order:
+            require_driver_locations([self.drivers[did]], self.project)
         if len(order) < 2:
             return order
         if self.version == engine_versions.LEGACY_LOCAL_ENGINE_VERSION:
@@ -262,6 +266,7 @@ class LocalRoutes:
         return deadline, -visit['load'], vid
 
     def assign(self, orders, targets, selected, pending):
+        require_driver_locations((self.drivers[did] for did in targets), self.project)
         for did in targets:
             orders[did] = [vid for vid in orders[did] if vid not in selected]
         loads = {did: sum(self.visits[vid]['load'] for vid in orders[did]) for did in targets}

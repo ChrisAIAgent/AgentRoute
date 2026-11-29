@@ -80,6 +80,7 @@ def create_app(database_url=DATABASE_URL):
     for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes, events, planning, planning_intake, tac):
         application.include_router(module.router)
     application.include_router(imports.lab_router)
+    application.include_router(imports.address_router)
     application.include_router(tac.model_router)
 
     @application.api_route("/api/{path:path}", methods=["GET", "POST", "PATCH", "DELETE", "PUT"], include_in_schema=False)

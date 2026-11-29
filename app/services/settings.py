@@ -1,9 +1,10 @@
 import json
 from sqlalchemy import select
 from app.errors import AppError
-from app.models import Job, Driver
+from app.models import Job, Driver, Solution
 from app.schemas import ProjectSettings
 from app.services.projects import get_project, claim_version, serialize
+from app.services.driver_locations import LOCATION_FIELDS, require_driver_locations
 
 
 def read(db, pid):
@@ -30,50 +31,76 @@ def patch(db, pid, data, header):
 
 
 def driver_patch(db, did, values, header):
+    from app.services import solution_edits as edits
+    from app.services.manual_plan import recompute
+
     driver = db.get(Driver, did)
     if driver is None or driver.archived:
         raise AppError(404, 'E_NOT_FOUND', '司机不存在')
-    if unavailable(db, get_project(db, driver.project_id)):
+    pid = driver.project_id
+    project = get_project(db, pid)
+    claim_version(db, pid, header, check_only=True)
+    if unavailable(db, project):
         raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '求解中或已派单，不能更改司机约束')
     if 'name' in values:
         values['name'] = (values['name'] or '').strip()
         if not values['name']:
             raise AppError(422, 'E_VALIDATION', '司机姓名不能为空')
-    name_changed = 'name' in values and values['name'] != driver.name
     for rest in values.get('breaks') or []:
         duration = rest.get('duration_min') or rest['end'] - rest['start']
         if rest['end'] <= rest['start'] or duration > rest['end'] - rest['start']:
             raise AppError(422, 'E_VALIDATION', '休息结束必须晚于开始，休息时长不能大于窗口')
-    claim_version(db, driver.project_id, header)
-    for key, value in values.items():
-        setattr(driver, key, json.dumps(value or []) if key == 'breaks' else value)
-    if name_changed:
-        from app.models import Solution
-        project = get_project(db, driver.project_id)
-        active = db.get(Solution, project.active_solution_id) if project.active_solution_id else None
-        if active:
-            from app.services import solution_edits as edits
-            from app.services.manual_plan import recompute
+    if 'start_address' in values:
+        values['start_address'] = (values['start_address'] or '').strip()
+    if 'end_address' in values:
+        values['end_address'] = (values['end_address'] or '').strip() or None
+    after = {**serialize(driver), **values}
+    location_edit = not set(LOCATION_FIELDS).isdisjoint(values)
+    if location_edit:
+        for side, label in (('start', '发车点'), ('end', '回仓点')):
+            address = f'{side}_address'
+            coords = (f'{side}_lat', f'{side}_lng')
+            if (address in values and (values[address] or '') != (getattr(driver, address) or '')
+                    and any(getattr(driver, key) is not None for key in coords)
+                    and not all(key in values for key in coords)):
+                raise AppError(422, 'E_DRIVER_LOCATION', f'修改{label}地址时，请同时确认纬度和经度')
+        require_driver_locations([after], serialize(project))
+
+    # Calculate with OSRM before acquiring the write lock. The version check
+    # below prevents publishing a plan calculated from stale inputs.
+    sid = project.active_solution_id
+    active = db.get(Solution, sid) if sid else None
+    plan = None
+    if active and (location_edit or 'name' in values):
+        stored = json.loads(active.options)
+        snapshot = stored['_snapshot']
+        saved = next((item for item in snapshot['drivers'] if item['id'] == did), None)
+        location_changed = saved is not None and location_edit and any(
+            saved.get(field) != after[field] for field in LOCATION_FIELDS)
+        if saved is not None and (location_changed or saved['name'] != after['name']):
             current = edits.complete(db, active)
             orders, departures, pending = edits.route_state(current)
-            stored = json.loads(active.options)
-            snapshot = stored['_snapshot']
-            for item in snapshot['drivers']:
-                if item['id'] == did:
-                    item['name'] = driver.name
-            retained = {d['id']: d for d in current['drivers']}
-            if did in retained:
-                retained[did]['name'] = driver.name
-            plan = recompute(snapshot, orders, departures, list(pending.values()), current['metrics']['solver_version'], retained=retained)
-            edits.append_version(db, active, snapshot, stored, plan)
-    if ({'end_address', 'end_lat', 'end_lng'} & values.keys()) and (
-        bool(driver.end_lat is None) != bool(driver.end_lng is None)
-        or (driver.end_address and driver.end_address != driver.start_address and driver.end_lat is None)
-    ):
-        db.rollback()
-        raise AppError(422, 'E_VALIDATION', '请同时填写终点地址和坐标；本地版不自动地理编码')
-    db.commit()
-    return {'item': serialize(driver), 'version': get_project(db, driver.project_id).version, 'project_id': driver.project_id}
+            saved['name'] = after['name']
+            if location_changed:
+                saved.update({field: after[field] for field in LOCATION_FIELDS})
+            retained = {d['id']: d for d in current['drivers']
+                        if not (location_changed and d['id'] == did and orders[did])}
+            plan = recompute(snapshot, orders, departures, list(pending.values()),
+                             current['metrics']['solver_version'], retained=retained)
+
+    with edits.transaction(db):
+        claim_version(db, pid, header)
+        project = get_project(db, pid)
+        if unavailable(db, project):
+            raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '求解中或已派单，不能更改司机约束')
+        driver = db.get(Driver, did)
+        for key, value in values.items():
+            setattr(driver, key, json.dumps(value or []) if key == 'breaks' else value)
+        if plan is not None:
+            snapshot['project']['version'] = project.version
+            edits.append_version(db, db.get(Solution, sid), snapshot, stored, plan)
+        response = {'item': serialize(driver), 'version': project.version, 'project_id': pid}
+    return response
 
 
 def lock(db, pid, ids, locked, header):

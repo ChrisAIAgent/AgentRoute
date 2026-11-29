@@ -6,6 +6,36 @@ from sqlalchemy.orm import declarative_base
 Base = declarative_base()
 
 
+class EngineReview(Base):
+    __tablename__ = "engine_review"
+
+    id = Column(Text, primary_key=True)
+    project_id = Column(Integer, nullable=False)
+    snapshot = Column(Text, nullable=False)
+    submission = Column(Text)
+    submitted_at = Column(Text)
+
+
+class DriverAddressLocation(Base):
+    __tablename__ = 'driver_address_location'
+
+    id = Column(Integer, primary_key=True)
+    city = Column(Text, nullable=False)
+    name = Column(Text, nullable=False)
+    lat = Column(Float, nullable=False)
+    lng = Column(Float, nullable=False)
+    version = Column(Integer, nullable=False, default=0)
+
+
+class DriverAddressAlias(Base):
+    __tablename__ = 'driver_address_alias'
+
+    key = Column(Text, primary_key=True)
+    address = Column(Text, nullable=False)
+    location_id = Column(Integer, ForeignKey('driver_address_location.id', ondelete='CASCADE'),
+                         nullable=False, index=True)
+
+
 def timestamp():
     # Audit timestamps only; business times are minute integers.
     return datetime.now(timezone.utc).isoformat()
@@ -23,8 +53,8 @@ class Project(Base):
     options = Column(Text, nullable=False, default="{}")
     settings = Column(Text, nullable=False, default="{}")
     version = Column(Integer, nullable=False, default=0)
-    depot_lat = Column(Float, nullable=False, default=45.40021)
-    depot_lng = Column(Float, nullable=False, default=-73.51757)
+    depot_lat = Column(Float)
+    depot_lng = Column(Float)
     active_solution_id = Column(Integer)
     created_at = Column(Text, nullable=False, default=timestamp)
     updated_at = Column(Text, nullable=False, default=timestamp)

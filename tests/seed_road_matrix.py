@@ -19,7 +19,8 @@ from app.services.solutions import capture_inputs
 engine = make_engine(os.environ['CHRISDISPATCH_DATABASE_URL'])
 migrate(engine)
 with Session(engine) as db:
-    project = create_project(db, {'name': '路网矩阵验收', 'plan_date': '2026-11-19'})
+    depot = {'depot_lat': 45.40021, 'depot_lng': -73.51757}
+    project = create_project(db, {'name': '路网矩阵验收', 'plan_date': '2026-11-19', **depot})
     pid = project['id']
     driver = Driver(project_id=pid, seq=1, name='RM-1', person_key='RM-1',
                     capacity=0, shift_start=480, shift_end=1200, start_address='depot')
@@ -35,7 +36,7 @@ with Session(engine) as db:
     plan = recompute(snapshot, {driver.id: [v.id for v in visits]}, {driver.id: 480}, [], 'seed')
     result = save_plan(db, snapshot, options, plan)
 
-    perf = create_project(db, {'name': '路网性能150', 'plan_date': '2026-11-19'})
+    perf = create_project(db, {'name': '路网性能150', 'plan_date': '2026-11-19', **depot})
     perf_pid = perf['id']
     for k in range(6):
         db.add(Driver(project_id=perf_pid, seq=k+1, name=f'PERF-{k+1}', person_key=f'PERF-{k+1}',

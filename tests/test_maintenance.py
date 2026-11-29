@@ -17,7 +17,8 @@ def test_snapshot_before_solve_restore_and_retention(tmp_path, small_snapshot):
     url = f'sqlite:///{path.as_posix()}'
     maintenance = Maintenance(path)
     with TestClient(create_app(url)) as client:
-        project = client.post('/api/projects', json={'name': 'Before solve', 'plan_date': '2026-11-17'}).json()
+        depot = {key: small_snapshot['project'][key] for key in ('depot_lat', 'depot_lng')}
+        project = client.post('/api/projects', json={'name': 'Before solve', 'plan_date': '2026-11-17', **depot}).json()
         load_small(client, project, small_snapshot)
         for _ in range(10):
             maintenance.snapshot()

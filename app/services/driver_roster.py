@@ -7,6 +7,7 @@ from app.services import solution_edits as edits
 from app.services.manual_plan import recompute
 from app.services.projects import claim_version, get_project, serialize
 from app.services.settings import unavailable
+from app.services.driver_locations import missing_endpoints, uses_project_depot
 
 
 def change_roster(db, pid, header, *, values=None, did=None):
@@ -22,6 +23,11 @@ def change_roster(db, pid, header, *, values=None, did=None):
         claim_version(db, pid, header)
         if values is not None:
             seq = db.scalar(select(func.max(Driver.seq)).where(Driver.project_id == pid)) or 0
+            values['start_address'] = values['start_address'].strip()
+            missing = missing_endpoints(values, serialize(project))
+            if missing:
+                hint = '，或在设置里填写项目仓库' if uses_project_depot(values) else ''
+                raise AppError(422, 'E_DRIVER_LOCATION', f'请填写有效的发车纬度和经度{hint}')
             driver = Driver(**values, project_id=pid, person_key=values['name'], seq=seq + 1)
             db.add(driver)
         else:

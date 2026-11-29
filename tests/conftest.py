@@ -23,7 +23,8 @@ def client(tmp_path):
 
 @pytest.fixture
 def project(client):
-    response = client.post('/api/projects', json={'name': '阶段1验证', 'plan_date': '2026-11-17'})
+    response = client.post('/api/projects', json={'name': '阶段1验证', 'plan_date': '2026-11-17',
+                                                  'depot_lat': 45.40021, 'depot_lng': -73.51757})
     assert response.status_code == 201, response.text
     return response.json()
 

@@ -47,3 +47,67 @@ def test_migration_roundtrip(client):
         assert 'visit' not in inspect(connection).get_table_names()
         command.upgrade(config, 'head')
         assert 'visit' in inspect(connection).get_table_names()
+
+
+def test_optional_project_depot_resolves_existing_draft(client):
+    response = client.post('/api/projects', json={'name': 'No city default', 'plan_date': '2026-11-29'})
+    assert response.status_code == 201
+    project = response.json()
+    assert (project['depot_lat'], project['depot_lng']) == (None, None)
+    base = f"/api/projects/{project['id']}"
+    bad = client.patch(base, json={'depot_lat': 45.4}, headers={'If-Match': '0'})
+    assert bad.status_code == 422
+    assert client.get(base).json()['version'] == 0
+
+    drivers = preview(
+        client, project, 'drivers.csv',
+        b'Driver Name,Shift Start,Shift End,Start Address,Start Latitude,Start Longitude,End Latitude,End Longitude\n'
+        b'Fallback,08:00,20:00,,,,,\n'
+        b'Explicit,08:00,20:00,Driver depot,45.41,-73.51,45.43,-73.53\n',
+        'drivers',
+    )
+    assert drivers['warnings'] == 1 and '项目仓库均未填写' in drivers['issues'][0]['message']
+    assert commit(client, project, drivers).is_success
+    stops = preview(client, project, 'stops.csv',
+                    b'Name,Latitude,Longitude,Duration\nA,45.42,-73.52,10\nB,45.43,-73.54,10\n')
+    assert commit(client, project, stops, 1).is_success
+
+    def active():
+        sid = client.get(base).json()['current_solution']
+        return client.get(f'/api/solutions/{sid}').json()
+
+    def update_depot(plan, lat, lng):
+        return client.patch(base, json={'depot_lat': lat, 'depot_lng': lng},
+                            headers={'If-Match': str(plan['project_version'])})
+
+    def assign(plan, vid, driver):
+        return client.patch(f"/api/solutions/{plan['id']}/steps",
+                            json={'moves': [{'visit_id': vid, 'driver_id': driver['id']}]},
+                            headers={'If-Match': str(plan['project_version'])})
+
+    draft = active()
+    fallback, explicit = draft['drivers']
+    a, b = [item['visit_id'] for item in draft['unserved']]
+    rejected = assign(draft, a, fallback)
+    assert rejected.status_code == 422
+    assert rejected.json()['detail']['drivers'][0]['project_depot_missing']
+    accepted = assign(draft, b, explicit)
+    assert accepted.is_success
+    assert accepted.json()['drivers'][1]['route_end'] == [45.43, -73.53]
+
+    assert update_depot(active(), 45.4, -73.5).is_success
+    routed = assign(active(), a, fallback)
+    assert routed.is_success
+    original_fallback, original_explicit = routed.json()['drivers']
+    assert original_fallback['route_start'] == [45.4, -73.5]
+
+    assert update_depot(active(), 45.5, -73.6).is_success
+    changed_fallback, unchanged_explicit = active()['drivers']
+    assert changed_fallback['route_start'] == [45.5, -73.6]
+    assert changed_fallback['steps'][1]['distance_m'] != original_fallback['steps'][1]['distance_m']
+    assert unchanged_explicit['route_start'] == original_explicit['route_start']
+    assert unchanged_explicit['steps'][1]['distance_m'] == original_explicit['steps'][1]['distance_m']
+
+    assert update_depot(active(), None, None).is_success
+    assert active()['drivers'][0]['route_start'] is None
+    assert client.get(f'{base}/export/solution').json()['code'] == 'E_EXPORT_BLOCKED'

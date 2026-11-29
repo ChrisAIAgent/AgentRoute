@@ -8,7 +8,7 @@ import {readScene, saveScene} from '../lib/scene';
 import StopSearch from './StopSearch';
 import AssignDriverPicker from './AssignDriverPicker';
 import TacAssistant from './TacAssistant';
-import type {Project, Solution, RoadRoute} from '../types';
+import type {Project, Solution, RoadRoute, PlannedDriver} from '../types';
 import type {Move} from '../lib/drag';
 
 export interface MapHandle {
@@ -41,6 +41,11 @@ interface Props {
   showRoads: boolean;
   onShowRoadsChange: (value:boolean)=>void;
   onTacApplied?: ()=>void;
+}
+
+function routeEndpoints(driver: PlannedDriver) {
+  return (driver.route_location_stale ? [] : [driver.route_start, driver.route_end])
+    .flatMap(point => point ? [{lat: point[0], lng: point[1]}] : []);
 }
 
 export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, onHover, onTacApplied}: Props, ref) {
@@ -85,10 +90,9 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
       const driver = solutionRef.current.drivers.find(d => d.id === driverId);
       if (!driver) return;
       const points = driver.steps.flatMap(s => s.visit?.lat != null && s.visit.lng != null ? [{lat: s.visit.lat, lng: s.visit.lng}] : []);
-      const depot = {lat: driver.start_lat ?? project.depot_lat ?? 45.40021, lng: driver.start_lng ?? project.depot_lng ?? -73.51757};
-      adapter.current?.fitPoints([depot, ...points]);
+      adapter.current?.fitPoints([...routeEndpoints(driver), ...points]);
     },
-  }), [project.depot_lat, project.depot_lng]);
+  }), []);
 
   useEffect(() => {
     const settings = JSON.parse(project.settings || '{}');
@@ -96,7 +100,12 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
     const saved = readScene(project.id).view;
     fitted.current = saved != null;
     adapter.current = map;
-    map.mount(host.current!, saved ? {lat: saved.lat, lng: saved.lng} : {lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757}, saved?.zoom ?? 10);
+    const firstStart = solutionRef.current.drivers.find(d => d.route_start && !d.route_location_stale)?.route_start;
+    const initial = firstStart ? {lat: firstStart[0], lng: firstStart[1]}
+      : project.depot_lat != null && project.depot_lng != null
+        ? {lat: project.depot_lat, lng: project.depot_lng} : null;
+    map.mount(host.current!, saved ? {lat: saved.lat, lng: saved.lng} : initial ?? {lat: 20, lng: 0},
+      saved?.zoom ?? (initial ? 10 : 2));
     setMapCorner(host.current!.querySelector<HTMLElement>(".leaflet-bottom.leaflet-right"));
     if (saved) map.restoreView({center: {lat: saved.lat, lng: saved.lng}, zoom: saved.zoom});
     return () => map.destroy();
@@ -106,11 +115,12 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
     const began = performance.now();
     const stops: StopMarker[] = [];
     const routes: RouteLine[] = [];
+    const depotKeys = new Set<string>();
     const styles = getComputedStyle(document.documentElement);
     solution.drivers.forEach((d, index) => {
       const color = driverColor(index, styles);
       const routeHidden = hidden.drivers.has(d.id);
-      const points = [{lat: d.start_lat ?? project.depot_lat ?? 45.40021, lng: d.start_lng ?? project.depot_lng ?? -73.51757}];
+      const points: {lat: number; lng: number}[] = [];
       for (const step of d.steps) {
         if (step.visit?.lat == null || step.visit.lng == null) continue;
         const v = step.visit;
@@ -119,19 +129,27 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
         if (!isStopVisible(v.id, d.id, hidden)) continue;
         stops.push({id: v.id, lat: v.lat!, lng: v.lng!, label: String(step.stop_number), color, name: v.name, preview: v});
       }
-      points.push({lat:d.end_lat ?? points[0].lat,lng:d.end_lng ?? points[0].lng});
-      if (!routeHidden) routes.push({points, color, driverId: d.id});
+      const [start, end] = routeEndpoints(d);
+      if (!routeHidden && points.length && start && end) {
+        routes.push({points: [start, ...points, end], color, driverId: d.id});
+        [start, end].forEach((point, side) => {
+          const key = `${point.lat},${point.lng}`;
+          if (depotKeys.has(key)) return;
+          depotKeys.add(key);
+          stops.push({id: -2 * d.id - side, ...point, label: '', color: '#fff',
+            name: `${d.name} · ${side === 0 ? '发车点' : '回仓点'}`, depot: true});
+        });
+      }
     });
     for (const u of solution.unserved) {
       if (u.visit?.lat != null && u.visit.lng != null && isStopVisible(u.visit.id, null, hidden)) stops.push({id: u.visit.id, lat: u.visit.lat, lng: u.visit.lng, label: '—', color: '#71858d', name: u.visit.name, preview: u.visit, unassigned: true});
     }
-    stops.push({id: -1, lat: project.depot_lat ?? 45.40021, lng: project.depot_lng ?? -73.51757, label: '', color: '#fff', name: 'Depot', depot: true});
     routesRef.current = routes;
     adapter.current?.setStops(stops, () => {
-      console.debug('dispatch-map-render', JSON.stringify({markers: stops.length - 1, routes: routes.length, elapsed_ms: performance.now() - began}));
+      console.debug('dispatch-map-render', JSON.stringify({markers: stops.length - depotKeys.size, routes: routes.length, elapsed_ms: performance.now() - began}));
       onRendered(solution.id);
     });
-    if (!fitted.current && stops.length > 1) {adapter.current?.fit();fitted.current = true;}
+    if (!fitted.current && stops.length) {adapter.current?.fit();fitted.current = true;}
   }, [solution.id, project.id, project.settings, project.depot_lat, project.depot_lng, onRendered, hidden.drivers, hidden.stops]);
 
   useEffect(() => adapter.current?.setCandidatePreview([]), [solution.id, solution.project_version, project.id]);
@@ -238,21 +256,19 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
         const target = solutionRef.current.drivers.find(d => d.id === targetId);
         if (!target) return;
         const points = target.steps.flatMap(s => s.visit?.lat != null && s.visit?.lng != null ? [{lat: s.visit.lat, lng: s.visit.lng}] : []);
-        const depot = {lat: target.start_lat ?? project.depot_lat ?? 45.40021, lng: target.start_lng ?? project.depot_lng ?? -73.51757};
-        adapter.current?.fitPoints([depot, ...points]);
+        adapter.current?.fitPoints([...routeEndpoints(target), ...points]);
       }}
       onClearPreview={() => adapter.current?.setCandidatePreview([])}
       onPreview={(driverId, order) => {
         const target = solution.drivers.find(item => item.id === driverId);
         if (!target) return;
-        const start = {lat: target.start_lat ?? project.depot_lat ?? 45.40021, lng: target.start_lng ?? project.depot_lng ?? -73.51757};
-        const end = {lat: target.end_lat ?? start.lat, lng: target.end_lng ?? start.lng};
+        const [start, end] = routeEndpoints(target);
         const stops = new Map(target.steps.map(step => [step.visit_id, step.visit]));
         const points = order.flatMap(id => {
           const visit = stops.get(id);
           return visit?.lat != null && visit.lng != null ? [{lat: visit.lat, lng: visit.lng}] : [];
         });
-        adapter.current?.setCandidatePreview(points.length === order.length ? [start, ...points, end] : []);
+        adapter.current?.setCandidatePreview(start && end && points.length === order.length ? [start, ...points, end] : []);
       }}
       onApplied={onTacApplied}/>
     <div className="map-selection-panel">

@@ -7,6 +7,7 @@ from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from app.errors import AppError
 from app.services.matrix import build_matrix, coordinate_ok
+from app.services.driver_locations import require_driver_locations
 from app.services.scheduler import build_plan, shift_end
 
 COST_SCALE = 1000  # Numerical representation only: km costs become metre costs.
@@ -90,10 +91,7 @@ def _solve_core(snapshot, options, progress=lambda phase:None):
     drivers,visits=snapshot['drivers'],snapshot['visits']
     if not drivers:
         raise AppError(422,'E_INFEASIBLE','没有司机，请先导入司机',{'constraints':[{'reason':'no_route','detail':'无司机趟次'}]})
-    for d in drivers:
-        p=snapshot['project']
-        if not coordinate_ok(d['start_lat'] if d['start_lat'] is not None else p['depot_lat'],d['start_lng'] if d['start_lng'] is not None else p['depot_lng']):
-            raise AppError(422,'E_INFEASIBLE','起点坐标不合法，请修正后重跑',{'constraints':[{'driver_id':d['id'],'reason':'no_route'}]})
+    require_driver_locations(drivers, snapshot['project'])
     matrix=build_matrix(snapshot)
     progress('matrix_ready')
     valid,unserved=[],[]
@@ -101,7 +99,15 @@ def _solve_core(snapshot, options, progress=lambda phase:None):
         reason,detail=individual_reason(v,i,drivers,matrix,len(visits),options['tw_mode'])
         if reason:
             if reason=='capacity':detail={'load':v['load'],'max_free_capacity':max((d['capacity'] for d in drivers),default=0),'message':detail}
-            elif reason=='shift':detail={'required_minutes':min(max(drivers[j]['shift_start']+matrix['travel'][len(visits)+j][i],v['tw_start'] or 0)+v['duration_min']+matrix['travel'][i][len(visits)+j]-drivers[j]['shift_start'] for j in range(len(drivers))),'max_free_minutes':max(shift_end(d)-d['shift_start'] for d in drivers),'message':detail}
+            elif reason=='shift':
+                needed = []
+                for j, driver in enumerate(drivers):
+                    start = len(visits) + j
+                    end = matrix['ends'][driver['id']]
+                    travel = matrix['vehicle_travel'].get(driver['id'], matrix['travel'])
+                    arrival = driver['shift_start'] + travel[start][i]
+                    needed.append(max(arrival, v['tw_start'] or 0) + v['duration_min'] + travel[i][end] - driver['shift_start'])
+                detail={'required_minutes':min(needed),'max_free_minutes':max(shift_end(d)-d['shift_start'] for d in drivers),'message':detail}
             elif reason=='time_window':detail={'earliest_arrival':min(d['shift_start']+matrix['travel'][len(visits)+j][i] for j,d in enumerate(drivers)),'tw_end':v['tw_end'],'message':detail}
             else:detail={'lat':v['lat'],'lng':v['lng'],'geocode_state':v.get('geocode_state'),'message':detail}
             unserved.append({'visit_id':v['id'],'reason':reason,'detail':detail,

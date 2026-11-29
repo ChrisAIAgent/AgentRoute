@@ -481,6 +481,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   },[localNotice,solution?.id]);
   const history = <PlanHistory activity={activity} canUndo={solution?.can_undo} canRedo={solution?.can_redo}
     canRevert={solution?.can_revert} busy={busy} act={navigateHistory}/>;
+  const driverLocationWarnings = solution?.warnings.filter(w => ['DRIVER_LOCATION_MISSING','DRIVER_LOCATION_STALE'].includes(w.code)) ?? [];
   return <DndContext sensors={sensors} collisionDetection={collision} measuring={measuring} autoScroll={{threshold:{x:0.05,y:0.06}}}
     onDragStart={e=>{gapCache.current.clear();startFrames();const id=Number(e.active.data.current?.visitId);setActiveId(id);setGroup(solution?dragGroup(solution,selected,id):[id]);setLanding(null);}}
     onDragMove={e=>{const m=candidate(e);setLanding(old=>JSON.stringify(old)===JSON.stringify(m)?old:m);}}
@@ -499,6 +500,9 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
       onExport={onExport} expanded={expanded} setExpanded={setExpanded}
       showDistance={showDistance} onShowDistance={setShowDistance}/>
     {(error||plan.error)&&<ViewState kind="error" hint="请检查当前方案，刷新后再试。">{plan.error||error}</ViewState>}
+    {driverLocationWarnings.length > 0 && <ViewState kind="error" hint={driverLocationWarnings[0].detail}>
+      {driverLocationWarnings.length} 条路线的起终点待核对
+    </ViewState>}
     {plan.busy&&<p role="status">正在保存方案…</p>}
     {renderingSolutionId!=null?<p role="status">方案渲染中…</p>:jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
     {solution?<>

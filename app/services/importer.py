@@ -14,6 +14,8 @@ from app.errors import AppError
 from app.models import Driver, Visit
 from app.services.projects import claim_version, get_project
 from app.services.validator import text, validate
+from app.services.driver_locations import coordinate_ok
+from app.services import driver_address_book
 
 ALIASES = COLUMN_ALIASES
 
@@ -80,7 +82,8 @@ class ImportStore:
             job["mapping"], job["raw"] = mapping, raw
             job["state"], job["done"], job["total"] = "validating", 0, len(raw)
             pattern = job["defaults"].get("placeholder_driver_pattern", DEFAULT_PLACEHOLDER_PATTERN)
-            rows, issues = validate(job["kind"], raw, mapping, lambda done: job.update(done=done), existing, pattern)
+            rows, issues = validate(job["kind"], raw, mapping, lambda done: job.update(done=done), existing, pattern,
+                                    project_depot_configured=job['defaults'].get('project_depot_configured', True))
             job.update(rows=rows, issues=issues, state="ready")
         except Exception as exc:
             job.update(state="failed", error=f"文件解析失败：{exc}；请检查格式后重新上传")
@@ -124,9 +127,12 @@ class ImportStore:
             raise ValueError("文件没有数据行")
         return raw
 
-    def snapshot(self, pid, key):
+    def snapshot(self, db, project, key):
         with self.lock:
-            job = self.get(pid, key)
+            job = self.get(project.id, key)
+            if job['kind'] == 'drivers' and job['state'] == 'ready':
+                _, issues, address_report = validate_import(db, project, job)
+                job.update(issues=issues, address_report=address_report)
             out = {k: v for k, v in job.items() if k not in ("created", "raw", "rows")}
             out["blockers"] = sum(i["level"] == "blocker" for i in job["issues"])
             out["warnings"] = sum(i["level"] == "warning" for i in job["issues"])
@@ -138,7 +144,38 @@ def start_preview(db, store, pid, kind, filename, content, mapping):
     project=get_project(db, pid)
     model = Driver if kind == "drivers" else Visit
     existing = list(db.scalars(select(model.name).where(model.project_id == pid)))
-    return store.start(pid, kind, filename, content, mapping, existing, json.loads(project.settings))
+    defaults = json.loads(project.settings)
+    defaults['project_depot_configured'] = coordinate_ok(project.depot_lat, project.depot_lng)
+    return store.start(pid, kind, filename, content, mapping, existing, defaults)
+
+
+def validate_import(db, project, job):
+    is_drivers = job['kind'] == 'drivers'
+    model = Driver if is_drivers else Visit
+    existing = list(db.scalars(select(model.name).where(model.project_id == project.id)))
+    pattern = json.loads(project.settings).get('placeholder_driver_pattern', DEFAULT_PLACEHOLDER_PATTERN)
+    addresses = driver_address_book.for_import(db) if is_drivers else None
+    rows, issues = validate(job['kind'], job['raw'], job['mapping'], existing=existing, placeholder_pattern=pattern,
+                            project_depot_configured=coordinate_ok(project.depot_lat, project.depot_lng),
+                            driver_addresses=addresses)
+    return rows, issues, addresses.report() if addresses else None
+
+
+def bind_addresses(db, store, project, key, data):
+    if (data.location_id is None) == (data.new_location is None):
+        raise AppError(422, 'E_VALIDATION', '请选择现有地点或填写一个新地点')
+    with store.lock:
+        job = store.get(project.id, key)
+        if job['kind'] != 'drivers' or job['state'] != 'ready':
+            raise AppError(409, 'IMPORT_NOT_READY', '请在待入库的司机表预览中绑定地址')
+        _, _, report = validate_import(db, project, job)
+        pending = {driver_address_book.address_key(item['address']): item['address'] for item in report['pending']}
+        selected = {driver_address_book.address_key(address) for address in data.addresses}
+        if not selected <= pending.keys():
+            raise AppError(409, 'E_DRIVER_ADDRESS_CONFLICT', '选中地址已变化，请刷新预览后核对')
+        driver_address_book.bind(db, [pending[key] for key in sorted(selected)],
+                                 location_id=data.location_id, new_location=data.new_location)
+        return store.snapshot(db, project, key)
 
 
 def commit(db, store, pid, key, header):
@@ -156,9 +193,8 @@ def _commit(db, store, pid, key, header):
             raise AppError(409, "IMPORT_NOT_READY", "预览尚未就绪或已提交，请重新预览")
         claim_version(db, pid, header)
         model = Driver if job["kind"] == "drivers" else Visit
-        existing = list(db.scalars(select(model.name).where(model.project_id == pid)))
-        pattern = json.loads(get_project(db,pid).settings).get("placeholder_driver_pattern", DEFAULT_PLACEHOLDER_PATTERN)
-        rows, issues = validate(job["kind"], job["raw"], job["mapping"], existing=existing, placeholder_pattern=pattern)
+        project = get_project(db, pid)
+        rows, issues, _ = validate_import(db, project, job)
         if any(i["level"] == "blocker" for i in issues):
             db.rollback()
             raise AppError(422, "E_VALIDATION", "存在阻断项，请修正源表或列映射后重试", {"issues": issues})
