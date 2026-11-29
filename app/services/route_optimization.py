@@ -1,9 +1,34 @@
 """Deterministic local VRPTW insertion and fixed-membership TSP search."""
 from itertools import islice
+from math import cos, hypot, radians
 
+from app import engine_versions
 from app.schemas import SolveWeights
-from app.services.matrix import build_matrix
+from app.services.matrix import build_matrix, coordinate_ok
+from app.services.route_pipeline import FixedRoute, optimize
 from app.services.scheduler import lay_out_route, shift_end
+
+
+def delivery_progress(visits, order):
+    """Project stops along an evident one-way sweep from the original first stop."""
+    if len(order) < 3 or any(not coordinate_ok(visits[vid].get("lat"), visits[vid].get("lng"))
+                             for vid in order):
+        return {}
+    start = visits[order[0]]
+    metres_per_degree = 111_195
+    longitude_scale = metres_per_degree*cos(radians(start["lat"]))
+    points = {
+        vid: ((visits[vid]["lng"]-start["lng"])*longitude_scale,
+              (visits[vid]["lat"]-start["lat"])*metres_per_degree)
+        for vid in order
+    }
+    x, y = max(points.values(), key=lambda point: hypot(*point))
+    length = hypot(x, y)
+    # A point cloud spread across multiple directions has no reliable sweep axis.
+    if length < 2_000 or any(abs(px*y-py*x) > length*length/3 for px, py in points.values()):
+        return {}
+    progress = {vid: (px*x+py*y)/length for vid, (px, py) in points.items()}
+    return progress if min(progress.values()) >= -250 else {}
 
 
 def reversals(order):
@@ -22,15 +47,80 @@ def relocations(order):
                     yield remaining[:gap] + block + remaining[gap:]
 
 
+def baseline_relocations(order):
+    # Visit every part of the route and all block widths before searching
+    # longer moves, so the budget does not favor the first few stops.
+    size = len(order)
+    for distance in range(1, size):
+        for width in range(1, min(3, size-1)+1):
+            for begin in range(size-width+1):
+                end = begin+width
+                if begin >= distance:
+                    gap = begin-distance
+                    yield order[:gap]+order[begin:end]+order[gap:begin]+order[end:]
+                if end+distance <= size:
+                    gap = end+distance
+                    yield order[:begin]+order[end:gap]+order[begin:end]+order[gap:]
+
+
+def entry_relocations(route, order):
+    # Preserve nearby entry choices, then add ready stops close to the depot
+    # and the ready stop with the earliest close.
+    ready = [
+        vid for vid in order
+        if route.visits[vid]["tw_start"] is None
+        or route.visits[vid]["tw_start"] <= route.departure+route.travel[route.depot][route.indices[vid]]
+    ]
+    nearby = sorted(ready, key=lambda vid: (route.travel[route.depot][route.indices[vid]], vid))[:2]
+    early = sorted(
+        (vid for vid in ready if route.visits[vid]["tw_end"] is not None),
+        key=lambda vid: (route.visits[vid]["tw_end"], vid),
+    )[:1]
+    for first in dict.fromkeys((*order[1:3], *nearby, *early)):
+        if first == order[0]:
+            continue
+        tail = tuple(vid for vid in order if vid != first)
+        yield (first, *tail)
+        for moved in islice(baseline_relocations(tail), 96):
+            yield (first, *moved)
+
+
+def corridor_pickups(route, order):
+    steps = route.steps(order)
+    for position, (anchor, following) in enumerate(zip(order, order[1:])):
+        zone = route.zones[anchor]
+        street = route.streets[anchor]
+        if zone == route.zones[following] and street == route.streets[following]:
+            continue
+        a, b = route.indices[anchor], route.indices[following]
+        direct = route.travel[a][b]
+        nearby = []
+        for later in range(position+2, len(order)):
+            vid = order[later]
+            k = route.indices[vid]
+            drive = route.travel[a][k]
+            extra = drive+route.travel[k][b]-direct
+            same_group = route.zones[vid] == zone or (street is not None and route.streets[vid] == street)
+            if drive > 4 or extra > (3 if same_group else 1) or route.metres[a][k] > 1_250:
+                continue
+            opening = route.visits[vid]["tw_start"]
+            if opening is not None and steps[anchor]["finish_min"]+drive < opening:
+                continue
+            nearby.append((extra, drive, later))
+        for _, _, later in sorted(nearby)[:2]:
+            yield order[:position+1]+(order[later],)+order[position+1:later]+order[later+1:]
+
+
 class LocalRoutes:
-    def __init__(self, snapshot, departures, options):
+    def __init__(self, snapshot, departures, options, *, matrix=None):
         self.visits = {v['id']: v for v in snapshot['visits']}
         self.drivers = {d['id']: d for d in snapshot['drivers']}
         self.departures = departures
         self.indices = {vid: i for i, vid in enumerate(self.visits)}
         self.indices.update({('depot', did): len(self.visits)+i for i, did in enumerate(self.drivers)})
-        self.matrix = build_matrix(snapshot)
+        self.matrix = build_matrix(snapshot) if matrix is None else matrix
         self.weights = SolveWeights.model_validate(options.get('weights', {}))
+        self.version = engine_versions.LOCAL_ENGINE_VERSION
 
     def score(self, did, sequence):
         driver = self.drivers[did]
@@ -54,6 +144,35 @@ class LocalRoutes:
     def sort(self, did, order, latest=None):
         if len(order) < 2:
             return order
+        if self.version == engine_versions.LEGACY_LOCAL_ENGINE_VERSION:
+            return self.legacy_sort(did, order, latest)
+        return self.ranked_search(did, order, latest)["selected"]["order"]
+
+    def ranked_search(self, did, order, latest=None):
+        driver = self.drivers[did]
+        departure = self.departures.get(did, driver['shift_start'])
+        original = tuple(order)
+        route = FixedRoute(driver, self.visits, self.indices, self.matrix, departure, original)
+        legacy = self.legacy_sort(did, original, latest)
+        # Evaluate edits around the starting route even when the cost-based search
+        # would discard them before looking at closing slack.
+        candidates = [('cost_search', legacy)]
+        for candidate in islice(baseline_relocations(original), 1_400):
+            candidates.append(('baseline_relocation', candidate))
+        candidates.extend(('reverse_tail', original[:split]+original[split:][::-1])
+                          for split in range(1, len(original)-1))
+        candidates.extend(('entry_relocation', candidate) for candidate in entry_relocations(route, original))
+        for seed in dict.fromkeys((original, tuple(legacy))):
+            candidates.extend(('corridor_pickup', candidate)
+                              for candidate in islice(corridor_pickups(route, seed), 48))
+        road_ready = self.matrix.get("source") == "osrm" and not self.matrix.get("fallback_cells")
+        return optimize(route, archives=candidates, generate=False,
+                        max_candidates=len(candidates)+1, latest=latest,
+                        direction_progress=delivery_progress(self.visits, original) if road_ready else None)
+
+    def legacy_sort(self, did, order, latest=None, *, evaluated=None):
+        if len(order) < 2:
+            return order
         original = tuple(order)
         # Score each full permutation at most once during this request.
         scores = {}
@@ -72,7 +191,7 @@ class LocalRoutes:
         # Include the previous algorithm's result even on routes that exhaust the new budget.
         for _ in range(2):
             cost, candidate = min(
-                ((self.cost(did, route, latest), route) for route in reversals(legacy)),
+                ((score(route), route) for route in reversals(legacy)),
                 key=lambda result: result[0],
             )
             if cost >= legacy_cost:
@@ -110,6 +229,8 @@ class LocalRoutes:
             candidate = self._improve(seed, score, budget)
             if score(candidate) < score(best):
                 best = candidate
+        if evaluated is not None:
+            evaluated.update(scores)
         return list(best)
 
     @staticmethod

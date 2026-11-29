@@ -42,6 +42,10 @@ export default function PlanFooter({solution,distanceUnit,timeUnit,warningText,h
       <span title="未分配停点数">未分配 {solution.unserved.length}</span>
       <span title="方案总里程">{displayDistance(solution.metrics.total_distance_km,distanceUnit)}</span>
       <span className="mode-chip" title={modeTitle}>{modeLabel}</span>
+      {metrics.local_engine && <span className="mode-chip"
+        title={`生成此方案版本时，${metrics.local_engine.driver_ids.length} 辆车使用了 ${metrics.local_engine.name} ${metrics.local_engine.version}`}>
+        本次局部优化 {metrics.local_engine.version}
+      </span>}
       <span title="方案总时长">{displayDuration(solution.metrics.total_time_min,timeUnit)}</span>
       <span title="迟到单数 / 迟到分钟">迟到 {solution.metrics.late_count} 单 · {solution.metrics.late_minutes} 分</span>
       <span className="footer-warning-wrap" ref={pop}>

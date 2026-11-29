@@ -2,6 +2,9 @@ import csv
 import io
 from time import perf_counter
 
+from app import engine_versions
+from app.services.route_optimization import LocalRoutes
+
 from conftest import commit, preview, xlsx
 from test_jobs import load_small
 
@@ -90,3 +93,31 @@ def test_local_sort_30_points_reports_soft_lateness(client, project, small_snaps
     assert set(visits(sorted_plan['drivers'][0])) == set(ids)
     assert any(w['code']=='LATE' and w['visit_id']==ids[-1] for w in sorted_plan['warnings'])
     assert any(w['code']=='OVER_CAPACITY' and w['driver_id']==did for w in sorted_plan['warnings'])
+
+
+def test_engine_switch_reports_running_version_and_preserves_saved_version(client, project, small_snapshot, monkeypatch):
+    load_small(client, project, small_snapshot)
+    draft = active(client, project)
+    did = draft['drivers'][0]['id']
+    moves = [{'visit_id': row['visit_id'], 'driver_id': did} for row in draft['unserved'][:4]]
+
+    monkeypatch.setattr(engine_versions, 'LOCAL_ENGINE_VERSION', engine_versions.DEFAULT_LOCAL_ENGINE_VERSION)
+    assert client.get('/api/engines').json()['local']['version'] == 'v1.0'
+    optimized = action(client, draft, 'steps', {'moves': moves, 'optimize': True})
+    assert optimized['metrics']['local_engine'] == {
+        'name': 'ChrisDispatchEngine', 'version': 'v1.0', 'driver_ids': [did],
+    }
+
+    monkeypatch.setattr(engine_versions, 'LOCAL_ENGINE_VERSION', engine_versions.LEGACY_LOCAL_ENGINE_VERSION)
+    assert client.get('/api/engines').json()['local']['version'] == 'legacy'
+    saved = client.get(f"/api/solutions/{optimized['id']}").json()
+    assert saved['metrics']['local_engine'] == optimized['metrics']['local_engine']
+    assert visits(saved['drivers'][0]) == visits(optimized['drivers'][0])
+
+    def unexpected_ranked_search(*args, **kwargs):
+        raise AssertionError('legacy must skip ranked search')
+
+    monkeypatch.setattr(LocalRoutes, 'ranked_search', unexpected_ranked_search)
+    fallback = action(client, saved, 'optimize-routes', {'driver_ids': [did]})
+    assert fallback['metrics']['local_engine']['version'] == 'legacy'
+    assert set(visits(fallback['drivers'][0])) == set(visits(saved['drivers'][0]))

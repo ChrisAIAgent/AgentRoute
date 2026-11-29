@@ -3,6 +3,7 @@ import json
 from contextlib import contextmanager
 from sqlalchemy import select, delete, func
 from app.config import retired_placeholder_name
+from app.engine_versions import local_engine_identity
 from app.errors import AppError
 from app.models import Driver, Solution, Step, Visit
 from app.services.projects import claim_version, get_project, serialize
@@ -194,6 +195,8 @@ def move(db, sid, moves, header, *, optimize=False, on_saved=None):
             touched.update(recipients)
         retained = {d['id']: d for d in current['drivers'] if d['id'] not in touched} if optimize else None
         plan = recompute(snapshot, orders, departures, list(remaining.values()), current['metrics']['solver_version'], retained=retained)
+        if optimize and recipients:
+            plan['metrics']['local_engine'] = {**local_engine_identity(engine.version), 'driver_ids': sorted(recipients)}
         saved = complete(db, append_version(db, row, snapshot, stored, plan))
         if on_saved:
             on_saved(saved)
@@ -255,6 +258,7 @@ def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None):
         if visit_ids is None:
             retained.update({d['id']: d for d in current['drivers'] if not orders[d['id']]})
         plan = recompute(snapshot, orders, departures, list(pending.values()), current['metrics']['solver_version'], retained=retained)
+        plan['metrics']['local_engine'] = {**local_engine_identity(engine.version), 'driver_ids': targets}
         return complete(db, append_version(db, active, snapshot, stored, plan))
 
 

@@ -2,6 +2,7 @@ import TacModelSettings from '../components/TacModelSettings';
 import './settings-swiss.css';
 import {useEffect, useState, type FormEvent} from 'react';
 import {api} from '../api';
+import {LOCAL_ENGINE_NAME, type EngineCatalog} from '../branding';
 import type {Project} from '../types';
 import ViewState from '../components/ViewState';
 
@@ -31,7 +32,10 @@ const choices: Record<string, [string,string][]> = {
   language: [['zh','中文'],['en','English']],
 };
 
-export default function Settings({project, changed, onError}: {project:Project; changed:()=>Promise<void>; onError:(error:unknown)=>void}) {
+export default function Settings({project, changed, onError, engines, engineStatusUnavailable}: {
+  project:Project; changed:()=>Promise<void>; onError:(error:unknown)=>void;
+  engines?:EngineCatalog; engineStatusUnavailable:boolean;
+}) {
   const [values,setValues] = useState<Values | null>(null);
   const [version,setVersion] = useState(project.version);
   const [disabled,setDisabled] = useState('');
@@ -64,7 +68,17 @@ export default function Settings({project, changed, onError}: {project:Project; 
   return <div className="settings-page"><form onSubmit={save} className="settings-form settings-swiss">
     <h1>{values.language === 'en' ? 'Settings' : '设置'}</h1>
     {disabled && <p role="status">SETTINGS_CANNOT_BE_CHANGED：求解中或方案已派单，设置不可更改</p>}
-    <fieldset><legend>距离与 ETA</legend><p>优先使用 OSRM 路网。路网不可用时使用几何估算，方案底栏会显示实际计算来源。</p></fieldset>
+    <fieldset><legend>路线引擎</legend>
+      {engines ? <>
+        <p>当前圈选引擎 <strong>{engines.local.name} {engines.local.version}</strong></p>
+        {engines.releases.map(release => <p key={release.version}>
+          {release.version} · {release.summary}{release.version === engines.local.version ? '（当前）' : '（可切换）'}
+        </p>)}
+        <p>整项目重新优化 {engines.global.name} {engines.global.version}</p>
+        <p>路网 {engines.road.name} · {engines.road.configured ? '已配置' : '未配置'}</p>
+      </> : <p>{LOCAL_ENGINE_NAME} · {engineStatusUnavailable ? '运行版本暂不可用' : '正在读取运行版本…'}</p>}
+      <p>距离与 ETA 优先使用 OSRM 路网。路网不可用时使用几何估算，方案底栏会显示实际计算来源。</p>
+    </fieldset>
     {groups.map(([title, fields]) => <fieldset key={title} disabled={busy || Boolean(disabled)}><legend>{title}</legend>
       {fields.map(key => <label key={key}>{values.language === 'en' ? key.replaceAll('_',' ') : labels[key]}
         {choices[key] ? <select value={String(values[key])} onChange={e => setValues({...values,[key]:e.target.value})}>{choices[key].map(([value,label]) => <option value={value} key={value}>{label}</option>)}</select> :

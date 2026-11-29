@@ -11,6 +11,7 @@ services:
       CHRISDISPATCH_AUTH_PASSWORD: ${AUTH_PASS:?Set AUTH_PASS}
       CHRISDISPATCH_AUTH_SECURE: "1"
       CHRISDISPATCH_OSRM_URL: http://osrm:5000
+      CHRISDISPATCH_LOCAL_ENGINE_VERSION: ${CHRISDISPATCH_LOCAL_ENGINE_VERSION:-v1.0}
     volumes:
       - ./data:/app/data
       - ./agent/cities:/app/agent/cities:ro

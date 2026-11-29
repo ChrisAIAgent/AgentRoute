@@ -1,4 +1,9 @@
-from app.services.route_optimization import LocalRoutes, relocations
+from types import SimpleNamespace
+
+import pytest
+
+from app.services.route_optimization import LocalRoutes, corridor_pickups, delivery_progress, relocations
+from app.services.route_pipeline import FixedRoute, optimize
 from app.services.scheduler import lay_out_route
 
 
@@ -47,6 +52,50 @@ def test_or_opt_moves_contiguous_blocks_forward_and_backward():
     assert (3, 4, 5, 6, 1, 2) in options
     assert (4, 5, 6, 1, 2, 3) in options
     assert (1, 2, 3, 4, 5, 6) not in options
+
+
+def test_corridor_pickup_reclaims_open_stop_before_leaving_zone():
+    travel = [[0, 6, 2, 2], [6, 0, 5, 5], [2, 5, 0, 1], [2, 5, 1, 0]]
+    order = (0, 1, 2, 3)
+    route = SimpleNamespace(
+        indices={vid: vid for vid in order},
+        zones={0: 0, 1: 1, 2: 0, 3: 0},
+        streets=dict.fromkeys(order),
+        travel=travel,
+        metres=[[minutes * 150 for minutes in row] for row in travel],
+        visits={0: {}, 1: {}, 2: {"tw_start": 660}, 3: {"tw_start": 700}},
+        steps=lambda sequence: {vid: {"finish_min": 670} for vid in sequence},
+    )
+    options = list(corridor_pickups(route, order))
+    assert (0, 2, 1, 3) in options
+    assert (0, 3, 1, 2) not in options
+
+
+@pytest.mark.parametrize(("close", "extra_metres", "verdict"), [
+    (None, 0, "SELECTED"),
+    (702, 0, "ADDS_RED_STOP"),
+    (None, 3_000, "KEEP_ORIGINAL_NEGLIGIBLE_GAIN"),
+])
+def test_delivery_direction_rewards_clear_progress_without_risk_or_detour(close, extra_metres, verdict):
+    original, forward = (1, 2, 3, 4), (1, 4, 3, 2)
+    visits = {
+        vid: dict(id=vid, lat=lat, lng=-73.5, tw_start=None,
+                  tw_end=close if vid == 2 else None, duration_min=5, load=1)
+        for vid, lat in zip(original, (45.4, 45.43, 45.42, 45.41))
+    }
+    driver = dict(id=1, capacity=10, shift_start=660, shift_end=1200)
+    positions = [0, 3, 2, 1, 1]
+    travel = [[abs(a-b)*5 for b in positions] for a in positions]
+    metres = [[minutes*120 for minutes in row] for row in travel]
+    metres[1][4] += extra_metres
+    indices = {vid: i for i, vid in enumerate(original)}
+    indices["depot", 1] = 4
+    route = FixedRoute(driver, visits, indices, dict(travel=travel, metres=metres), 660, original)
+    result = optimize(route, archives=[("reverse_tail", forward)], generate=False,
+                      direction_progress=delivery_progress(visits, original))
+    candidate = result["diagnostics"]["verdicts"][1]
+    assert candidate["code"] == verdict
+    assert result["selected"]["order"] == list(forward if verdict == "SELECTED" else original)
 
 
 def test_assign_keeps_capacity_and_shift_reasons():

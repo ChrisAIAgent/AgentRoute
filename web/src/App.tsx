@@ -3,6 +3,7 @@ import SessionGate from "./components/SessionGate";
 import { api, ApiError } from './api';
 import { Project } from './types';
 import PageLayout from './components/PageLayout';
+import type { EngineCatalog } from './branding';
 import type {PlanningHandoff} from './pages/QuickPlanning';
 import Projects from './pages/Projects';
 import ViewState from './components/ViewState';
@@ -41,6 +42,15 @@ function Workspace(){
   const [project,setProject]=useState<Project|null>(null),[error,setError]=useState(''),[refreshKey,setRefreshKey]=useState(0);
   const [loadedId,setLoadedId]=useState<number|null>(null);
   const [inputKey,setInputKey]=useState(0);
+  const [engines,setEngines]=useState<EngineCatalog>();
+  const [engineStatusUnavailable,setEngineStatusUnavailable]=useState(false);
+
+  useEffect(()=>{
+    let active=true;
+    api<EngineCatalog>('/engines').then(value=>{if(active)setEngines(value);})
+      .catch(()=>{if(active)setEngineStatusUnavailable(true);});
+    return()=>{active=false;};
+  },[]);
 
   useEffect(()=>{
     localStorage.setItem(PAGE_ZOOM_KEY, String(pageZoom));
@@ -116,7 +126,7 @@ function Workspace(){
     :management==='upload'?<Upload key={`${project!.id}:${uploadKind ?? 'any'}`} project={project!} fixedKind={uploadKind} onError={onError} complete={async kind=>{await inputsChanged();navigate(kind==='visits'?'stops':'drivers');}}/>
     :null;
 
-  return <PageLayout view={uploadSource ?? route.view} uploading={route.view==='upload'} project={project} navigate={navigate} zoom={pageZoom} onZoom={setPageZoom}>
+  return <PageLayout view={uploadSource ?? route.view} uploading={route.view==='upload'} project={project} navigate={navigate} zoom={pageZoom} onZoom={setPageZoom} engine={engines?.local}>
     <Suspense fallback={<ViewState kind="loading">正在加载页面…</ViewState>}>
     {error&&<ViewState kind="error" hint="请按提示检查数据或刷新后重试。若仍失败，可在设置下载诊断包。">{error}</ViewState>}
     {route.view==='projects'&&<Projects refreshKey={refreshKey} onError={onError} open={open} onPlanning={()=>navigate('planning')} onQuickPlanning={()=>navigate('quick-planning')}/>}
@@ -126,7 +136,8 @@ function Workspace(){
       <Timeline key={project.id} project={project} changed={refresh} inputKey={inputKey} onError={onError} onExport={()=>navigate('export')}
         manage={manageNode} manageTitle={manageTitle} onBack={()=>navigate(uploadSource ?? 'plan')}
         manageBackLabel={uploadSource === 'stops' ? '返回停点' : uploadSource === 'drivers' ? '返回司机' : undefined}/>}
-    {project&&route.view==='settings'&&<Settings project={project} changed={refresh} onError={onError}/>}
+    {project&&route.view==='settings'&&<Settings project={project} changed={refresh} onError={onError}
+      engines={engines} engineStatusUnavailable={engineStatusUnavailable}/>}
     {project&&route.view==='export'&&<Export project={project} onError={onError}/>}
     {route.project!=null&&!project&&!error&&<ViewState kind="loading">加载项目…</ViewState>}
     </Suspense>

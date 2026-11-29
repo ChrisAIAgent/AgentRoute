@@ -53,7 +53,7 @@ def lay_out_route(driver, ordered_visit_ids, visits, indices, matrix, departure,
             waiting = max(0, start - arrival)
             wait_min += waiting
             if waiting:
-                waiting_stops.append({'visit_id': vid, 'name': visit['name'], 'wait_min': waiting,
+                waiting_stops.append({'visit_id': vid, 'name': visit.get('name', str(vid)), 'wait_min': waiting,
                                       'arrival_min': arrival, 'opening_min': opening})
         if start_overrides is None:
             for begin, end in windows:

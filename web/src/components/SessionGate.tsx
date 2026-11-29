@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError } from '../api';
+import { PRODUCT_NAME } from '../branding';
 import './session.css';
 
 export default function SessionGate({ children }: { children: ReactNode }) {
@@ -41,9 +42,9 @@ export default function SessionGate({ children }: { children: ReactNode }) {
 
   if (authenticated) return children;
   return <main className="session-page">
-    <header className="session-brand">ChrisDispatch</header>
+    <header className="session-brand">{PRODUCT_NAME}</header>
     <section className="session-panel" aria-labelledby="session-title">
-      <h1 id="session-title">登录 ChrisDispatch</h1>
+      <h1 id="session-title">登录 {PRODUCT_NAME}</h1>
       {authenticated === undefined ? (error ?
         <button onClick={() => void checkSession()}>重试</button> : <p role="status">正在检查会话…</p>) :
         <form onSubmit={login}>

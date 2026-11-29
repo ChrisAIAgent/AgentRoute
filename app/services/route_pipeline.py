@@ -15,6 +15,7 @@ YELLOW = 30
 MIN_GAIN = 5
 WAIT_SKIP = 12
 REINSERT_WAIT = 5
+DIRECTION_GAIN_METRES = 1_000
 STAGES = ("OVERTIME", "AVOIDABLE_LATE", "NEW_RED", "RED_COUNT", "YELLOW_DEFICIT",
           "CORRIDOR_REENTRY", "WORK_TIME", "TOTAL_REENTRY_TIEBREAK", "DISTANCE", "STABLE_TIEBREAK")
 
@@ -122,7 +123,7 @@ class FixedRoute:
         slack, avoidable = self.windows(steps)
         red = {vid: value for vid, value in slack.items() if 0 <= value < RED}
         unavoidable = [
-            {"visit_id": vid, "name": self.visits[vid]["name"], "minutes": min(-value, self.direct[vid])}
+            {"visit_id": vid, "name": self.visits[vid].get("name", str(vid)), "minutes": min(-value, self.direct[vid])}
             for vid, value in slack.items() if value < 0 and self.direct[vid]
         ]
         new_red = [
@@ -275,9 +276,11 @@ def block_moves(order):
 
 
 def rank(row):
+    continuity = (row["street_reentries"], row["zone_reentries"]-row["deferred_zone_reentries"])
+    if "direction_gain_m" in row:
+        continuity += (-row["direction_gain_m"],)
     return (row["overtime_min"], (row["avoidable_late_count"], row["avoidable_late_min"]), len(row["new_red"]),
-            row["red_count"], row["yellow_deficit"],
-            (row["street_reentries"], row["zone_reentries"]-row["deferred_zone_reentries"]),
+            row["red_count"], row["yellow_deficit"], continuity,
             row["duration_min"], row["zone_reentries"], row["distance_km"], tuple(row["order"]))
 
 
@@ -308,7 +311,16 @@ def disqualifier(row, base):
     return None
 
 
-def optimize(route, *, archives=(), local_orders=(), generate=True, max_candidates=128):
+def direction_backtrack(order, progress):
+    peak = backtrack = 0
+    for vid in order:
+        peak = max(peak, progress[vid])
+        backtrack = max(backtrack, peak-progress[vid])
+    return round(backtrack)
+
+
+def optimize(route, *, archives=(), local_orders=(), generate=True, max_candidates=128, latest=None,
+             direction_progress=None):
     began = time.perf_counter()
     layout_start, probe_start = route.layout_calls, route.probes
     origin = route.measure(route.base_order, {}, detailed=False)
@@ -401,8 +413,26 @@ def optimize(route, *, archives=(), local_orders=(), generate=True, max_candidat
     for index, (order, labels) in enumerate(union.items()):
         row = origin if index == 0 else route.measure(order, origin["slack"], detailed=False)
         row.update(candidate_id="current" if index == 0 else f"c{index+1}", sources=sorted(labels))
+        if direction_progress:
+            # This signal compares sweeps with the same entry. An alternate entry
+            # remains eligible under the existing safety and efficiency criteria.
+            same_entry = order[0] == route.base_order[0]
+            backtrack = direction_backtrack(order, direction_progress) if same_entry else None
+            row["direction_backtrack_m"] = backtrack
+            gain = origin["direction_backtrack_m"]-backtrack if same_entry else 0
+            added_road_metres = (row["distance_km"]-origin["distance_km"])*1_000
+            # Projected progress can help resolve near ties, but it cannot
+            # justify a road detour larger than the backtrack it removes.
+            affordable = (row["duration_min"]-origin["duration_min"] <= MIN_GAIN
+                          and added_road_metres <= gain)
+            no_extra_risk = rank(row)[:5] <= rank(origin)[:5]
+            row["direction_gain_m"] = gain if gain >= DIRECTION_GAIN_METRES and affordable and no_extra_risk else 0
         rows.append(row)
-    reasons = {row["candidate_id"]: disqualifier(row, origin) for row in rows[1:]}
+    reasons = {
+        row["candidate_id"]: ("RETURN_BOUND" if latest is not None and row["returned_min"] > latest
+                              else disqualifier(row, origin))
+        for row in rows[1:]
+    }
     winner = min([origin, *(row for row in rows[1:] if not reasons[row["candidate_id"]])], key=rank)
     for row in (origin,) if winner is origin else (origin, winner):
         row["timing"] = route.schedule(row["order"], timing=True)["timing"]
@@ -413,6 +443,8 @@ def optimize(route, *, archives=(), local_orders=(), generate=True, max_candidat
             code = "SELECTED" if row is winner else next(
                 (f"RANK_{label}" for label, a, b in zip(STAGES, rank(row), rank(winner)) if a != b), "RANK_STABLE_TIEBREAK"
             )
+            if code == "RANK_CORRIDOR_REENTRY" and rank(row)[5][:2] == rank(winner)[5][:2]:
+                code = "RANK_DELIVERY_DIRECTION"
         log.append(dict(candidate_id=row["candidate_id"], sources=row["sources"], code=code,
                         new_red=row["new_red"], rank=list(rank(row)[:-1])))
     return dict(baseline=origin, selected=winner, rows=rows, decision="KEEP_ORIGINAL" if winner is origin else "RECOMMEND_CANDIDATE",
