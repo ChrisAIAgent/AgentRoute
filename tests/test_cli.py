@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 
@@ -98,3 +99,70 @@ def test_client_logs_in_with_environment_credentials(monkeypatch):
         assert [request.url.path for request in requests]==['/api/projects/1','/api/session/login','/api/projects/1']
         assert json.loads(requests[1].content)=={'username':'dispatcher','password':'secret'}
     finally:client.close()
+
+
+def test_main_uses_session_auth_with_environment_credentials_and_custom_base_url(monkeypatch, capsys):
+    monkeypatch.setenv('DISPATCH_AUTH_USER','dispatcher')
+    monkeypatch.setenv('DISPATCH_AUTH_PASSWORD','secret')
+    monkeypatch.delenv('DISPATCH_AUTH_PASS',raising=False)
+    monkeypatch.delenv('DISPATCH_VERIFY',raising=False)
+    requests=[]
+    client_options=[]
+    real_client=httpx.Client
+
+    def handler(request):
+        requests.append(request)
+        if request.url.path=='/api/session/login':
+            return httpx.Response(200,json={'authenticated':True},headers={'set-cookie':'chrisdispatch_session=token; Path=/'})
+        if 'chrisdispatch_session=token' not in request.headers.get('cookie',''):
+            return httpx.Response(401,json={'code':'E_AUTH_REQUIRED','message':'Authentication required'})
+        return httpx.Response(200,json={'id':1,'name':'Plan'})
+
+    def client_factory(*args,**kwargs):
+        client_options.append(kwargs.copy())
+        kwargs['transport']=httpx.MockTransport(handler)
+        return real_client(*args,**kwargs)
+
+    monkeypatch.setattr('app.cli.httpx.Client',client_factory)
+
+    assert main(['--base-url','http://example.test','project','get','1'])==0
+    assert json.loads(capsys.readouterr().out)=={'id':1,'name':'Plan'}
+    assert [request.url.path for request in requests]==['/api/projects/1','/api/session/login','/api/projects/1']
+    assert json.loads(requests[1].content)=={'username':'dispatcher','password':'secret'}
+    assert requests[2].headers['cookie']=='chrisdispatch_session=token'
+    assert all('authorization' not in request.headers for request in requests)
+    assert client_options[0]['base_url']=='http://example.test'
+    assert client_options[0]['auth'] is None
+    assert client_options[0]['verify'] is True
+    assert client_options[0]['timeout']==60
+
+
+def test_main_uses_basic_auth_when_explicit_credentials_are_given(monkeypatch, capsys):
+    monkeypatch.setenv('DISPATCH_AUTH_USER','environment-user')
+    monkeypatch.setenv('DISPATCH_AUTH_PASSWORD','environment-password')
+    requests=[]
+    client_options=[]
+    real_client=httpx.Client
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200,json={'id':1,'name':'Plan'})
+
+    def client_factory(*args,**kwargs):
+        client_options.append(kwargs.copy())
+        kwargs['transport']=httpx.MockTransport(handler)
+        return real_client(*args,**kwargs)
+
+    monkeypatch.setattr('app.cli.httpx.Client',client_factory)
+
+    assert main(['--base-url','http://example.test','--verify','false','--timeout','12.5',
+                 '--auth-user','cli-user','--auth-pass','cli-secret','project','get','1'])==0
+    assert json.loads(capsys.readouterr().out)=={'id':1,'name':'Plan'}
+    assert len(requests)==1
+    assert requests[0].url.path=='/api/projects/1'
+    expected=base64.b64encode(b'cli-user:cli-secret').decode('ascii')
+    assert requests[0].headers['authorization']==f'Basic {expected}'
+    assert client_options[0]['base_url']=='http://example.test'
+    assert client_options[0]['auth']==('cli-user','cli-secret')
+    assert client_options[0]['verify'] is False
+    assert client_options[0]['timeout']==12.5

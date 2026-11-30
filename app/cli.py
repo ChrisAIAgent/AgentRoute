@@ -413,10 +413,9 @@ def main(argv=None):
     client = None
     try:
         args = parser().parse_args(argv)
-        user = args.auth_user or os.environ.get('DISPATCH_AUTH_USER')
-        password = args.auth_pass or os.environ.get('DISPATCH_AUTH_PASS')
+        auth = (args.auth_user, args.auth_pass) if args.auth_user or args.auth_pass else None
         if args.base_url or args.auth_user or args.auth_pass or args.verify or args.timeout != 60:
-            client = Client(args.base_url, auth=(user, password) if user else None,
+            client = Client(args.base_url, auth=auth,
                             verify=parse_verify(args.verify), timeout=args.timeout)
         else:
             client = Client()
