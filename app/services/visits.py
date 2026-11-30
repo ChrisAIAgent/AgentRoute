@@ -6,7 +6,7 @@ from app.services.projects import claim_version, serialize, get_project
 
 def _require_visits(db, project_id, ids):
     from sqlalchemy import select
-    query = select(Visit).where(Visit.id.in_(ids), Visit.archived == 0)
+    query = select(Visit).where(Visit.id.in_(ids))
     if project_id is not None:
         query = query.where(Visit.project_id == project_id)
     visits = list(db.scalars(query))
@@ -22,7 +22,7 @@ def patch_visit(db, vid, data, header):
     from app.services.manual_plan import recompute
 
     visit = db.get(Visit, vid)
-    if visit is None or visit.archived:
+    if visit is None:
         raise AppError(404, "E_NOT_FOUND", "停点不存在，请刷新列表")
     claim_version(db, visit.project_id, header, check_only=True)
     project = get_project(db, visit.project_id)
@@ -44,7 +44,7 @@ def patch_visit(db, vid, data, header):
 
     with edits.transaction(db):
         visit = db.get(Visit, vid)
-        if visit is None or visit.archived:
+        if visit is None:
             raise AppError(404, "E_NOT_FOUND", "停点不存在，请刷新列表")
         claim_version(db, visit.project_id, header)
         for key, value in data.items():
@@ -102,8 +102,6 @@ def delete_visits(db, project_id, ids, header):
         project_id = visits[0].project_id
         claim_version(db, project_id, header)
         project = get_project(db, project_id)
-        for visit in visits:
-            visit.archived = 1
         active = db.get(Solution, project.active_solution_id) if project.active_solution_id else None
         solution_id = None
         if active:
@@ -120,4 +118,8 @@ def delete_visits(db, project_id, ids, header):
             identity = (db.scalar(select(func.max(Solution.id))) or 0) + 1
             edits.truncate(db, project.id, active.version_no)
             solution_id = edits.persist(db, snapshot, {k:v for k,v in stored.items() if not k.startswith('_')}, plan, active.version_no + 1, 'edited', identity).id
+        edits.purge_input_history(db, project.id, visit_ids=ids, keep_solution_id=solution_id)
+        for visit in visits:
+            db.delete(visit)
+        db.flush()
         return {'version': project.version, 'project_id': project_id, 'deleted': len(ids), 'solution_id': solution_id}

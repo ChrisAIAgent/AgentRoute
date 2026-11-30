@@ -32,12 +32,12 @@ def serialize(entity):
 
 def detail(db, project):
     result = serialize(project)
-    result["visit_count"] = db.scalar(select(func.count()).select_from(Visit).where(Visit.project_id == project.id, Visit.archived == 0))
-    result["driver_count"] = db.scalar(select(func.count()).select_from(Driver).where(Driver.archived == 0, Driver.project_id == project.id))
+    result["visit_count"] = db.scalar(select(func.count()).select_from(Visit).where(Visit.project_id == project.id))
+    result["driver_count"] = db.scalar(select(func.count()).select_from(Driver).where(Driver.project_id == project.id))
     solution=db.get(Solution,project.active_solution_id) if project.active_solution_id else None
     result["current_solution"] = solution.id if solution else None
     result["status"] = solution.status if solution else "draft"
-    result['read_only'] = bool(db.scalar(select(Driver.id).where(Driver.archived == 0, Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')))
+    result['read_only'] = bool(db.scalar(select(Driver.id).where(Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')))
     return result
 
 

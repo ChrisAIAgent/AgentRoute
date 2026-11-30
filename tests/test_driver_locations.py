@@ -16,8 +16,7 @@ def test_driver_import_location_guard_and_route_recalculation(client, project, m
         'Fallback,,,,,,,08:00,20:00\n'
     )
     drivers = preview(client, project, 'drivers.csv', roster.encode(), 'drivers')
-    assert drivers['blockers'] == 0 and drivers['warnings'] == 1
-    assert drivers['issues'][0]['field'] == 'start_lat/start_lng'
+    assert drivers['blockers'] == 0 and drivers['warnings'] == 0
     assert commit(client, project, drivers).is_success
     stops = preview(client, project, 'stops.csv',
                     b'Name,Address,Latitude,Longitude,Duration\nTO,Toronto,43.65,-79.39,10\nMTL,Montreal,45.42,-73.52,10\n')
@@ -30,25 +29,20 @@ def test_driver_import_location_guard_and_route_recalculation(client, project, m
     draft = active()
     toronto, montreal, fallback = draft['drivers']
     toronto_id, montreal_id = toronto['id'], montreal['id']
-    assert toronto['route_start'] is None
+    assert toronto['route_start'] == [project['depot_lat'], project['depot_lng']]
     assert toronto['route_end'] == [43.69, -79.38]
     assert fallback['route_start'] == [project['depot_lat'], project['depot_lng']]
-    assert client.get(f'{base}/drivers').json()['items'][0]['location_issues'] == ['发车点']
-    blocked = client.post(f'{base}/solve', json={})
-    assert blocked.status_code == 422 and blocked.json()['code'] == 'E_DRIVER_LOCATION'
+    assert client.get(f'{base}/drivers').json()['items'][0]['location_issues'] == []
     to_id, mtl_id = [item['visit_id'] for item in draft['unserved']]
-    steps = f"/api/solutions/{draft['id']}/steps"
-    blocked = client.patch(steps, json={'moves': [{'visit_id': to_id, 'driver_id': toronto_id}]},
-                           headers={'If-Match': '2'})
-    assert blocked.status_code == 422 and blocked.json()['code'] == 'E_DRIVER_LOCATION'
-    assert active()['project_version'] == 2
 
     def patch_driver(did, version, **payload):
         return client.patch(f'/api/drivers/{did}', json=payload, headers={'If-Match': str(version)})
 
     half_pair = patch_driver(toronto_id, 2, start_lat=43.64)
-    assert half_pair.status_code == 422 and half_pair.json()['code'] == 'E_DRIVER_LOCATION'
-    assert patch_driver(toronto_id, 2, start_lat=43.64, start_lng=-79.39).is_success
+    assert half_pair.is_success
+    assert active()['drivers'][0]['route_start'] == [project['depot_lat'], project['depot_lng']]
+    fixed_pair = patch_driver(toronto_id, half_pair.json()['version'], start_lat=43.64, start_lng=-79.39)
+    assert fixed_pair.is_success
     fixed = active()
     attached = client.patch(f"/api/solutions/{fixed['id']}/steps",
                             json={'moves': [{'visit_id': to_id, 'driver_id': toronto_id},
@@ -106,7 +100,10 @@ def test_driver_import_location_guard_and_route_recalculation(client, project, m
         options = json.loads(saved.options)
         options['_snapshot']['drivers'][0].update(start_lat=None, start_lng=None)
         saved.options = json.dumps(options)
-    assert active()['drivers'][0]['route_start'] is None
+    assert active()['drivers'][0]['route_start'] == [project['depot_lat'], project['depot_lng']]
+    assert active()['drivers'][0]['route_location_stale']
     assert client.get(f'{base}/export/solution').json()['code'] == 'E_EXPORT_BLOCKED'
-    assert patch_driver(toronto_id, current['project_version'], start_lat=43.59, start_lng=-79.45).is_success
+    assert patch_driver(toronto_id, current['project_version'], start_lat=None, start_lng=None).is_success
     assert client.get(f'{base}/export/solution').is_success
+    rows = {(r['Driver Name'], r['Stop Number']): r for r in csv.DictReader(io.StringIO(client.get(f'{base}/export/solution').text))}
+    assert rows['Toronto', '0']['Latitude'] == str(project['depot_lat'])

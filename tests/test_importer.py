@@ -99,10 +99,27 @@ def test_append_independent_trip(client,project):
     first=preview(client,project,'one.csv',(head+'MTL-A,addr,11:30,14:00\r\n').encode(),'drivers')
     assert commit(client,project,first).status_code==200
     second=preview(client,project,'two.csv',(head+'MTL-A-2,addr,13:00,20:00\r\n').encode(),'drivers')
-    assert second['warnings']==1
-    assert second['issues'][0]['field']=='start_lat/start_lng'
+    assert second['warnings']==0
     result=commit(client,project,second,1)
-    assert result.status_code==200 and result.json()['warnings']==1
+    assert result.status_code==200 and result.json()['warnings']==0
+
+
+def test_deleted_driver_name_can_be_reimported(client, project):
+    head = 'Driver Name,Start Address,Shift Start,Shift End\r\n'
+    content = (head + 'MTL-A,depot,11:30,14:00\r\n').encode()
+    first = preview(client, project, 'driver.csv', content, 'drivers')
+    assert first['blockers'] == 0
+    assert commit(client, project, first).status_code == 200
+    driver = client.get(f"/api/projects/{project['id']}/drivers").json()['items'][0]
+    deleted = client.delete(f"/api/drivers/{driver['id']}", headers={'If-Match': '1'})
+    assert deleted.status_code == 200
+
+    second = preview(client, project, 'driver.csv', content, 'drivers')
+    assert second['blockers'] == 0, second
+    current = client.get(f"/api/projects/{project['id']}").json()
+    assert commit(client, project, second, current['version']).status_code == 200
+    rows = client.get(f"/api/projects/{project['id']}/drivers").json()['items']
+    assert len(rows) == 1 and rows[0]['name'] == 'MTL-A'
 
 
 @pytest.mark.parametrize('internal,shop,expected',[('Primary','Shop','Primary'),('', 'Shop','Shop'),('','', 'Fallback')])

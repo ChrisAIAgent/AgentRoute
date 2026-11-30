@@ -1,7 +1,7 @@
 """Only owner of solution writes and version transactions."""
 import json
 from contextlib import contextmanager, ExitStack
-from sqlalchemy import select, delete, func
+from sqlalchemy import select, delete, func, or_
 from app.config import retired_placeholder_name
 from app.engine_versions import local_engine_identity
 from app.errors import AppError
@@ -41,7 +41,7 @@ def require_solution(db, sid):
 def claim_active(db, row, header, *, check_only=False):
     claim_version(db, row.project_id, header, check_only=check_only)
     project = get_project(db, row.project_id)
-    if db.scalar(select(Driver.id).where(Driver.archived == 0, Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')):
+    if db.scalar(select(Driver.id).where(Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')):
         raise AppError(409, 'E_READ_ONLY', '方案已派单，请先在 Dispatch 撤回派单状态')
     if project.active_solution_id != row.id:
         raise AppError(409, 'E_VERSION_CONFLICT', '方案已被其他窗口修改')
@@ -64,6 +64,73 @@ def prune(db, pid, current_id):
     for row in rows:
         if row.id not in keep:
             db.delete(row)
+    db.flush()
+
+
+def purge_input_history(db, pid, *, driver_ids=(), visit_ids=(), keep_solution_id=None):
+    from app.models import PlanEdit, EngineReview, TacConversation, TacRouteChoice
+    from app.models import TacRun, TacRouteSnapshot, TacExportObservation
+
+    driver_ids = set(driver_ids)
+    visit_ids = set(visit_ids)
+    removed_solutions = set()
+    for row in db.scalars(select(Solution).where(Solution.project_id == pid)):
+        if row.id == keep_solution_id:
+            continue
+        snapshot = json.loads(row.options).get('_snapshot', {})
+        unserved = json.loads(row.unserved)
+        if ({d['id'] for d in snapshot.get('drivers', [])} & driver_ids
+                or {v['id'] for v in snapshot.get('visits', [])} & visit_ids
+                or {item.get('visit_id') for item in unserved} & visit_ids):
+            removed_solutions.add(row.id)
+
+    if removed_solutions:
+        db.execute(delete(PlanEdit).where(or_(
+            PlanEdit.before_solution.in_(removed_solutions),
+            PlanEdit.after_solution.in_(removed_solutions),
+        )))
+        for review in db.scalars(select(EngineReview).where(EngineReview.project_id == pid)):
+            data = json.loads(review.snapshot)
+            routes = data.get('routes', [])
+            if (data.get('solution_id') in removed_solutions
+                    or any(route.get('driver_id') in driver_ids for route in routes)
+                    or any(stop.get('id') in visit_ids
+                           for route in routes
+                           for stop in route.get('exported', {}).get('stops', []))):
+                db.delete(review)
+        for choice in db.scalars(select(TacRouteChoice).where(TacRouteChoice.project_id == pid)):
+            payload = json.loads(choice.payload_json)
+            saved = payload.get('saved') or {}
+            if payload.get('solution_id') in removed_solutions or saved.get('id') in removed_solutions:
+                db.delete(choice)
+
+    affected_driver_ids = set(driver_ids)
+    if visit_ids:
+        affected_driver_ids.update(db.scalars(select(Step.driver_id).where(Step.visit_id.in_(visit_ids))))
+    run_conditions = []
+    if driver_ids:
+        run_conditions.append(TacRun.driver_id.in_(driver_ids))
+    if removed_solutions:
+        run_conditions.append(TacRun.solution_id.in_(removed_solutions))
+    run_ids = set(db.scalars(select(TacRun.id).where(or_(*run_conditions)))) if run_conditions else set()
+    if run_ids:
+        db.execute(delete(TacRouteChoice).where(TacRouteChoice.run_id.in_(run_ids)))
+        db.execute(delete(TacRun).where(TacRun.id.in_(run_ids)))
+    if affected_driver_ids:
+        db.execute(delete(TacRouteSnapshot).where(TacRouteSnapshot.driver_id.in_(affected_driver_ids)))
+        db.execute(delete(TacExportObservation).where(TacExportObservation.driver_id.in_(affected_driver_ids)))
+    if driver_ids:
+        db.execute(delete(TacConversation).where(TacConversation.driver_id.in_(driver_ids)))
+
+    conditions = []
+    if driver_ids:
+        conditions.append(Step.driver_id.in_(driver_ids))
+    if visit_ids:
+        conditions.append(Step.visit_id.in_(visit_ids))
+    if conditions:
+        db.execute(delete(Step).where(or_(*conditions)))
+    if removed_solutions:
+        db.execute(delete(Solution).where(Solution.id.in_(removed_solutions)))
     db.flush()
 
 
@@ -314,8 +381,8 @@ def refresh_import(db, project, *, is_visits):
     if active is None and not is_visits:
         return
     db.flush()
-    drivers = [serialize(d) for d in db.scalars(select(Driver).where(Driver.archived == 0, Driver.project_id==project.id).order_by(Driver.seq, Driver.id))]
-    visits = [serialize(v) for v in db.scalars(select(Visit).where(Visit.project_id==project.id, Visit.archived==0).order_by(Visit.id))]
+    drivers = [serialize(d) for d in db.scalars(select(Driver).where(Driver.project_id==project.id).order_by(Driver.seq, Driver.id))]
+    visits = [serialize(v) for v in db.scalars(select(Visit).where(Visit.project_id==project.id).order_by(Visit.id))]
     snapshot = dict(project=serialize(project), drivers=drivers, visits=visits)
     stored = json.loads(active.options if active else project.options)
     if active:
@@ -369,9 +436,12 @@ def navigate(db, sid, action, header):
         if target is None:
             raise AppError(409, code, '没有可回退或恢复的方案')
         from app.models import Visit
-        removed = set(db.scalars(select(Visit.id).where(Visit.project_id == row.project_id, Visit.archived == 1)))
-        if removed.intersection(v['id'] for v in json.loads(target.options).get('_snapshot', {}).get('visits', [])):
-            raise AppError(409, 'E_INPUT_CHANGED', '该历史版本含已删除停点，不能恢复，请重新优化')
+        snapshot = json.loads(target.options).get('_snapshot', {})
+        live_drivers = set(db.scalars(select(Driver.id).where(Driver.project_id == row.project_id)))
+        live_visits = set(db.scalars(select(Visit.id).where(Visit.project_id == row.project_id)))
+        if ({d['id'] for d in snapshot.get('drivers', [])} - live_drivers
+                or {v['id'] for v in snapshot.get('visits', [])} - live_visits):
+            raise AppError(409, 'E_INPUT_CHANGED', '该历史版本含已删除输入，不能恢复，请重新优化')
         restored = complete(db, target)
         require_current_locations(restored)
         project.active_solution_id = target.id

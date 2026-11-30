@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api")
 def visits(pid: int, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
            q: str = "", db=Depends(get_db)):
     get_project(db, pid)
-    filters = [Visit.project_id == pid, Visit.archived == 0]
+    filters = [Visit.project_id == pid]
     if q:
         filters.append(or_(Visit.name.contains(q, autoescape=True), Visit.address.contains(q, autoescape=True)))
     total = db.scalar(select(func.count()).select_from(Visit).where(*filters))

@@ -15,25 +15,28 @@ def address_key(address):
 
 
 def coordinate_ok(lat, lng):
-    return (lat is not None and lng is not None and math.isfinite(lat) and math.isfinite(lng)
+    try:
+        lat, lng = float(lat), float(lng)
+    except (TypeError, ValueError):
+        return False
+    return (math.isfinite(lat) and math.isfinite(lng)
             and -90 <= lat <= 90 and -180 <= lng <= 180 and lat != 0 and lng != 0)
 
 
+def coordinate_pair(lat, lng):
+    return (float(lat), float(lng)) if coordinate_ok(lat, lng) else (None, None)
+
+
 def uses_project_depot(driver):
-    address = address_key(driver.get('start_address'))
-    # Legacy imports can contain the literal "depot" in lieu of an address.
-    return address in ('', 'depot') and (
-        driver.get('start_lat') is None and driver.get('start_lng') is None)
+    return not coordinate_ok(driver.get('start_lat'), driver.get('start_lng'))
 
 
 def driver_locations(driver, project):
-    start_address = address_key(driver.get('start_address'))
-    end_address = address_key(driver.get('end_address'))
-    start = (driver.get('start_lat'), driver.get('start_lng'))
-    end = (driver.get('end_lat'), driver.get('end_lng'))
-    if uses_project_depot(driver):
-        start = (project.get('depot_lat'), project.get('depot_lng'))
-    if end == (None, None) and end_address in ('', start_address):
+    start = coordinate_pair(driver.get('start_lat'), driver.get('start_lng'))
+    if start == (None, None):
+        start = coordinate_pair(project.get('depot_lat'), project.get('depot_lng'))
+    end = coordinate_pair(driver.get('end_lat'), driver.get('end_lng'))
+    if end == (None, None):
         end = start
     return start, end
 
@@ -57,12 +60,10 @@ def require_driver_locations(drivers, project):
         missing = missing_endpoints(driver, project)
         if missing:
             issues.append(dict(driver_id=driver['id'], name=driver.get('name') or f"司机 {driver['id']}", endpoints=missing,
-                               project_depot_missing='发车点' in missing and uses_project_depot(driver)))
+                               project_depot_missing=not coordinate_ok(project.get('depot_lat'), project.get('depot_lng'))))
     if issues:
         first = issues[0]
         suffix = f'（共 {len(issues)} 位司机）' if len(issues) > 1 else ''
-        hint = ('请补齐司机发车坐标，或在设置里填写项目仓库'
-                if first['project_depot_missing'] else '请在司机页补齐')
         raise AppError(422, 'E_DRIVER_LOCATION',
-                       f"{first['name']} 的{'、'.join(first['endpoints'])}缺少有效坐标{suffix}，{hint}",
+                       f"{first['name']} 的{'、'.join(first['endpoints'])}缺少有效坐标{suffix}，请在设置里填写项目仓库，或在司机页补齐坐标",
                        {'drivers': issues})

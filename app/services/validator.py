@@ -5,7 +5,7 @@ from datetime import datetime, time
 from decimal import Decimal, ROUND_HALF_UP
 
 from app.config import COLUMN_ALIASES, DEFAULT_PLACEHOLDER_PATTERN, retired_placeholder_name
-from app.services.driver_locations import address_key, coordinate_ok, uses_project_depot
+from app.services.driver_locations import uses_project_depot
 
 
 def text(value):
@@ -125,14 +125,6 @@ def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), plac
                 driver_addresses.fill(row)
             if not project_depot_configured and uses_project_depot(row):
                 issue('warning', 'start_lat/start_lng', '司机发车位置和项目仓库均未填写，请补齐其中一处后再排线')
-            for prefix, label in (('start', '发车点'), ('end', '回仓点')):
-                point = row.get(f'{prefix}_lat'), row.get(f'{prefix}_lng')
-                address = address_key(row.get(f'{prefix}_address'))
-                inherits = (address in ('', 'depot') if prefix == 'start'
-                            else address in ('', address_key(row['start_address'])))
-                if not coordinate_ok(*point) and (point != (None, None) or not inherits):
-                    issue('warning', f'{prefix}_lat/{prefix}_lng',
-                          f'{label}缺少有效坐标，请在司机页补齐后再排线')
             if row.get('speed_kmh') is not None and row.get('speed_factor') not in (None, 1):
                 issue('warning', 'driving_speed_ratio', '同时设置了绝对速度与 Driving Speed 倍率：求解按绝对速度（km/h）优先，倍率不生效')
             name = row.get("name", "")

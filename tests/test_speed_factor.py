@@ -1,7 +1,9 @@
 """B1: speed_factor modeling, import semantics, precedence, snapshot fidelity and migration."""
+import json
 import math
 from copy import deepcopy
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -196,7 +198,7 @@ def test_import_blocker_range_reports_row(client, project):
     assert commit(client, project, report).status_code == 422
 
 
-def test_saved_solution_frozen_until_explicit_recompute(client, project):
+def test_driver_speed_patch_versions_active_plan_and_keeps_history(client, project):
     import time
     before = seed(client, project)
     sid = before['id']
@@ -205,17 +207,19 @@ def test_saved_solution_frozen_until_explicit_recompute(client, project):
     patched = client.patch(f"/api/drivers/{did}", json={'speed_factor': 1.3},
                            headers={'If-Match': str(before['project_version'])})
     assert patched.status_code == 200, patched.text
-    after = client.get(f"/api/solutions/{sid}").json()
-    assert after['drivers'] == before['drivers']
-    assert after['metrics'] == before['metrics']
-    assert after['speed_sources'][str(did)]['effective'] == 'default'
-    assert client.get(f"/api/projects/{project['id']}/export/solution").content == csv_before
-    # Manual edits keep the saved snapshot (existing speed_kmh semantics); only a full re-solve
-    # picks up live driver constraints.
-    edited = client.post(f"/api/solutions/{sid}/optimize-routes", json={'driver_ids': [did]},
-                         headers={'If-Match': str(after['project_version'])})
+    old = client.get(f"/api/solutions/{sid}").json()
+    assert old['drivers'] == before['drivers']
+    assert old['metrics'] == before['metrics']
+    assert old['speed_sources'][str(did)]['effective'] == 'default'
+    state = client.get(f"/api/projects/{project['id']}").json()
+    active = client.get(f"/api/solutions/{state['current_solution']}").json()
+    assert active['id'] != sid and active['version_no'] == before['version_no'] + 1
+    assert active['drivers'][0]['speed_factor'] == 1.3
+    assert active['speed_sources'][str(did)] == {'speed_kmh': None, 'speed_factor': 1.3, 'effective': 'factor'}
+    edited = client.post(f"/api/solutions/{active['id']}/optimize-routes", json={'driver_ids': [did]},
+                         headers={'If-Match': str(active['project_version'])})
     assert edited.status_code == 200, edited.text
-    assert edited.json()['speed_sources'][str(did)]['effective'] == 'default'
+    assert edited.json()['speed_sources'][str(did)]['effective'] == 'factor'
     started = client.post(f"/api/projects/{project['id']}/solve",
                           json={'options': {'time_limit_s': 1, 'first_solution_s': .3}})
     assert started.status_code == 202, started.text
@@ -226,7 +230,7 @@ def test_saved_solution_frozen_until_explicit_recompute(client, project):
         time.sleep(.02)
     assert job['state'] == 'succeeded', job
     new = client.get(f"/api/solutions/{job['result']['solution_id']}").json()
-    assert new['version_no'] == before['version_no']+2
+    assert new['version_no'] == before['version_no']+3
     assert new['speed_sources'][str(did)] == {'speed_kmh': None, 'speed_factor': 1.3, 'effective': 'factor'}
     assert all(new['speed_sources'][str(d['id'])]['effective'] == 'default'
                for d in new['drivers'][1:])
@@ -257,6 +261,136 @@ def test_migration_fresh_and_repeat_startup(tmp_path):
     assert inspect(engine).get_columns('driver')
 
 
+def test_migration_removes_archived_inputs_and_related_history(tmp_path):
+    engine = make_engine(f"sqlite:///{(tmp_path / 'archived.db').as_posix()}")
+    _upgrade(engine, '0021')
+    with engine.begin() as connection:
+        connection.execute(text(
+            "INSERT INTO project (id,name,plan_date,timezone,distance_unit,export_prefix,options,settings,"
+            "version,depot_lat,depot_lng,active_solution_id,created_at,updated_at) "
+            "VALUES (1,'archives','2026-11-17','America/Toronto','km','Routific','{}','{}',1,45.4,-73.5,1,'t','t')"))
+        for driver_id, archived in ((1, 0), (2, 1)):
+            connection.execute(text(
+                "INSERT INTO driver (id,project_id,seq,name,person_key,trip_seq,capacity,shift_start,shift_end,"
+                "start_address,locked,breaks,dispatch_status,is_placeholder,archived) "
+                "VALUES (:id,1,:seq,:name,:name,1,10,480,1200,'depot',0,'[]','WAITING_FOR_DISPATCH',0,:archived)"),
+                {'id': driver_id, 'seq': driver_id, 'name': f'D{driver_id}', 'archived': archived})
+        for visit_id, archived in ((1, 0), (2, 1)):
+            connection.execute(text(
+                "INSERT INTO visit (id,project_id,name,address,duration_min,load,custom_notes,geocode_state,archived) "
+                "VALUES (:id,1,:name,'address',10,0,'{}','manual',:archived)"),
+                {'id': visit_id, 'name': f'V{visit_id}', 'archived': archived})
+        snapshot = {'project': {'id': 1}, 'drivers': [{'id': 1}, {'id': 2}], 'visits': [{'id': 1}, {'id': 2}]}
+        connection.execute(text(
+            "INSERT INTO solution (id,project_id,version_no,status,solver,metrics,options,unserved,fingerprint,created_at) "
+            "VALUES (1,1,1,'edited','ortools','{}',:options,'[]','','t')"),
+            {'options': json.dumps({'_snapshot': snapshot})})
+        connection.execute(text(
+            "INSERT INTO step (id,solution_id,driver_id,visit_id,stop_number,seq,arrival_min,idle_min) "
+            "VALUES (1,1,2,2,1,1,0,0)"))
+        connection.execute(text(
+            "INSERT INTO step (id,solution_id,driver_id,visit_id,stop_number,seq,arrival_min,idle_min) "
+            "VALUES (2,1,1,2,1,2,0,0)"))
+        connection.execute(text(
+            "INSERT INTO plan_edit (id,project_id,version,account,before_solution,after_solution,resources) "
+            "VALUES (1,1,1,'local',1,1,'[]')"))
+        connection.execute(text(
+            "INSERT INTO engine_review (id,project_id,snapshot) VALUES ('review',1,:snapshot)"),
+            {'snapshot': json.dumps({'solution_id': 1, 'routes': [
+                {'driver_id': 2, 'exported': {'stops': [{'id': 2}]}}
+            ]})})
+        connection.execute(text(
+            "INSERT INTO tac_conversation (id,project_id,driver_id,created_at,updated_at) "
+            "VALUES ('conversation',1,2,'t','t')"))
+        connection.execute(text(
+            "INSERT INTO tac_message (id,conversation_id,role,content,created_at) "
+            "VALUES (1,'conversation','user','x','t')"))
+        connection.execute(text(
+            "INSERT INTO tac_run (id,project_id,conversation_id,driver_id,solution_id,project_version,instruction,created_at,updated_at) "
+            "VALUES ('run',1,'conversation',2,1,1,'x','t','t')"))
+        connection.execute(text(
+            "INSERT INTO tac_event (id,run_id,seq,phase,created_at) VALUES (1,'run',1,'accepted','t')"))
+        connection.execute(text(
+            "INSERT INTO tac_route_choice (run_id,user_key,city,project_id,payload_json,created_at) "
+            "VALUES ('run','local','Montreal',1,:payload,'t')"),
+            {'payload': json.dumps({'solution_id': 1, 'saved': {'id': 1}})})
+        connection.execute(text(
+            "INSERT INTO tac_route_snapshot (project_id,plan_date,driver_id,initial_json) VALUES (1,'2026-11-17',2,'{}')"))
+        connection.execute(text(
+            "INSERT INTO tac_route_snapshot (project_id,plan_date,driver_id,initial_json) VALUES (1,'2026-11-17',1,'{}')"))
+        connection.execute(text(
+            "INSERT INTO tac_export_observation (project_id,plan_date,download_version,driver_id,status,final_json) "
+            "VALUES (1,'2026-11-17',1,2,'accepted','{}')"))
+        connection.execute(text(
+            "INSERT INTO tac_export_observation (project_id,plan_date,download_version,driver_id,status,final_json) "
+            "VALUES (1,'2026-11-17',1,1,'accepted','{}')"))
+
+    _upgrade(engine, 'head')
+    with engine.connect() as connection:
+        driver_columns = {column['name'] for column in inspect(engine).get_columns('driver')}
+        visit_columns = {column['name'] for column in inspect(engine).get_columns('visit')}
+        assert 'archived' not in driver_columns and 'archived' not in visit_columns
+        assert connection.execute(text('SELECT id FROM driver')).scalars().all() == [1]
+        assert connection.execute(text('SELECT id FROM visit')).scalars().all() == [1]
+        for table in ('solution', 'step', 'plan_edit', 'engine_review', 'tac_conversation',
+                      'tac_message', 'tac_run', 'tac_event', 'tac_route_choice',
+                      'tac_route_snapshot', 'tac_export_observation'):
+            assert connection.execute(text(f'SELECT count(*) FROM {table}')).scalar() == 0, table
+        assert connection.execute(text('SELECT active_solution_id FROM project WHERE id=1')).scalar() is None
+
+
+@pytest.mark.parametrize('foreign_keys', ['ON', 'OFF'], ids=['foreign-keys-on', 'foreign-keys-off'])
+def test_migration_switches_active_solution_before_deleting_archived_history(tmp_path, foreign_keys):
+    engine = make_engine(f"sqlite:///{(tmp_path / f'active-{foreign_keys}.db').as_posix()}")
+    _upgrade(engine, '0021')
+    with engine.begin() as connection:
+        assert connection.execute(text('PRAGMA foreign_keys')).scalar() == 1
+        connection.execute(text(f'PRAGMA foreign_keys={foreign_keys}'))
+        connection.execute(text(
+            "INSERT INTO project (id,name,plan_date,timezone,distance_unit,export_prefix,options,settings,"
+            "version,depot_lat,depot_lng,active_solution_id,created_at,updated_at) "
+            "VALUES (1,'archives','2026-11-17','America/Toronto','km','Routific','{}','{}',1,45.4,-73.5,1,'t','t')"))
+        connection.execute(text(
+            "INSERT INTO driver (id,project_id,seq,name,person_key,trip_seq,capacity,shift_start,shift_end,"
+            "start_address,locked,breaks,dispatch_status,is_placeholder,archived) "
+            "VALUES (1,1,1,'D1','D1',1,10,480,1200,'depot',0,'[]','WAITING_FOR_DISPATCH',0,0)"))
+        connection.execute(text(
+            "INSERT INTO visit (id,project_id,name,address,duration_min,load,custom_notes,geocode_state,archived) "
+            "VALUES (1,1,'V1','address',10,0,'{}','manual',0)"))
+        for solution_id, version_no, snapshot in (
+                (1, 3, {'drivers': [{'id': 1}], 'visits': [{'id': 2}]}),
+                (2, 2, {'drivers': [{'id': 1}], 'visits': [{'id': 1}]})):
+            connection.execute(text(
+                "INSERT INTO solution (id,project_id,version_no,status,solver,metrics,options,unserved,fingerprint,created_at) "
+                "VALUES (:id,1,:version,'edited','ortools','{}',:options,'[]','','t')"),
+                {'id': solution_id, 'version': version_no,
+                 'options': json.dumps({'_snapshot': snapshot})})
+        for step_id, solution_id in ((1, 1), (2, 2)):
+            connection.execute(text(
+                "INSERT INTO step (id,solution_id,driver_id,visit_id,stop_number,seq,arrival_min,idle_min) "
+                "VALUES (:id,:solution,1,1,1,1,0,0)"), {'id': step_id, 'solution': solution_id})
+        connection.execute(text(
+            "INSERT INTO driver (id,project_id,seq,name,person_key,trip_seq,capacity,shift_start,shift_end,"
+            "start_address,locked,breaks,dispatch_status,is_placeholder,archived) "
+            "VALUES (2,1,2,'D2','D2',1,10,480,1200,'depot',0,'[]','WAITING_FOR_DISPATCH',0,1)"))
+        connection.execute(text(
+            "INSERT INTO visit (id,project_id,name,address,duration_min,load,custom_notes,geocode_state,archived) "
+            "VALUES (2,1,'V2','address',10,0,'{}','manual',1)"))
+        assert connection.execute(text('PRAGMA foreign_keys')).scalar() == (1 if foreign_keys == 'ON' else 0)
+
+    _upgrade(engine, 'head')
+    with engine.connect() as connection:
+        assert connection.execute(text('SELECT active_solution_id FROM project WHERE id=1')).scalar() == 2
+        assert connection.execute(text('SELECT id FROM solution')).scalars().all() == [2]
+        assert connection.execute(text('SELECT id, solution_id FROM step')).all() == [(2, 2)]
+        assert connection.execute(text('SELECT id FROM driver')).scalars().all() == [1]
+        assert connection.execute(text('SELECT id FROM visit')).scalars().all() == [1]
+        driver_columns = {column['name'] for column in inspect(engine).get_columns('driver')}
+        visit_columns = {column['name'] for column in inspect(engine).get_columns('visit')}
+        assert 'archived' not in driver_columns and 'archived' not in visit_columns
+        assert connection.execute(text('PRAGMA foreign_key_check')).all() == []
+
+
 def test_migration_old_db_keeps_kmh_and_does_not_infer_factor(tmp_path):
     engine = make_engine(f"sqlite:///{(tmp_path / 'old.db').as_posix()}")
     _upgrade(engine, '0010')
@@ -267,8 +401,8 @@ def test_migration_old_db_keeps_kmh_and_does_not_infer_factor(tmp_path):
             "VALUES ('old','2026-11-17','America/Toronto','km','Routific','{}','{}',0,45.4,-73.5,'t','t')"))
         connection.execute(text(
             "INSERT INTO driver (project_id,seq,name,person_key,trip_seq,capacity,shift_start,shift_end,"
-            "start_address,locked,breaks,speed_kmh,dispatch_status,is_placeholder,archived) "
-            "VALUES (1,1,'OLD','OLD',1,0,480,1200,'depot',0,'[]',52,'WAITING_FOR_DISPATCH',0,0)"))
+            "start_address,locked,breaks,speed_kmh,dispatch_status,is_placeholder) "
+            "VALUES (1,1,'OLD','OLD',1,0,480,1200,'depot',0,'[]',52,'WAITING_FOR_DISPATCH',0)"))
     _upgrade(engine, 'head')
     with engine.connect() as connection:
         row = connection.execute(text("SELECT speed_kmh, speed_factor FROM driver WHERE name='OLD'")).one()

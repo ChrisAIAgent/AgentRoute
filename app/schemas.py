@@ -147,16 +147,21 @@ class Break(StrictModel):
 class DriverPatch(StrictModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     locked: bool | None = None
+    capacity: int | None = Field(default=None, ge=0)
+    shift_start: int | None = Field(default=None, ge=0, lt=1440)
+    shift_end: int | None = Field(default=None, ge=0, lt=1440)
     breaks: list[Break] | None = None
-    speed_kmh: float | None = Field(default=None, gt=0, le=150)
-    speed_factor: float | None = Field(default=None, ge=0.1, le=1.9)
+    speed_kmh: float | None = Field(default=None, gt=0, le=150, allow_inf_nan=False)
+    speed_factor: float | None = Field(default=None, ge=0.1, le=1.9, allow_inf_nan=False)
     start_address: str | None = None
-    start_lat: float | None = Field(default=None, ge=-90, le=90)
-    start_lng: float | None = Field(default=None, ge=-180, le=180)
+    start_lat: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    start_lng: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
     end_address: str | None = None
-    end_lat: float | None = Field(default=None, ge=-90, le=90)
-    end_lng: float | None = Field(default=None, ge=-180, le=180)
-    phone: str | None = None
+    end_lat: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    end_lng: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    phone: str | None = Field(default=None, max_length=100)
+    plate: str | None = Field(default=None, max_length=80)
+    types: str | None = Field(default=None, max_length=500)
 
 
 class LockDrivers(StrictModel):

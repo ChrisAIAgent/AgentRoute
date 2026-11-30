@@ -14,7 +14,7 @@ from app.services.driver_locations import driver_locations, coordinate_ok, locat
 def capture_inputs(db, pid, overrides):
     project=get_project(db,pid)
     version=project.version
-    if db.scalar(select(Driver.id).where(Driver.archived == 0, Driver.project_id==pid,Driver.dispatch_status=='DISPATCHED')):
+    if db.scalar(select(Driver.id).where(Driver.project_id==pid,Driver.dispatch_status=='DISPATCHED')):
         raise AppError(409,'E_READ_ONLY','方案已派单，请先撤回派单状态再优化')
     stored=json.loads(project.options)
     settings=json.loads(project.settings)
@@ -27,8 +27,8 @@ def capture_inputs(db, pid, overrides):
     requested['weights']={**stored.get('weights',{}),**overrides.get('weights',{})}
     options=SolveOptions.model_validate(requested).model_dump()
     snapshot={'project':serialize(project),
-              'drivers':[serialize(d) for d in db.scalars(select(Driver).where(Driver.archived == 0, Driver.project_id==pid).order_by(Driver.id))],
-              'visits':[serialize(v) for v in db.scalars(select(Visit).where(Visit.project_id==pid,Visit.archived==0).order_by(Visit.id))]}
+              'drivers':[serialize(d) for d in db.scalars(select(Driver).where(Driver.project_id==pid).order_by(Driver.id))],
+              'visits':[serialize(v) for v in db.scalars(select(Visit).where(Visit.project_id==pid).order_by(Visit.id))]}
     ids={d['id'] for d in snapshot['drivers']}
     if set(options['driver_ids'])-ids:
         raise AppError(422,'E_DRIVER_NOT_FOUND','参与求解的司机不属于该项目',{'driver_ids':sorted(set(options['driver_ids'])-ids)})
@@ -73,7 +73,7 @@ def read_solution(db,sid):
     live_project = serialize(project)
     saved_project = snapshot.get('project') or live_project
     roster = {d.id: serialize(d) for d in db.scalars(
-        select(Driver).where(Driver.project_id == solution.project_id, Driver.archived == 0))}
+        select(Driver).where(Driver.project_id == solution.project_id))}
     legacy_ids=[did for did,d in grouped.items() if 'is_placeholder' not in d]
     placeholders=set()
     if legacy_ids:

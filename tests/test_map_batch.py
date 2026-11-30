@@ -19,7 +19,7 @@ def test_nine_stops_one_atomic_version(client, project):
     assert [s['visit_id'] for s in result['drivers'][-1]['steps'] if s['visit_id'] in ids] == ids
     assert navigation(client, result, 'undo').json()['id'] == original['id']
 
-def test_delete_retains_historical_identity_without_restoring_input(client, project):
+def test_delete_hard_removes_visit_and_affected_history(client, project):
     original = seed(client, project)
     vid = original['drivers'][0]['steps'][1]['visit_id']
     response = client.delete(f'/api/visits/{vid}', headers={'If-Match':str(original['project_version'])})
@@ -30,7 +30,14 @@ def test_delete_retains_historical_identity_without_restoring_input(client, proj
     assert current['visit_count'] == 7
     result = client.get(f"/api/solutions/{current['current_solution']}").json()
     assert all(s['visit_id'] != vid for d in result['drivers'] for s in d['steps'])
-    assert navigation(client, result, 'undo').json()['code'] == 'E_INPUT_CHANGED'
+    assert navigation(client, result, 'undo').json()['code'] == 'E_NO_UNDO'
+    assert client.get(f"/api/solutions/{original['id']}").status_code == 404
+    from sqlalchemy import select
+    from app.models import Solution, Step, Visit
+    with client.app.state.sessions() as db:
+        assert db.get(Visit, vid) is None
+        assert db.get(Solution, original['id']) is None
+        assert db.scalar(select(Step.id).where(Step.visit_id == vid)) is None
 
 
 def test_bulk_delete_visits_and_retain_unaffected_routes(client, project):

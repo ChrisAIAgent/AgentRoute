@@ -1,14 +1,19 @@
 import hashlib
 import json
+from io import BytesIO
+from datetime import date
 from typing import Literal
 from urllib.parse import quote
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import BaseModel, Field
 from app.db import get_db
-from app.models import Solution
+from app.models import Solution, Driver
+from sqlalchemy import select
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, Side
 from app.services import engine_reviews, exporter
 from app.services.matrix import coordinate_ok
-from app.services.projects import serialize
+from app.services.projects import serialize, get_project
 from app.services.road_route import road_route
 from app.errors import AppError
 
@@ -18,6 +23,62 @@ router = APIRouter(prefix='/api/projects')
 @router.get('/{pid}/export/preview')
 def preview(pid:int,db=Depends(get_db)):
     return exporter.preview(db,pid)
+
+
+@router.get('/{pid}/export/loading-sheet')
+def loading_sheet(pid: int, project_ids: str = '', db=Depends(get_db)):
+    project = get_project(db, pid)
+    try:
+        ids = [int(value) for value in project_ids.split(',')] if project_ids else [pid]
+    except ValueError:
+        raise AppError(422, 'E_VALIDATION', '项目选择无效')
+    if not ids or any(value <= 0 for value in ids) or len(ids) != len(set(ids)) or len(ids) > 100:
+        raise AppError(422, 'E_VALIDATION', '请选择有效且不重复的项目')
+    selected_projects = []
+    for selected_id in ids:
+        try:
+            selected_projects.append(get_project(db, selected_id))
+        except AppError as error:
+            if error.code == 'E_NOT_FOUND':
+                raise AppError(422, 'E_VALIDATION', '项目选择无效') from error
+            raise
+    drivers = []
+    for selected in selected_projects:
+        if selected.plan_date != project.plan_date:
+            raise AppError(422, 'E_VALIDATION', '只能合并同一天的项目')
+        drivers.extend(db.scalars(select(Driver).where(
+            Driver.project_id == selected.id, Driver.is_placeholder == 0
+        ).order_by(Driver.seq, Driver.id)))
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.merge_cells('A1:E1')
+    day = date.fromisoformat(project.plan_date)
+    sheet['F1'] = f'{day.month}.{day.day}'
+    sheet.append(['出车时间', '顺序', '车牌号', '司机名', '车型'])
+    sheet.row_dimensions[2].height = 28
+    for column, width in {'A': 14, 'B': 9, 'C': 14, 'D': 21, 'E': 9}.items():
+        sheet.column_dimensions[column].width = width
+    line = Side(style='thin', color='000000')
+    border = Border(left=line, right=line, top=line, bottom=line)
+    for row in range(2, max(30, len(drivers)) + 4):
+        for cells in sheet.iter_rows(min_row=row, max_row=row, min_col=1, max_col=5):
+            for cell in cells:
+                cell.border = border
+                cell.alignment = Alignment(horizontal='center', vertical='center')
+                if row == 2:
+                    cell.font = Font(bold=True)
+        if row >= 4:
+            index = row - 3
+            sheet.cell(row, 2, index)
+            if index <= len(drivers):
+                sheet.cell(row, 3, drivers[index - 1].plate or '')
+                cell = sheet.cell(row, 4, drivers[index - 1].name)
+                cell.data_type = 's'
+    output = BytesIO()
+    workbook.save(output)
+    name = f'装车顺序_{project.plan_date}.xlsx'
+    return Response(output.getvalue(), media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(name)}", 'Cache-Control': 'no-store'})
 
 
 @router.get('/{pid}/export/{kind}')

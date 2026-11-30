@@ -40,7 +40,7 @@ def test_confirmed_addresses_are_reused_for_each_endpoint(client, project):
     assert [(d['start_lat'], d['end_lat']) for d in roster] == [
         (depot['lat'], depot['lat']), (other['lat'], depot['lat']), (45.55, None), (None, None),
     ]
-    assert roster[3]['location_issues'] == ['发车点', '回仓点']
+    assert roster[3]['location_issues'] == []
     assert roster[0]['end_address'] == alias
     assert roster[1]['start_address'] == temporary
 

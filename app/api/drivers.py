@@ -45,7 +45,7 @@ def drivers(pid: int, limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0),d
         item = serialize(driver)
         return {**item, 'location_issues': missing_endpoints(item, project)}
 
-    return page(db,Driver,select(Driver).where(Driver.archived == 0, Driver.project_id == pid).order_by(Driver.seq),with_location_status,limit,offset)
+    return page(db,Driver,select(Driver).where(Driver.project_id == pid).order_by(Driver.seq),with_location_status,limit,offset)
 
 @router.post('/projects/{pid}/drivers', status_code=201)
 def create_driver(pid:int, data:DriverCreate, request:Request, if_match:str|None=Header(None), db=Depends(get_db)):
