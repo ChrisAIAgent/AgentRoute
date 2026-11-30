@@ -9,7 +9,7 @@ import {reverseMoves} from '../lib/routeOps';
 import TimelineToolbar, {PlanHistory} from '../components/TimelineToolbar';
 import DispatchMatrix from '../components/DispatchMatrix';
 import {hhmm,duration} from '../lib/time';
-import {dragGroup,resolveLanding,landingLabel,shiftRange} from '../lib/drag';
+import {dragGroup,resolveLanding,landingLabel,shiftRange,sourceDriver,routeIds} from '../lib/drag';
 import type {Landing,DropTarget} from '../lib/drag';
 import {useSolution} from '../hooks/useSolution';
 import {usePlanCollaboration} from '../hooks/usePlanCollaboration';
@@ -82,6 +82,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   const [optimizeOpen,setOptimizeOpen]=useState(false);
   const [view,setView]=useState('timeline'),[drawerOpen,setDrawerOpen]=useState(false);
   const [drawing,setDrawing]=useState(false),[showDistance,setShowDistance]=useState(false);
+  const [brushOpen,setBrushOpen]=useState(false);
   const [hideEmpty,setHideEmpty]=useState(()=>localStorage.getItem('chrisdispatch.hideEmpty')==='1');
   const [hiddenDrivers,setHiddenDrivers]=useState<Set<number>>(new Set()),[hiddenStops,setHiddenStops]=useState<Set<number>>(new Set());
   const hidden=useMemo<Hidden>(()=>({drivers:hiddenDrivers,stops:hiddenStops}),[hiddenDrivers,hiddenStops]);
@@ -252,6 +253,10 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   },[solution?.id]);
   // The lasso needs the whole map: a stop card covering its right third would swallow vertices.
   const changeDrawing=useCallback((value:boolean)=>{if(value){setDetailId(null);setDrawerOpen(false);}setDrawing(value);},[]);
+  const changeBrush=useCallback((value:boolean)=>{
+    setBrushOpen(value);
+    if(value){setDetailId(null);setDrawerOpen(false);}
+  },[]);
   const owners=new Map(solution?.drivers.flatMap(d=>d.steps.flatMap(s=>s.visit?[[s.visit.id,{driver:d,step:s}] as const]:[])));
   const detailOwner=detailId==null?undefined:owners.get(detailId);
   const detailVisit=detailOwner?.step.visit??solution?.unserved.find(u=>u.visit_id===detailId)?.visit;
@@ -395,6 +400,87 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     const target=m.base[gap];
     return resolveLanding(solution!,m.group,{kind:'cell',driverId:m.driverId!,visitId:target},false)!;
   }
+  function mapDrop(source:number,target:number) {
+    if (!solution || busy || drawing || !selected.has(source) || selected.has(target)) return null;
+    const from = sourceDriver(solution,source);
+    const to = sourceDriver(solution,target);
+    if (from == null || to == null) return null;
+    const selectedOrder = dragGroup(solution,selected,source);
+    const sourceIds = new Set(selectedOrder.map(id=>owners.get(id)?.driver.id ?? null));
+    if (sourceIds.has(null) || (sourceIds.size === 1 && sourceIds.has(to))) return null;
+    const affected = [...new Set([to, ...[...sourceIds].filter(id=>id !== null)])];
+    const moving = sourceIds.size === 1
+      ? routeIds(solution.drivers.find(driver=>driver.id===from)).filter(id=>selected.has(id))
+      : selectedOrder;
+    const destination = solution.drivers.find(driver=>driver.id===to);
+    const stop = destination?.steps.find(step=>step.visit_id===target);
+    if (!destination || !stop || collaboration.foreign.drivers.has(-1) ||
+        affected.some(id=>locks.get(id) || collaboration.foreign.drivers.has(id))) return null;
+    if (moving.length !== selected.size || [target,...moving].some(id=>collaboration.foreign.visits.has(id))) return null;
+    const landing = resolveLanding(solution,moving,{kind:'cell',driverId:to,visitId:target,after:true});
+    if (!landing?.changed) return null;
+    return {
+      label: `${destination.name} · 插在第 ${stop.stop_number} 站后 · ${moving.length} 个停点`,
+      commit: async () => {
+        try {
+          await collaboration.lease([...moving,target],affected);
+          await plan.write('steps',landing.moves,false,undefined,solution);
+        } catch (error) {
+          setError(error instanceof Error ? error.message : String(error));
+        } finally {
+          void collaboration.release().catch(()=>{});
+        }
+      },
+    };
+  }
+  function brushPlan(ids:number[]) {
+    if (!solution || !ids.length) return null;
+    const sources = new Map(ids.map(id => [id, owners.get(id)?.driver.id ?? null]));
+    const anchor = ids.find(id => sources.get(id) != null);
+    const driver = solution.drivers.find(item => item.id === sources.get(anchor ?? -1));
+    if (!driver || anchor === undefined) return null;
+    const kept = new Set(ids);
+    const previous = routeIds(driver);
+    const removed = previous.filter(id => !kept.has(id))
+      .map(id => ({id, name: owners.get(id)?.step.visit?.name ?? String(id)}));
+    const moves = [
+      ...removed.map(({id}) => ({visit_id:id, driver_id:null})),
+      ...ids.map((id,index) => ({visit_id:id, driver_id:driver.id, position:index + 1})),
+    ];
+    const changed = ids.length !== previous.length || ids.some((id,index) => id !== previous[index]);
+    const affected = [...new Set([driver.id, ...[...sources.values()].filter(id => id !== null)])];
+    const occupied = affected.some(id => locks.get(id) || collaboration.foreign.drivers.has(id)) ||
+      collaboration.foreign.drivers.has(-1) || moves.some(move => collaboration.foreign.visits.has(move.visit_id));
+    let totalLoad = 0;
+    let transferredLoad = 0;
+    const rows = ids.map((id, index) => {
+      const from = solution.drivers.find(item => item.id === sources.get(id));
+      const visit = from?.steps.find(step => step.visit_id === id)?.visit ?? solution.unserved.find(item => item.visit_id === id)?.visit;
+      const transferred = from != null && from.id !== driver.id;
+      totalLoad += visit?.load ?? 0;
+      if (transferred) transferredLoad += visit?.load ?? 0;
+      return {id, name: visit?.name ?? String(id), from: from?.name ?? '未分配', position: index + 1, transferred};
+    });
+    let blocked: string | undefined;
+    if (busy || occupied) blocked = '方案正在处理，或涉及的车辆和停点已被锁定。';
+    else if (driver.is_placeholder) blocked = '请选择实际司机的停点作为画线起点。';
+    else if (!changed) blocked = '当前站序已符合笔迹顺序。';
+    const transferredCount = rows.filter(row => row.transferred).length;
+    const removedLoad = removed.reduce((sum, {id}) => sum + (owners.get(id)?.step.visit?.load ?? 0), 0);
+    return {recipient: driver.name, anchor, rows, totalLoad, transferredCount, transferredLoad, removedLoad, removed, blocked, apply: async () => {
+      if (blocked) return false;
+      let saved = false;
+      try {
+        await collaboration.lease(moves.map(move => move.visit_id), affected);
+        await plan.write('steps', moves, false, () => { saved = true; }, solution);
+      } catch (error) {
+        setError(error instanceof Error ? error.message : String(error));
+      } finally {
+        void collaboration.release().catch(()=>{});
+      }
+      return saved;
+    }};
+  }
   const previewKey=landing?.mode==='best' ? JSON.stringify([solution?.id,landing.driverId,landing.group]) : '';
   const [preview,setPreview]=useState<{key:string,label:string,location?:Landing}|null>(null);
   useEffect(()=>{
@@ -537,9 +623,9 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     {renderingSolutionId!=null?<p role="status">方案渲染中…</p>:jobId&&<p role="status">{job?phases[job.progress.phase]||job.progress.phase:'准备求解'}{job?` · ${job.progress.done}/${job.progress.total}`:''}</p>}
     {solution?<>
       {(view!=='timeline'||manage)&&history}
-      {(view==='timeline'||manage)&&<MapSplit projectId={project.id} lasso={drawing} expanded={expanded} history={manage?undefined:history}
+      {(view==='timeline'||manage)&&<MapSplit projectId={project.id} lasso={drawing||brushOpen} expanded={expanded} history={manage?undefined:history}
         details={!manage&&detailVisit&&<StopDetails key={detailVisit.id} visit={detailVisit} owner={detailOwner?.driver} sequence={detailOwner?.step.stop_number} drivers={drivers} busy={busy} onDelete={()=>{if(confirm('从项目删除停点 '+detailVisit.name+'？'))void deleteSelected([detailVisit.id]);}} onClose={closeStop} onEdit={()=>setEditing(true)} hidden={hiddenStops.has(detailVisit.id)} onToggleHidden={()=>toggleStop(detailVisit.id)} distanceKm={detailOwner?.step.distance_km} distanceUnit={settings.distance_unit} onLocate={()=>locateStop(detailVisit.id)} onLocateRoute={()=>detailOwner&&locateRoute(detailOwner.driver.id)} onAssign={driver_id=>void plan.write('steps',[{visit_id:detailVisit.id,driver_id}])}/>}
-        map={<MapPanel onHover={hoverStop} ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openMapStop} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver} road={activeId==null&&roadDriver!=null?{driverId:roadDriver,data:roadData&&roadData.solution_id===solution.id&&roadData.driver_id===roadDriver?roadData:null,loading:roadLoading,error:roadError}:null} onRoadClose={()=>setRoadDriver(null)} overlayDrivers={activeId==null&&showRoads?roadOverlay:null} showRoads={showRoads} onShowRoadsChange={setShowRoads} onTacApplied={()=>{void plan.reload().then(next=>{if(next)plan.acceptLocal(next);return changedRef.current();}).catch(onError);}}/>}>
+        map={<MapPanel onHover={hoverStop} ref={mapRef} project={project} solution={solution} selected={selected} onSelect={mapSelect} busy={busy} write={plan.write} onDelete={deleteSelected} onStopClick={openMapStop} mapDrop={mapDrop} brushPlan={brushPlan} onRendered={rendered} drawing={drawing} onDrawingChange={changeDrawing} onBrushOpenChange={changeBrush} hidden={hidden} onLocate={locateStop} onShowRoute={toggleDriver} road={activeId==null&&roadDriver!=null?{driverId:roadDriver,data:roadData&&roadData.solution_id===solution.id&&roadData.driver_id===roadDriver?roadData:null,loading:roadLoading,error:roadError}:null} onRoadClose={()=>setRoadDriver(null)} overlayDrivers={activeId==null&&showRoads?roadOverlay:null} showRoads={showRoads} onShowRoadsChange={setShowRoads} onTacApplied={()=>{void plan.reload().then(next=>{if(next)plan.acceptLocal(next);return changedRef.current();}).catch(onError);}}/>}>
         <UnservedRail ref={railRef} solution={solution} selected={selected} busy={busy} onSelect={openStop} onOpen={()=>setDrawerOpen(!drawerOpen)} drawerOpen={drawerOpen} group={group} occupiedVisits={collaboration.foreign.visits}/>
         <Gantt onHover={hoverStop} ref={ganttRef} projectId={project.id} distanceUnit={settings.distance_unit} solution={solution} expanded={expanded} selected={selected} onSelect={(id,shift,toggle)=>{openStop(id,shift,toggle);if(!shift&&!toggle)requestAnimationFrame(()=>mapRef.current?.locateStop(id));}} busy={busy} showDistance={showDistance} hideEmpty={hideEmpty} hiddenDrivers={hiddenDrivers} occupiedDrivers={collaboration.foreign.drivers} locks={locks} onToggleLock={toggleLock} savingLock={savingLock} onToggleDriver={toggleDriver} onToggleAllDrivers={toggleAllDrivers} suspended={!!manage} insertion={previewKey?(preview?.key===previewKey?preview.location:null):landing?.mode==='optimize'?null:landing} group={group} onRouteAction={routeAction}/>
         {drawerOpen&&<UnservedDrawer ref={drawerRef} solution={solution} selected={selected} busy={busy} detail={item=>reasonDetail(item.detail,solution)} onSelect={openStop} onClose={()=>setDrawerOpen(false)} onForceAll={()=>void plan.write('force-schedule-all')} group={group} occupiedVisits={collaboration.foreign.visits}/>}

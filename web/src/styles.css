@@ -176,6 +176,24 @@ progress { accent-color: var(--c-primary); }
 .map-divider { flex:0 0 8px; background:var(--c-border-strong); cursor:row-resize; touch-action:none; }
 .map-divider:hover { background:var(--c-primary); }
 .map-panel { position:relative; height:100%; min-height:180px; }
+.route-brush-overlay { position:absolute; inset:0; width:100%; height:100%; z-index:495; cursor:crosshair; touch-action:none; }
+.route-brush-order { box-sizing:border-box; border:1px solid white; border-radius:5px; background:#173544; color:white; box-shadow:0 1px 4px #1a2c3970; }
+.route-brush-order-label { display:grid; height:100%; place-items:center; font:700 15px/1 system-ui, sans-serif; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.route-brush-transfer-symbol { box-sizing:border-box; display:inline-grid; place-items:center; width:17px; height:17px; border:1px solid white; border-radius:50%; background:#007c69; color:white; font:700 13px/1 system-ui, sans-serif; }
+.route-brush-order > .route-brush-transfer-symbol { position:absolute; top:-5px; right:-8px; box-shadow:0 1px 3px #1a2c3959; }
+.route-brush-legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:.85em; }
+.route-brush-legend > span { display:inline-flex; align-items:center; gap:4px; }
+.route-brush-legend-removed { box-sizing:border-box; width:14px; height:14px; border:1px solid white; outline:1px dashed #4b5358; border-radius:50%; background:#797e82; }
+.route-brush-preview { position:absolute; z-index:505; top:54px; right:12px; width:min(330px, calc(100% - 24px)); max-height:calc(100% - 110px); overflow:auto; padding:12px; background:var(--c-bg-surface,white); border:1px solid var(--c-border,#bccbd0); border-radius:8px; box-shadow:0 3px 14px #182d3633; }
+.route-brush-preview p { margin:6px 0; }
+.route-brush-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
+.route-brush-warning { display:flex; align-items:flex-start; gap:5px; padding:4px 7px; border:1px solid #e9c47e; border-radius:5px; background:#fff5de; color:#805009; font-size:.85em; white-space:nowrap; }
+.route-brush-preview ol { margin:8px 0; padding-left:22px; }
+.route-brush-preview li + li { margin-top:4px; }
+.route-brush-preview label { cursor:pointer; }
+.route-brush-preview input { margin-right:6px; }
+.map-drop-hint { position:absolute; z-index:510; top:12px; left:50%; translate:-50% 0; max-width:80%; padding:6px 12px; border-radius:6px; background:#214650; color:white; pointer-events:none; }
+.map-canvas .dispatch-marker.map-drop-target { outline:3px solid #047f86; outline-offset:3px; border-radius:50%; }
 .map-canvas { height:100%; background:#edf0ec; }
 .map-tools { position:absolute; left:55px; top:10px; z-index:500; pointer-events:none; }
 .map-panel > .road-offline { position:absolute; top:42px; right:calc(var(--details-w) + 10px); z-index:499; max-width:min(340px,45%); margin:0; padding:4px 8px; border-radius:var(--r-sm); background:var(--c-bg-surface); color:var(--c-text-secondary); font-size:var(--fs-tiny); pointer-events:none; }
@@ -245,6 +263,7 @@ progress { accent-color: var(--c-primary); }
 .unassigned-marker { background:#71858d!important; color:white; border-color:white; }
 .map-selected .map-stop { outline:2px solid #183c50; outline-offset:1px; }
 .map-hovered .map-stop { outline:2px solid color-mix(in srgb, var(--pin) 40%, transparent); outline-offset:2px; }
+.route-brush-removed .map-stop { filter:grayscale(1); outline:1px dashed #4b5358; outline-offset:1px; }
 .gantt-block[data-hovered] { z-index: 10000 !important; background: var(--driver); color: #fff; box-shadow: 0 0 0 2px white, 0 0 0 3px var(--driver); }
 /* 600+ DOM pins: cache the marker pane as one composited layer so panning translates a raster instead of repainting every pin shadow per frame. */
 .leaflet-marker-pane { will-change: transform; }

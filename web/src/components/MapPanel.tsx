@@ -1,13 +1,15 @@
 import {createPortal} from 'react-dom';
-import {forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState} from 'react';
+import {forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent} from 'react';
 import {MapAdapter, type StopMarker, type RouteLine} from '../lib/map';
 import {isStopVisible, type Hidden} from '../lib/visibility';
 import {driverColor} from '../lib/driverColors';
 import {roadOverlayLines} from '../lib/road';
 import {readScene, saveScene} from '../lib/scene';
+import type {BrushMapPreview} from '../lib/routeBrush';
 import StopSearch from './StopSearch';
 import AssignDriverPicker from './AssignDriverPicker';
 import TacAssistant from './TacAssistant';
+import RouteBrush, {type BrushPlan} from './RouteBrush';
 import type {Project, Solution, RoadRoute, PlannedDriver} from '../types';
 import type {Move} from '../lib/drag';
 
@@ -28,10 +30,13 @@ interface Props {
   busy: boolean;
   write: (action: 'steps', moves: Move[], optimize?:boolean, onSaved?:()=>void) => Promise<void>;
   onStopClick: (id:number)=>void;
+  mapDrop: (source: number, target: number) => {label: string; commit: () => Promise<void>} | null;
+  brushPlan: (ids: number[]) => BrushPlan | null;
   onRendered: (solutionId:number)=>void;
   onDelete: (ids: number[]) => Promise<void>;
   drawing: boolean;
   onDrawingChange: (value:boolean)=>void;
+  onBrushOpenChange: (value:boolean)=>void;
   hidden: Hidden;
   onLocate: (visitId:number)=>void;
   onShowRoute: (driverId:number)=>void;
@@ -48,12 +53,18 @@ function routeEndpoints(driver: PlannedDriver) {
     .flatMap(point => point ? [{lat: point[0], lng: point[1]}] : []);
 }
 
-export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, onRendered, drawing, onDrawingChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, onHover, onTacApplied}: Props, ref) {
+export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, mapDrop, brushPlan, onRendered, drawing, onDrawingChange, onBrushOpenChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, onHover, onTacApplied}: Props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const [mapCorner, setMapCorner] = useState<HTMLElement | null>(null);
-  const [basemap, setBasemap] = useState<'original' | 'bright' | 'positron'>('original');
+  const [basemap, setBasemap] = useState<'original' | 'bright' | 'positron' | 'mtl'>('mtl');
   const [mapError, setMapError] = useState(false);
   const adapter = useRef<MapAdapter>();
+  const zoomBrushMap = useCallback((event: WheelEvent) => adapter.current?.zoomAtPointer(event), []);
+  const brushZoomLevel = useCallback(() => adapter.current?.brushZoomLevel(), []);
+  const panBrushMap = useCallback((dx: number, dy: number) => adapter.current?.panByPointer(dx, dy), []);
+  const brushPoint = useCallback((event: MouseEvent) => adapter.current?.brushPoint(event), []);
+  const showBrushTrace = useCallback((lines: {lat:number;lng:number}[][]) => adapter.current?.showBrushTrace(lines), []);
+  const showBrushPreview = useCallback((preview: BrushMapPreview | null) => adapter.current?.showBrushPreview(preview), []);
   const hoverCallback = useRef(onHover);
   hoverCallback.current = onHover;
   const callback = useRef(onSelect);
@@ -67,12 +78,95 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   const fitted = useRef(false);
   const routesRef = useRef<RouteLine[]>([]);
   const [shape, setShape] = useState(0);
+  const [brushOpen, setBrushOpen] = useState(false);
+  useEffect(() => {
+    onBrushOpenChange(brushOpen);
+    return () => { if (brushOpen) onBrushOpenChange(false); };
+  }, [brushOpen, onBrushOpenChange]);
   const [driverId, setDriverId] = useState<number | null>(null);
   const [assignedTarget, setAssignedTarget] = useState<{driverId: number; sequence: number} | null>(null);
   const assignmentSequence = useRef(0);
   const [optimize, setOptimize] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const readOnly = Boolean(project.read_only);
+  useEffect(() => setBrushOpen(false), [solution.id, solution.project_version, project.id]);
+  const drag = useRef<{pointer: number; source: number; x: number; y: number; moved: boolean;
+    solutionId: number; version: number; target?: HTMLElement; resume?: () => void}>();
+  const suppressClick = useRef(false);
+  const [dropHint, setDropHint] = useState('');
+
+  function endMapDrag() {
+    const gesture = drag.current;
+    if (!gesture) return;
+    drag.current = undefined;
+    gesture.target?.classList.remove('map-drop-target');
+    gesture.resume?.();
+    if (host.current?.hasPointerCapture(gesture.pointer)) host.current.releasePointerCapture(gesture.pointer);
+    setDropHint('');
+  }
+
+  useEffect(() => {
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !drag.current) return;
+      endMapDrag();
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const blur = () => endMapDrag();
+    window.addEventListener('keydown', cancel, true);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', cancel, true);
+      window.removeEventListener('blur', blur);
+      endMapDrag();
+    };
+  }, []);
+
+  function startMapDrag(event: PointerEvent<HTMLDivElement>) {
+    suppressClick.current = false;
+    if (!event.ctrlKey || event.button !== 0 || !event.isPrimary || drawing || busy || readOnly) return;
+    const marker = (event.target as Element).closest<HTMLElement>('.dispatch-marker[data-visit-id]');
+    const source = Number(marker?.dataset.visitId);
+    if (!selected.has(source)) return;
+    drag.current = {pointer: event.pointerId, source, x: event.clientX, y: event.clientY, moved: false,
+      solutionId: solution.id, version: solution.project_version, resume: adapter.current?.pausePanning()};
+  }
+
+  function mapDragTarget(event: PointerEvent<HTMLDivElement>) {
+    const marker = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('.dispatch-marker[data-visit-id]');
+    return marker && host.current?.contains(marker) ? marker : undefined;
+  }
+
+  function moveMapDrag(event: PointerEvent<HTMLDivElement>) {
+    const gesture = drag.current;
+    if (!gesture || gesture.pointer !== event.pointerId) return;
+    if (!gesture.moved) {
+      if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 5) return;
+      gesture.moved = true;
+      suppressClick.current = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    const marker = mapDragTarget(event);
+    const landing = event.ctrlKey && marker ? mapDrop(gesture.source, Number(marker.dataset.visitId)) : null;
+    const target = landing ? marker : undefined;
+    if (target !== gesture.target) {
+      gesture.target?.classList.remove('map-drop-target');
+      target?.classList.add('map-drop-target');
+      gesture.target = target;
+    }
+    setDropHint(landing?.label ?? '拖到另一辆车的停点，松手插在该站后');
+  }
+
+  function finishMapDrag(event: PointerEvent<HTMLDivElement>) {
+    const gesture = drag.current;
+    if (!gesture || gesture.pointer !== event.pointerId) return;
+    const marker = mapDragTarget(event);
+    const landing = gesture.moved && event.ctrlKey && marker && marker === gesture.target &&
+      solution.id === gesture.solutionId && solution.project_version === gesture.version
+      ? mapDrop(gesture.source, Number(marker.dataset.visitId)) : null;
+    endMapDrag();
+    if (landing) void landing.commit();
+  }
   const reason = busy ? '求解进行中，暂不可改派' : readOnly ? '该项目已锁定' : !selected.size ? '先圈选停点' : '';
   const visits = useMemo(() => [...solution.drivers.flatMap(d => d.steps.flatMap(s => s.visit ? [s.visit] : [])), ...solution.unserved.flatMap(u => u.visit ? [u.visit] : [])], [solution]);
   const missing = useMemo(() => visits.filter(v => v.lat == null || v.lng == null), [visits]);
@@ -184,11 +278,11 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   }, [overlayDrivers, road?.driverId, solution.id, project.id, project.settings, hidden.drivers, hidden.stops]);
   useEffect(() => {
     adapter.current?.setDrawing(drawing);
-    if (!drawing) return;
+    if (!drawing && !brushOpen) return;
     // The lasso collapses the gantt, so the canvas grows after this commit; reframe once it has.
     const frame = requestAnimationFrame(() => adapter.current?.fitIfPristine());
     return () => cancelAnimationFrame(frame);
-  }, [drawing, project.id, project.settings]);
+  }, [drawing, brushOpen, project.id, project.settings]);
 
   useEffect(() => {
     adapter.current?.showBasemap(basemap, () => {
@@ -198,7 +292,21 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   }, [basemap, project.id, project.settings]);
 
   return <div className="map-panel">
-    <div ref={host} className="map-canvas" aria-label="配送地图"/>
+    <div ref={host} className="map-canvas" aria-label="配送地图"
+      onPointerDownCapture={startMapDrag} onPointerMove={moveMapDrag} onPointerUp={finishMapDrag}
+      onPointerLeave={() => { if (!drag.current?.moved) endMapDrag(); }}
+      onPointerCancel={endMapDrag} onLostPointerCapture={endMapDrag}
+      onClickCapture={event => {
+        if (!suppressClick.current) return;
+        suppressClick.current = false;
+        event.stopPropagation();
+        event.preventDefault();
+      }}/>
+    {dropHint && <div className="map-drop-hint" role="status">{dropHint}</div>}
+    {brushOpen && <RouteBrush plan={brushPlan} zoom={zoomBrushMap} zoomLevel={brushZoomLevel} pan={panBrushMap} locate={brushPoint} showTrace={showBrushTrace}
+      showPreview={showBrushPreview}
+      markers={() => Array.from(host.current?.querySelectorAll<HTMLElement>('.dispatch-marker[data-visit-id]') ?? [])}
+      close={() => setBrushOpen(false)}/>}
     {mapCorner && createPortal(
       <div className="basemap-toggle leaflet-control" onPointerDown={e => e.stopPropagation()}
         onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
@@ -207,13 +315,20 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
           setMapError(false);
           setBasemap(e.target.value as typeof basemap);
         }}>
+          <option value="mtl">MTL 圈选配色</option>
           <option value="original">原图</option>
           <option value="bright">Bright</option>
           <option value="positron">Positron</option>
         </select>
       </div>, mapCorner)}
     <div className="map-tools">
-      <button aria-pressed={drawing} onClick={() => onDrawingChange(!drawing)}>{drawing ? '停止圈选' : '圈选'}</button>
+      <button aria-pressed={drawing} onClick={() => {setBrushOpen(false); onDrawingChange(!drawing);}}>{drawing ? '停止圈选' : '圈选'}</button>
+      <button type="button" aria-pressed={brushOpen} disabled={busy || readOnly}
+        onClick={() => {
+          if (brushOpen) { setBrushOpen(false); return; }
+          onDrawingChange(false);
+          setBrushOpen(true);
+        }}>画笔顺线路（Beta）</button>
       <button aria-pressed={showRoads} onClick={() => onShowRoadsChange(!showRoads)}>道路路径</button>
       {shape > 0 && <button onClick={() => {adapter.current?.clearShape();onSelect([],'replace');}} aria-label="清除已绘顶点">Clear</button>}
       {drawing && <small>单击落顶点，按住左键拖动平移；点回起点或双击闭合，Esc 退出圈选</small>}

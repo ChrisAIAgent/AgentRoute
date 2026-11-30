@@ -2,6 +2,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type {Visit} from '../../types';
 import {hhmm} from '../time';
+import type {BrushMapPreview} from '../routeBrush';
 import {mergeSelection,selectPolygon, type GeoPoint} from './geometry';
 import {resilientTileLayer} from './resilientTiles';
 
@@ -84,7 +85,7 @@ export class MapAdapter {
     if (this.stopsPane) this.stopsPane.style.pointerEvents = '';
   }
 
-  showBasemap(style: 'original' | 'bright' | 'positron', failed: () => void) {
+  showBasemap(style: 'original' | 'bright' | 'positron' | 'mtl', failed: () => void) {
     this.cancelBasemap?.();
     const map = this.map;
     if (!map || !this.original) return;
@@ -105,9 +106,11 @@ export class MapAdapter {
       if (layer && map.hasLayer(layer)) map.removeLayer(layer);
       this.cancelBasemap = undefined;
     };
-    void import('./vectorBasemap').then(({vectorLayer}) => {
+    void import('./vectorBasemap').then(async ({vectorLayer}) => {
       if (!active) return;
-      layer = vectorLayer(style);
+      const next = await vectorLayer(style);
+      if (!active) return;
+      layer = next;
       layer.addTo(map);
       layer.getContainer().style.visibility = 'hidden';
       const maplibre = layer.getMaplibreMap();
@@ -177,6 +180,10 @@ export class MapAdapter {
       map.on('zoom zoomend', () => { pins.style.transform = ''; });
     }
     this.map.createPane('lasso').style.zIndex = '625';
+    this.map.createPane('brushTrace').style.zIndex = '590';
+    const brushOrderPane = this.map.createPane('brushOrder');
+    brushOrderPane.style.zIndex = '640';
+    brushOrderPane.style.pointerEvents = 'none';
     // Road geometry sits above the straight示意 routes (overlayPane 400) but below the pins (markerPane 600),
     // so the dispatcher still clicks stops through the road line.
     const roadPane = this.map.createPane('roadRoute');
@@ -531,9 +538,83 @@ export class MapAdapter {
     if (!enabled && this.outline) this.outline.setLatLngs(this.points.map(p => [p.lat, p.lng] as L.LatLngTuple));
   }
 
+  pausePanning(): () => void {
+    const dragging = this.map?.dragging;
+    const wasEnabled = dragging?.enabled();
+    dragging?.disable();
+    return () => { if (wasEnabled) dragging?.enable(); };
+  }
+
+  zoomAtPointer(event: WheelEvent): void {
+    this.map?.getContainer().dispatchEvent(new WheelEvent('wheel', {
+      clientX: event.clientX, clientY: event.clientY,
+      deltaX: event.deltaX, deltaY: event.deltaY, deltaZ: event.deltaZ, deltaMode: event.deltaMode,
+      ctrlKey: event.ctrlKey, bubbles: true, cancelable: true,
+    }));
+  }
+
+  brushZoomLevel(): number | undefined {
+    return this.zoomingMap ? undefined : this.map?.getZoom();
+  }
+
+  panByPointer(dx: number, dy: number): void {
+    const map = this.map;
+    if (!map) return;
+    const el = map.getContainer();
+    const bounds = el.getBoundingClientRect();
+    map.panBy([-dx * el.clientWidth / bounds.width, -dy * el.clientHeight / bounds.height], {animate: false});
+  }
+
+  brushPoint(event: MouseEvent): GeoPoint | undefined {
+    return this.map?.mouseEventToLatLng(event);
+  }
+
+  private brushTrace?: L.Polyline;
+  private brushOrderLayer?: L.LayerGroup;
+  private brushPreview: BrushMapPreview | null = null;
+  private brushRemoved = new Set<number>();
+
+  showBrushTrace(lines: GeoPoint[][]): void {
+    if (!lines.length) {
+      this.brushTrace?.remove();
+      this.brushTrace = undefined;
+    } else if (this.map) {
+      this.brushTrace ??= L.polyline([], {pane:'brushTrace', color:'#c53140', weight:12, opacity:0.8, interactive:false}).addTo(this.map);
+      this.brushTrace.setLatLngs(lines.map(line => line.map(p => [p.lat, p.lng] as L.LatLngTuple)));
+    }
+  }
+
+  showBrushPreview(preview: BrushMapPreview | null): void {
+    this.brushPreview = preview;
+    const removed = new Set(preview?.removed.map(({id}) => id));
+    for (const id of this.brushRemoved) {
+      if (!removed.has(id)) this.markers.get(id)?.getElement()?.classList.remove('route-brush-removed');
+    }
+    this.brushRemoved = removed;
+    for (const id of removed) this.markers.get(id)?.getElement()?.classList.add('route-brush-removed');
+    this.brushOrderLayer?.clearLayers();
+    if (!this.map || !preview?.rows.length) return;
+    const stops = new Map(this.stops.map(stop => [stop.id, stop]));
+    const layer = this.brushOrderLayer ??= L.layerGroup().addTo(this.map);
+    for (const {id, position, transferred} of preview.rows) {
+      const stop = stops.get(id);
+      if (!stop) continue;
+      L.marker([stop.lat, stop.lng], {
+        pane: 'brushOrder', interactive: false, keyboard: false,
+        icon: L.divIcon({
+          className: 'route-brush-order',
+          html: `<span class="route-brush-order-label">新 ${position}</span>${transferred ? '<span class="route-brush-transfer-symbol" role="img" aria-label="跨车移入">+</span>' : ''}`,
+          iconSize: [52, 24],
+          iconAnchor: [-17, 45],
+        }),
+      }).addTo(layer);
+    }
+  }
+
   setStops(stops: StopMarker[], rendered: () => void): void {
     cancelAnimationFrame(this.markerFrame);
     this.stops = stops;
+    if (this.brushPreview) this.showBrushPreview(this.brushPreview);
     const dense = stops.filter(stop => !stop.depot).length >= 300;
     if (dense !== this.renderedDense) {
       for (const marker of this.markers.values()) marker.remove();
@@ -622,6 +703,7 @@ export class MapAdapter {
     element?.setAttribute('data-visit-id', String(stop.id));
     element?.classList.toggle('is-drawing', this.enabled);
     element?.classList.toggle('map-selected', this.selected.has(stop.id));
+    element?.classList.toggle('route-brush-removed', this.brushRemoved.has(stop.id));
     this.markers.set(stop.id, marker);
     this.renderedStops.set(stop.id, stop);
     if (this.hovered === stop.id) {
