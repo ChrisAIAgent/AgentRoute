@@ -47,6 +47,7 @@ export default function Settings({project, changed, onError, engines, engineStat
   useEffect(() => {
     setDepot({lat: String(project.depot_lat ?? ''), lng: String(project.depot_lng ?? '')});
   }, [project.id, project.depot_lat, project.depot_lng]);
+  useEffect(() => setVersion(project.version), [project.id, project.version]);
   useEffect(() => {
     api<{settings:Values;version:number;disabled_reason:string}>(`/projects/${project.id}/settings`).then(result => {
       setValues(result.settings);
@@ -54,17 +55,35 @@ export default function Settings({project, changed, onError, engines, engineStat
       setDisabled(result.disabled_reason);
     }).catch(onError);
   }, [project.id]);
+  async function patchDepot(version: number) {
+    return api<Project>(`/projects/${project.id}`, 'PATCH', {
+      depot_lat: depot.lat === '' ? null : Number(depot.lat),
+      depot_lng: depot.lng === '' ? null : Number(depot.lng),
+    }, version);
+  }
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
+    setMessage('');
+    let depotSaved = false;
     try {
-      const result = await api<{version:number}>(`/projects/${project.id}/settings`, 'PATCH', values, version);
+      let currentVersion = version;
+      const depotChanged = (depot.lat === '' ? null : Number(depot.lat)) !== (project.depot_lat ?? null)
+        || (depot.lng === '' ? null : Number(depot.lng)) !== (project.depot_lng ?? null);
+      if (depotChanged) {
+        const saved = await patchDepot(currentVersion);
+        currentVersion = saved.version;
+        depotSaved = true;
+        setDepotMessage('项目仓库已保存');
+      }
+      const result = await api<{version:number}>(`/projects/${project.id}/settings`, 'PATCH', values, currentVersion);
       setVersion(result.version);
       localStorage.setItem('chrisdispatch.language', String(values?.language ?? 'zh'));
       window.dispatchEvent(new Event('dispatch-language'));
       setMessage('已保存，优化设置需重新优化后生效；导入默认值不改历史订单');
       await changed();
     } catch (error) {
+      if (depotSaved) setDepotMessage('项目仓库已保存，优化设置保存失败');
       onError(error);
     } finally {
       setBusy(false);
@@ -74,10 +93,7 @@ export default function Settings({project, changed, onError, engines, engineStat
     setBusy(true);
     setDepotMessage('');
     try {
-      const result = await api<Project>(`/projects/${project.id}`, 'PATCH', {
-        depot_lat: depot.lat === '' ? null : Number(depot.lat),
-        depot_lng: depot.lng === '' ? null : Number(depot.lng),
-      }, version);
+      const result = await patchDepot(version);
       setVersion(result.version);
       setDepotMessage('项目仓库已保存');
       await changed();

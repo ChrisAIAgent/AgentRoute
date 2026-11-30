@@ -2,7 +2,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import select, text, inspect
 
-from app.models import ColumnConfig, Solution
+from app.models import ColumnConfig, Project, Solution
 from conftest import ROOT, preview, commit
 
 
@@ -47,6 +47,30 @@ def test_migration_roundtrip(client):
         assert 'visit' not in inspect(connection).get_table_names()
         command.upgrade(config, 'head')
         assert 'visit' in inspect(connection).get_table_names()
+
+
+def test_depot_coordinates_persist_and_new_driver_uses_them(client):
+    created = client.post('/api/projects', json={'name': 'Depot persistence', 'plan_date': '2026-11-30'}).json()
+    base = f"/api/projects/{created['id']}"
+    saved = client.patch(base, json={'depot_lat': 45.401, 'depot_lng': -73.518},
+                         headers={'If-Match': str(created['version'])})
+    assert saved.status_code == 200, saved.text
+    assert (saved.json()['depot_lat'], saved.json()['depot_lng']) == (45.401, -73.518)
+    reread = client.get(base).json()
+    assert (reread['depot_lat'], reread['depot_lng']) == (45.401, -73.518)
+    with client.app.state.sessions() as db:
+        project = db.get(Project, created['id'])
+        assert (project.depot_lat, project.depot_lng) == (45.401, -73.518)
+
+    driver = client.post(
+        f"{base}/drivers",
+        json={'name': 'Depot fallback', 'start_address': '', 'shift_start': 480,
+              'shift_end': 1200, 'capacity': 10},
+        headers={'If-Match': str(reread['version'])},
+    )
+    assert driver.status_code == 201, driver.text
+    roster = client.get(f"{base}/drivers").json()['items']
+    assert roster[0]['location_issues'] == []
 
 
 def test_optional_project_depot_resolves_existing_draft(client):
