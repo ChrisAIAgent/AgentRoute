@@ -150,7 +150,9 @@ export default function EngineReview({projectId, reviewId}: {projectId: number; 
       api<Review>(url).then(data => {
         if (!active) return;
         setReview(data);
-        setSelected(data.routes[0]?.driver_id);
+        const first = data.routes.find(item => item.engine_route) ?? data.routes[0];
+        setSelected(first?.driver_id);
+        setView(first?.engine_route ? 'engine' : 'exported');
       }).catch((failure: unknown) => {
         if (!active) return;
         if (attempt < 4 && failure instanceof ApiError && failure.status === 404) {
@@ -215,7 +217,11 @@ export default function EngineReview({projectId, reviewId}: {projectId: number; 
       <aside aria-label="评审车次">{review.routes.map(item => {
         const entry = savedEntries ? savedEntries.find(e => e.driver_id === item.driver_id) : draft[item.driver_id];
         return <button key={item.driver_id} aria-pressed={item.driver_id === selected}
-          onClick={() => { setSelected(item.driver_id); setView('exported'); }}>
+          onClick={() => {
+            if (item.driver_id === selected) return;
+            setSelected(item.driver_id);
+            setView(item.engine_route ? 'engine' : 'exported');
+          }}>
           {item.driver} {entry?.rating ? `· ${labels[entry.rating]}` : entry?.notes ? '· 有备注' : ''}
         </button>;
       })}</aside>
@@ -224,13 +230,14 @@ export default function EngineReview({projectId, reviewId}: {projectId: number; 
         <p>{route.engine ? `${route.engine.name} ${route.engine.version}`
           : '没有可核对的同条件引擎输出，仍可填写备注。'}</p>
         <div className="engine-review-actions">
-          <button aria-pressed={view === 'exported'} onClick={() => setView('exported')}>下载站序</button>
           {route.engine_route && <button aria-pressed={view === 'engine'} onClick={() => setView('engine')}>引擎站序</button>}
+          <button aria-pressed={view === 'exported'} onClick={() => setView('exported')}>下载站序{route.engine_route ? '（对照）' : ''}</button>
         </div>
         {evidence && <RouteEvidence key={`${route.driver_id}/${view}`} route={evidence}
           roadUrl={`${url}/road/${route.driver_id}/${view}`}/>}
         <fieldset disabled={busy || Boolean(savedEntries) || !route.engine}>
           <legend>引擎站序评价</legend>
+          {route.engine && view === 'exported' && <small>当前展示下载站序。下方评分对应引擎站序。</small>}
           {!route.engine && <small>缺少同条件引擎站序，仅可在下方填写备注。</small>}
           <div className="engine-review-actions">{Object.entries(labels).map(([key, label]) =>
             <button key={key} type="button" aria-pressed={current?.rating === key}
