@@ -289,7 +289,7 @@ def move(db, sid, moves, header, *, optimize=False, on_saved=None, command=None)
             for did in sorted(recipients):
                 orders[did] = engine.sort(did, orders[did])
             touched.update(recipients)
-        retained = {d['id']: d for d in current['drivers'] if d['id'] not in touched} if optimize or command else None
+        retained = {d['id']: d for d in current['drivers'] if d['id'] not in touched}
         plan = recompute(snapshot, orders, departures, list(remaining.values()), current['metrics']['solver_version'],
                          retained=retained, matrix=matrix)
         if optimize and recipients:
