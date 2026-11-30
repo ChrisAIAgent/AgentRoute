@@ -26,6 +26,7 @@ def test_metric_and_cache_invalidation(small_snapshot):
     assert build_matrix(newer) is not first
     changed_depot=copy.deepcopy(small_snapshot)
     changed_depot['drivers'][0]['start_lat']=45.5
+    changed_depot['drivers'][0]['start_lng']=-73.6
     assert build_matrix(changed_depot) is not first
 
 

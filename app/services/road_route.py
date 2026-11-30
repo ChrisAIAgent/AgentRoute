@@ -9,7 +9,7 @@ import urllib.request
 import urllib.error
 from collections import OrderedDict
 
-from app.config import OSRM_URL, OSRM_PROFILE, OSRM_TIMEOUT_S, OSRM_MAX_CONCURRENCY
+from app.config import OSRM_URL, OSRM_PROFILE, OSRM_TIMEOUT_S, OSRM_MAX_CONCURRENCY, OSRM_MAX_SNAP_M
 
 _cache = OrderedDict()
 _lock = threading.Lock()
@@ -89,6 +89,17 @@ def road_route(coordinates):
     code = body.get('code')
     if code == 'Ok' and body.get('routes'):
         result = _ok(body, coordinates)
+        if any(point['snapped_m'] > OSRM_MAX_SNAP_M for point in result['waypoints']):
+            result = {
+                **_offline('部分坐标超出当前 OSRM 路网覆盖，显示示意线'),
+                'status': 'unreachable', 'source': 'osrm',
+                'out_of_coverage': [
+                    {'index': index, 'lat': coordinates[index][0], 'lng': coordinates[index][1],
+                     'snapped_m': point['snapped_m'], 'name': point['name']}
+                    for index, point in enumerate(result['waypoints'])
+                    if point['snapped_m'] > OSRM_MAX_SNAP_M
+                ],
+            }
     elif code == 'NoRoute':
         result = {'status': 'unreachable', 'source': 'osrm', 'reason': 'OSRM 无法连通这些停点',
                   'geometry': None, 'road_km': None, 'base_drive_min': None, 'legs': [], 'waypoints': [],

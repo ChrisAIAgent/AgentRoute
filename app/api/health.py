@@ -1,7 +1,9 @@
 from fastapi import APIRouter, Response
+from fastapi.responses import JSONResponse
 
 from app import engine_versions
 from app.config import OSRM_URL
+from app.services.road_health import road_status
 
 router = APIRouter(prefix="/api")
 
@@ -9,6 +11,13 @@ router = APIRouter(prefix="/api")
 def health():
     import ortools
     return {"status": "ok", "solver": "ortools", "solver_version":ortools.__version__}
+
+
+@router.get("/health/road")
+def road_health():
+    result = road_status()
+    return JSONResponse(result, status_code=200 if result["status"] == "ok" else 503,
+                        headers={"Cache-Control": "no-store"})
 
 
 @router.get("/engines")

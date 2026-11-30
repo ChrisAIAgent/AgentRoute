@@ -25,13 +25,38 @@ if [ ! -f deploy/.env ]; then
   exit 1
 fi
 set -a; . deploy/.env; set +a
+. deploy/osrm-config.sh
 if [ "${AUTH_PASS:-}" = "change-me-to-a-strong-password" ] || [ -z "${AUTH_PASS:-}" ]; then
   echo "ERROR: set a strong AUTH_PASS in deploy/.env first." >&2
   exit 1
 fi
+if [[ ! "$CHRISDISPATCH_OSRM_DATA_DIR" =~ ^(\./)?[a-zA-Z0-9._-]+(/[a-zA-Z0-9._-]+)*$ ]] ||
+   [[ "/$CHRISDISPATCH_OSRM_DATA_DIR/" == */../* ]]; then
+  echo 'ERROR: push.sh requires a project-relative OSRM data directory without parent traversal.' >&2
+  exit 1
+fi
+if [ ! -s "$CHRISDISPATCH_OSRM_DATA_DIR/$CHRISDISPATCH_OSRM_DATASET" ] ||
+   [ ! -s "$CHRISDISPATCH_OSRM_DATA_DIR/$CHRISDISPATCH_OSRM_DATASET.mldgr" ]; then
+  echo "ERROR: missing prepared MLD index for $CHRISDISPATCH_OSRM_DATASET in $CHRISDISPATCH_OSRM_DATA_DIR." >&2
+  exit 1
+fi
+knowledge_city=${CHRISDISPATCH_CITY_KNOWLEDGE:-}
+if [ -n "$knowledge_city" ]; then
+  if [[ ! "$knowledge_city" =~ ^[a-z0-9_-]{2,40}$ ]] ||
+     [ ! -f "agent/cities/$knowledge_city/分单知识库.md" ]; then
+    echo 'ERROR: the configured private city knowledge file is missing or invalid.' >&2
+    exit 1
+  fi
+fi
+index_files=("$CHRISDISPATCH_OSRM_DATASET")
+for file in "$CHRISDISPATCH_OSRM_DATA_DIR"/"$CHRISDISPATCH_OSRM_DATASET".*; do
+  [ -f "$file" ] && index_files+=("${file##*/}")
+done
+checksums=$(cd "$CHRISDISPATCH_OSRM_DATA_DIR" && sha256sum -- "${index_files[@]}")
+remote_index_dir="cd $REMOTE_DIR && cd '$CHRISDISPATCH_OSRM_DATA_DIR'"
 
-echo "[1/5] Ensure web/dist is fresh..."
-.venv/Scripts/python.exe scripts/ensure_web_build.py
+echo "[1/5] Build web/dist from the current frontend source..."
+npm run build --prefix web
 [ -f web/dist/index.html ] || { echo "ERROR: web/dist build failed." >&2; exit 1; }
 
 echo "[2/5] Upload source + pre-built frontend -> $SSH_TARGET:$REMOTE_DIR ..."
@@ -40,17 +65,29 @@ tar cf - --exclude='__pycache__' --exclude='*.pyc' \
   Dockerfile .dockerignore docker-compose.yml Caddyfile deploy \
   | ssh_run "mkdir -p $REMOTE_DIR && tar xf - -C $REMOTE_DIR"
 
-# Provision the private city rules separately from the image and repository.
-tar cf - agent/cities/montreal/分单知识库.md | ssh_run "tar xf - -C $REMOTE_DIR"
-
-echo "[3/5] Upload pre-built OSRM MLD index (~1.15 GB; skipped if already present)..."
-if ssh_run "test -f $REMOTE_DIR/data/osrm/quebec.osrm.mldgr"; then
-  echo "  index already on VPS — skip upload"
-else
-  ssh_run "mkdir -p $REMOTE_DIR/data/osrm"
-  tar cf - data/osrm/quebec.osrm* | ssh_run "tar xf - -C $REMOTE_DIR"
+if [ -n "$knowledge_city" ]; then
+  tar cf - "agent/cities/$knowledge_city/分单知识库.md" | ssh_run "tar xf - -C $REMOTE_DIR"
 fi
-ssh_run "ls $REMOTE_DIR/data/osrm/quebec.osrm.mldgr >/dev/null && echo '  index present:' \$(du -sh $REMOTE_DIR/data/osrm | cut -f1)"
+
+echo "[3/5] Provision OSRM index $CHRISDISPATCH_OSRM_DATASET ($CHRISDISPATCH_OSRM_DATA_VERSION)..."
+if ssh_run "$remote_index_dir && test -f '$CHRISDISPATCH_OSRM_DATASET.mldgr'"; then
+  if ! printf '%s\n' "$checksums" | ssh_run "$remote_index_dir && sha256sum --check --status"; then
+    echo 'ERROR: the existing OSRM index differs. Choose a new data directory for the new version.' >&2
+    exit 1
+  fi
+  echo '  matching index already on VPS'
+else
+  stage=$(ssh_run "cd $REMOTE_DIR && mkdir -p '$CHRISDISPATCH_OSRM_DATA_DIR' && cd '$CHRISDISPATCH_OSRM_DATA_DIR' && mktemp -d .upload.XXXXXXXX")
+  [[ "$stage" =~ ^\.upload\.[a-zA-Z0-9]{8}$ ]]
+  tar cf - -C "$CHRISDISPATCH_OSRM_DATA_DIR" -- "${index_files[@]}" |
+    ssh_run "$remote_index_dir && tar xf - -C '$stage'"
+  printf '%s\n' "$checksums" | ssh_run "$remote_index_dir && cd '$stage' && sha256sum --check --status"
+  marker="$stage/$CHRISDISPATCH_OSRM_DATASET.mldgr"
+  # Promote verified files and publish the readiness file last.
+  ssh_run "$remote_index_dir && test ! -e '$CHRISDISPATCH_OSRM_DATASET.mldgr' &&
+    for file in '$stage'/*; do [ \"\$file\" = '$marker' ] || mv -- \"\$file\" . || exit 1; done &&
+    mv -- '$marker' . && rmdir -- '$stage'"
+fi
 
 echo "[4/5] Build app image locally + import images (Docker Hub is blocked on the VPS)..."
 docker build --provenance=false --sbom=false -t chrisdispatch-app:latest .

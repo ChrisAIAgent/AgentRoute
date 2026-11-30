@@ -123,13 +123,13 @@ def same_address_groups(visits):
     return [g for g in groups.values() if len(g) > 1]
 
 
-def simulate(order, visits, idx, tab, shift_start, shift_end, groups, strict_groups=True):
+def simulate(order, visits, idx, tab, shift_start, shift_end, groups, strict_groups=True, *, end_index=0):
     assert sorted(order) == sorted(visits.keys()), "candidate must keep the same visit set"
     if strict_groups:
         for g in groups:
             pos = sorted(order.index(v) for v in g)
             assert pos == list(range(pos[0], pos[0] + len(g))), f"same-address group split: {g}"
-    legs = [0] + [idx[v] for v in order] + [0]
+    legs = [0] + [idx[v] for v in order] + [end_index]
     dist = sum(tab["distances"][legs[i]][legs[i + 1]] for i in range(len(legs) - 1))
     t, rows, late_total, wait_total = shift_start, [], 0, 0
     for k, vid in enumerate(order):
@@ -144,7 +144,7 @@ def simulate(order, visits, idx, tab, shift_start, shift_end, groups, strict_gro
                      "tw": [v["tw_start"], v["tw_end"]], "late": late, "wait": start - arrival,
                      "leg_km": round(tab["distances"][i][j] / 1000, 3)})
         t = start + v["duration_min"]
-    ret = t + math.ceil(tab["durations"][legs[-2]][0] / 60)
+    ret = t + math.ceil(tab["durations"][legs[-2]][end_index] / 60)
     return {"distance_km": round(dist / 1000, 3), "late_total": late_total, "wait_total": wait_total,
             "return_min": ret, "overtime": max(0, ret - shift_end),
             "late_stops": [(r["order"], r["late"]) for r in rows if r["late"]], "rows": rows}
@@ -201,7 +201,7 @@ def cmd_read(args):
     print(f"driver={d['name']} id={d['id']} stops={len(stops)} load={d['total_load']}/{d['capacity']} "
           f"shift={hhmm(d['shift_start'])}-{hhmm(d['shift_end'])}")
     print(f"project={proj['id']} '{proj['name']}' version={proj['version']} solution={sol['id']} "
-          f"depot=({proj['depot_lat']},{proj['depot_lng']})")
+          f"start={d.get('route_start')} end={d.get('route_end')}")
     print(f"metrics: distance_source={sol['metrics']['distance_source']} fallback_cells={sol['metrics']['fallback_cells']} "
           f"degraded={sol['metrics']['degraded']}")
     for s in stops:
@@ -227,7 +227,14 @@ def cmd_eval(args):
         print(f"WARNING: version drift: expected {args.expect_version}, live {proj['version']} — review dispatcher edits")
     groups = same_address_groups(list(visits.values()))
     print("same-address groups(<100m):", [[visits[v]["name"] for v in g] for g in groups])
-    points = [(proj["depot_lng"], proj["depot_lat"])] + [(visits[v]["lng"], visits[v]["lat"]) for v in current]
+    start, end = d.get('route_start'), d.get('route_end')
+    if not start or not end or d.get('route_location_stale'):
+        raise SystemExit('司机起终点缺失或过期，请补齐坐标并重新计算方案。')
+    points = [tuple(reversed(start)), *((visits[v]["lng"], visits[v]["lat"]) for v in current)]
+    end_index = 0
+    if end != start:
+        end_index = len(points)
+        points.append(tuple(reversed(end)))
     idx = {v: i + 1 for i, v in enumerate(current)}
     t1 = time.monotonic()
     tab = fetch_table(points)
@@ -254,7 +261,7 @@ def cmd_eval(args):
     step_sum = round(sum(s["distance_m"] for s in d["steps"]) / 1000, 3)
     for name, order in cands.items():
         r = simulate(order, visits, idx, tab, d["shift_start"], d["shift_end"], groups,
-                     strict_groups=(name != "current"))
+                     strict_groups=(name != "current"), end_index=end_index)
         results[name] = r
         if name == "current":
             assert abs(r["distance_km"] - step_sum) < 0.002, f"simulator vs readback mismatch: {r['distance_km']} vs {step_sum}"
@@ -275,7 +282,7 @@ def cmd_eval(args):
     if feasible:
         best = min(feasible, key=lambda n: results[n]["distance_km"])
         order = cands[best]
-        pts = [points[0]] + [points[idx[v]] for v in order] + [points[0]]
+        pts = [points[0]] + [points[idx[v]] for v in order] + [points[end_index]]
         t2 = time.monotonic()
         route = fetch_route_maxlat(pts)
         stop_maxlat = max(p[1] for p in points)

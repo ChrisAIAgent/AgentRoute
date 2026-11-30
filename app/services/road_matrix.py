@@ -10,7 +10,7 @@ import urllib.request
 import urllib.error
 from collections import OrderedDict
 
-from app.config import OSRM_URL, OSRM_PROFILE, OSRM_TIMEOUT_S, OSRM_MAX_CONCURRENCY, OSRM_TABLE_CHUNK
+from app.config import OSRM_URL, OSRM_PROFILE, OSRM_TIMEOUT_S, OSRM_MAX_CONCURRENCY, OSRM_TABLE_CHUNK, OSRM_MAX_SNAP_M
 
 _cache = OrderedDict()
 _lock = threading.Lock()
@@ -73,12 +73,15 @@ def table_matrix(points):
                                            None if whole else [local[i] for i in dest_block]))
                 if body.get('code') != 'Ok':
                     raise RoadMatrixUnavailable(f'OSRM table 错误：{body.get("code")}')
-                for ri, row in enumerate(body['distances']):
-                    for ci, value in enumerate(row):
-                        distances[source_block[ri]][dest_block[ci]] = value
+                far_sources = {i for i, point in enumerate(body.get('sources', []))
+                               if point and point.get('distance', 0) > OSRM_MAX_SNAP_M}
+                far_destinations = {i for i, point in enumerate(body.get('destinations', []))
+                                    if point and point.get('distance', 0) > OSRM_MAX_SNAP_M}
                 for ri, row in enumerate(body['durations']):
                     for ci, value in enumerate(row):
-                        durations[source_block[ri]][dest_block[ci]] = value
+                        if ri not in far_sources and ci not in far_destinations:
+                            distances[source_block[ri]][dest_block[ci]] = body['distances'][ri][ci]
+                            durations[source_block[ri]][dest_block[ci]] = value
     except RoadMatrixUnavailable:
         raise
     except (urllib.error.URLError, TimeoutError, OSError) as exc:

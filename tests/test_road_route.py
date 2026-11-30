@@ -67,6 +67,28 @@ def test_ok_parses_km_minutes_geometry_legs_waypoints(client, project, monkeypat
     assert body['waypoints'][0]['snapped_m'] == 3.2
 
 
+def test_distant_osrm_snap_rejects_geometry_even_with_ok_status(monkeypatch):
+    monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    coordinates = [(43.64, -79.39), (43.69, -79.38), (43.70, -79.37)]
+    result = _ok_body(distance=0, duration=0)
+    result['waypoints'] = [
+        {'location': [-79.39, 43.64], 'distance': 300_000, 'name': 'Far depot'},
+        {'location': [-79.38, 43.69], 'distance': 20, 'name': 'Covered stop'},
+        {'location': [-79.37, 43.70], 'distance': rr.OSRM_MAX_SNAP_M + 1, 'name': 'Far stop'},
+    ]
+    monkeypatch.setattr(rr, '_get', lambda url: result)
+    route = rr.road_route(coordinates)
+    assert route['status'] == 'unreachable' and route['source'] == 'osrm'
+    assert route['geometry'] is None
+    assert route['road_km'] is None
+    assert route['base_drive_min'] is None
+    assert route['legs'] == [] and route['waypoints'] == []
+    assert route['out_of_coverage'] == [
+        {'index': 0, 'lat': 43.64, 'lng': -79.39, 'snapped_m': 300_000, 'name': 'Far depot'},
+        {'index': 2, 'lat': 43.70, 'lng': -79.37, 'snapped_m': rr.OSRM_MAX_SNAP_M + 1, 'name': 'Far stop'},
+    ]
+
+
 def test_unreachable_points_at_first_broken_leg(client, project, monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
     pair = {'n': 0}
@@ -218,23 +240,32 @@ def test_missing_middle_stop_refuses_whole_route(client, project, monkeypatch):
     assert client.get(f"/api/projects/{project['id']}/solutions").json()['total'] == before
 
 
-def test_missing_start_depot_labels_both_depots(client, project, monkeypatch):
-    _no_osrm(monkeypatch)
+def test_partial_start_depot_uses_project_depot(client, project, monkeypatch):
+    monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(rr, '_get', lambda url: _ok_body())
     sid, did, _ = _save_route(client, project, [('A', 45.401, -73.518)],
                               driver_kwargs={'start_lat': 45.5, 'start_lng': None})
     body = client.get(f"/api/solutions/{sid}/drivers/{did}/road-route").json()
-    assert body['status'] == 'missing_coords'
-    assert [(m['kind'], m['label']) for m in body['missing']] == [('depot', '出发仓'), ('depot', '返回仓')]
-    assert body['reason'] == '2 处停点/仓库缺少坐标，无法计算完整道路路线'
+    assert body['status'] == 'ok'
+    assert body['depot'] == [project['depot_lat'], project['depot_lng']]
+    assert body['endpoint'] == [project['depot_lat'], project['depot_lng']]
 
 
-def test_missing_end_depot_only(client, project, monkeypatch):
-    _no_osrm(monkeypatch)
+def test_partial_end_depot_uses_start(client, project, monkeypatch):
+    monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(rr, '_get', lambda url: _ok_body())
     sid, did, _ = _save_route(client, project, [('A', 45.401, -73.518)],
-                              driver_kwargs={'end_lat': 45.6, 'end_lng': None, 'end_address': 'end'})
+                              driver_kwargs={'start_lat': 45.5, 'start_lng': -73.6,
+                                             'end_lat': 45.6, 'end_lng': None, 'end_address': 'end'})
+    with client.app.state.sessions() as db:
+        driver = db.get(Driver, did)
+        driver.start_lat, driver.start_lng = 45.5, -73.6
+        driver.end_lat, driver.end_lng, driver.end_address = 45.6, None, 'end'
+        db.commit()
     body = client.get(f"/api/solutions/{sid}/drivers/{did}/road-route").json()
-    assert body['status'] == 'missing_coords'
-    assert [(m['kind'], m['label']) for m in body['missing']] == [('depot', '返回仓')]
+    assert body['status'] == 'ok'
+    assert body['depot'] == [45.5, -73.6]
+    assert body['endpoint'] == [45.5, -73.6]
 
 
 def test_multiple_missing_lists_stop_numbers_and_orders(client, project, monkeypatch):

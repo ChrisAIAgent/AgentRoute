@@ -4,6 +4,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+if [ ! -f deploy/.env ]; then
+  echo "ERROR: deploy/.env missing. Copy deploy/.env.example to deploy/.env and fill in the deployment settings." >&2
+  exit 1
+fi
+set -a; . deploy/.env; set +a
+. deploy/osrm-config.sh
+index="$CHRISDISPATCH_OSRM_DATA_DIR/$CHRISDISPATCH_OSRM_DATASET"
+if [ ! -s "$index" ] || [ ! -s "$index.mldgr" ]; then
+  echo "ERROR: missing prepared OSRM files $index and/or $index.mldgr. Upload the MLD index first." >&2
+  exit 1
+fi
+
 echo "[1/6] 2G swap (OOM buffer for OSRM + solver peaks on 2G RAM)..."
 if ! swapon --show=NAME --noheadings | grep -q '^/swapfile$'; then
   if [ ! -f /swapfile ]; then
@@ -32,20 +44,9 @@ fi
 docker compose version
 
 echo "[3/6] OSRM pre-built index check (never preprocess on 2G)..."
-if [ ! -f data/osrm/quebec.osrm.mldgr ]; then
-  echo "ERROR: data/osrm/quebec.osrm.mldgr missing." >&2
-  echo "Upload the pre-built MLD index from the dev machine first (deploy/push.sh does this)." >&2
-  echo "Running osrm-extract/partition/customize on 2G will OOM — do not attempt it here." >&2
-  exit 1
-fi
-echo "  index present: $(du -sh data/osrm | cut -f1)"
+echo "  index present: $index ($CHRISDISPATCH_OSRM_DATA_VERSION)"
 
 echo "[4/6] Edge credential (bcrypt hash via Caddy) + self-signed TLS cert..."
-if [ ! -f deploy/.env ]; then
-  echo "ERROR: deploy/.env missing. Copy deploy/.env.example to deploy/.env and set AUTH_PASS." >&2
-  exit 1
-fi
-set -a; . deploy/.env; set +a
 : "${AUTH_USER:?AUTH_USER not set in deploy/.env}"
 : "${AUTH_PASS:?AUTH_PASS not set in deploy/.env}"
 if [ "$AUTH_PASS" = "change-me-to-a-strong-password" ]; then
@@ -81,16 +82,16 @@ done
 docker compose up -d --no-build
 docker compose ps
 
-echo "[6/6] Health check (app + solver)..."
+echo "[6/6] Health check (app + solver + configured OSRM coverage)..."
 for i in $(seq 1 30); do
-  if curl -fsS -k https://localhost/api/health 2>/dev/null; then
+  if curl -fsS -k --max-time 5 https://localhost/api/health 2>/dev/null &&
+     docker compose exec -T app python -m app.services.road_health; then
     echo ""
     echo "APP_HEALTHY — public URL: https://${DOMAIN:-120.55.117.18}/  (user: $AUTH_USER)"
-    echo "OSRM internal: http://osrm:5000 (verify road routes from the UI next)."
     exit 0
   fi
   sleep 2
 done
-echo "ERROR: app did not become healthy. Logs:" >&2
-docker compose logs --tail 40 app >&2
+echo "ERROR: app or configured OSRM coverage did not become healthy. Logs:" >&2
+docker compose logs --tail 40 app osrm >&2
 exit 1

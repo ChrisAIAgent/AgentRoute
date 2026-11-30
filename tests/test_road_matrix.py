@@ -102,6 +102,25 @@ def test_road_matrix_directed_and_minute_ceil(monkeypatch):
     assert result['metres'][0][3] != result['metres'][3][0]  # directed, not symmetric
 
 
+def test_distant_osrm_snaps_fall_back_only_on_affected_pairs(monkeypatch):
+    snapshot = _snapshot()
+    snapshot['visits'][0].update(lat=43.65, lng=-79.39)
+    points = [(v['lat'], v['lng']) for v in snapshot['visits']] + [(45.40021, -73.51757)]
+    road_m, _ = _fake_osrm(monkeypatch, points)
+    response = road_matrix._get
+
+    def table(url):
+        body = response(url)
+        waypoints = [{'distance': 300_000}, {'distance': 10}, {'distance': 10}, {'distance': 10}]
+        return {**body, 'sources': waypoints, 'destinations': waypoints}
+
+    monkeypatch.setattr(road_matrix, '_get', table)
+    matrix = build_matrix(snapshot)
+    assert matrix['fallback_cells'] == 6
+    assert matrix['metres'][0][1] == pytest.approx(haversine_m(points[0], points[1]))
+    assert matrix['metres'][2][1] == pytest.approx(road_m(2, 1))
+
+
 def test_factor_divides_road_seconds_and_kmh_precedence(monkeypatch):
     points = [(45.411, -73.518), (45.421, -73.518), (45.431, -73.518), (45.40021, -73.51757)]
     road_m, road_s = _fake_osrm(monkeypatch, points)

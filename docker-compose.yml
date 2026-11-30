@@ -1,6 +1,6 @@
 # ChrisDispatch single-tenant stack for a 2C2G Ubuntu VPS.
 # Public surface = Caddy only (80/443, TLS). app and osrm stay on the internal network.
-# OSRM uses the PRE-BUILT MLD index uploaded to ./data/osrm — never preprocess on 2G (it OOMs).
+# OSRM mounts the pre-built MLD index selected by this deployment.
 services:
   app:
     build: .
@@ -11,6 +11,9 @@ services:
       CHRISDISPATCH_AUTH_PASSWORD: ${AUTH_PASS:?Set AUTH_PASS}
       CHRISDISPATCH_AUTH_SECURE: "1"
       CHRISDISPATCH_OSRM_URL: http://osrm:5000
+      CHRISDISPATCH_OSRM_DATASET: ${CHRISDISPATCH_OSRM_DATASET:?Set CHRISDISPATCH_OSRM_DATASET}
+      CHRISDISPATCH_OSRM_DATA_VERSION: ${CHRISDISPATCH_OSRM_DATA_VERSION:?Set CHRISDISPATCH_OSRM_DATA_VERSION}
+      CHRISDISPATCH_OSRM_PROBE: ${CHRISDISPATCH_OSRM_PROBE:?Set CHRISDISPATCH_OSRM_PROBE}
       CHRISDISPATCH_LOCAL_ENGINE_VERSION: ${CHRISDISPATCH_LOCAL_ENGINE_VERSION:-v1.0}
     volumes:
       - ./data:/app/data
@@ -25,9 +28,14 @@ services:
 
   osrm:
     image: osrm/osrm-backend:latest
-    command: osrm-routed --algorithm mld --max-table-size 100 /data/quebec.osrm
+    command: [osrm-routed, --algorithm, mld, --max-table-size, "100", "/data/${CHRISDISPATCH_OSRM_DATASET:?Set CHRISDISPATCH_OSRM_DATASET}"]
     volumes:
-      - ./data/osrm:/data:ro
+      - type: bind
+        source: ${CHRISDISPATCH_OSRM_DATA_DIR:-./data/osrm}
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
     expose:
       - "5000"
     restart: unless-stopped

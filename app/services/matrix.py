@@ -80,6 +80,9 @@ def build_matrix(snapshot):
                     travel[i][j] = math.ceil(road_s[a][b]/60)
                     speed_metres[i][j] = road_m[a][b]
                     base_seconds[i][j] = road_s[a][b]
+            if fallback_cells and fallback_cells == len(points) * (len(points) - 1):
+                source = 'geometric'
+                degraded = 'OSRM 未返回可用的点对路网距离'
     # Both speeds set: absolute km/h wins (legacy behavior preserved); the factor only applies alone.
     vehicle_travel = {}
     for d in drivers:

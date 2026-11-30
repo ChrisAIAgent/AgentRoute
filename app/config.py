@@ -21,6 +21,11 @@ WEB_DIST = ROOT / "web/dist"
 # Road routing is an optional internal OSRM service. Empty URL = offline straight-line fallback.
 OSRM_URL = os.getenv("CHRISDISPATCH_OSRM_URL", "http://127.0.0.1:5000").rstrip("/")
 OSRM_PROFILE = os.getenv("CHRISDISPATCH_OSRM_PROFILE", "driving")
+OSRM_DATASET = os.getenv("CHRISDISPATCH_OSRM_DATASET", "")
+OSRM_DATA_VERSION = os.getenv("CHRISDISPATCH_OSRM_DATA_VERSION", "")
+OSRM_PROBE = os.getenv("CHRISDISPATCH_OSRM_PROBE", "")
+# Reject road matches far from the input point, usually outside the loaded extract.
+OSRM_MAX_SNAP_M = 5_000
 OSRM_TIMEOUT_S = float(os.getenv("CHRISDISPATCH_OSRM_TIMEOUT_S", "8"))
 OSRM_MAX_CONCURRENCY = int(os.getenv("CHRISDISPATCH_OSRM_MAX_CONCURRENCY", "4"))
 # OSRM /table per-request location cap (server max-table-size); larger matrices are chunked.
