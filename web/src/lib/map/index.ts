@@ -89,8 +89,10 @@ export class MapAdapter {
     this.cancelBasemap?.();
     const map = this.map;
     if (!map || !this.original) return;
-    this.original.addTo(map);
-    if (style === 'original') return;
+    if (style === 'original') {
+      this.original.addTo(map);
+      return;
+    }
     let active = true;
     let layer: L.MaplibreGL | undefined;
     const fallback = () => {
@@ -190,10 +192,12 @@ export class MapAdapter {
     roadPane.style.zIndex = '450';
     roadPane.style.pointerEvents = 'none';
     const env = (import.meta as ImportMeta & {env: Record<string, string>}).env;
+    // Keep the raster layer unmounted until requested or a vector style fails;
+    // mounting it first flashes OSM on every project open.
     this.original = resilientTileLayer(this.tiles.url || env.VITE_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: this.tiles.attribution || env.VITE_TILE_ATTRIBUTION || '&copy; OpenStreetMap contributors',
       maxZoom: 19,
-    }).addTo(this.map);
+    });
     // pan:true keeps the geographic centre; the default top-left anchor would drift the saved
     // scene every time the split, the lasso or the window changes the canvas height.
     this.resize = new ResizeObserver(() => this.map?.invalidateSize({pan: true}));
