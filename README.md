@@ -69,7 +69,9 @@ Set-Location ..
 .\.venv\Scripts\python.exe -m app
 ```
 
-本机一键启动使用 `start-server.bat`，固定地址为 <http://127.0.0.1:18000>；服务已运行时会直接复用，不会自动切换端口。也可用 `python -m app` 或 `python -m app.launcher --no-browser`，默认端口同为 18000。数据默认位于 `data/app.db`，启动时自动执行迁移并启用 WAL、外键。可通过 `CHRISDISPATCH_DATABASE_URL` 指定独立 SQLite 路径。
+本机一键启动使用 `start-server.bat`，固定地址为 <http://127.0.0.1:18000>；服务已运行时会直接复用，不会自动切换端口。普通双击保留复用行为；`start-server.bat --restart` 只重启本应用的 18000 进程，`start-server.bat --rebuild` 会强制重建前端并重启，`--no-browser` 可禁止自动打开浏览器。启动器会显示当前 Git 提交号。也可用 `python -m app` 或 `python -m app.launcher --no-browser`，默认端口同为 18000。数据默认位于 `data/app.db`，启动时自动执行迁移并启用 WAL、外键。可通过 `CHRISDISPATCH_DATABASE_URL` 指定独立 SQLite 路径。
+
+本地多人协作可在 `deploy/local-auth.json` 写入账号到密码的 JSON 映射，例如 `{"dispatch-01":"replace-me","dispatch-02":"replace-me"}`。该文件位于 Git 忽略目录，不要提交；启动器会通过 `CHRISDISPATCH_AUTH_ACCOUNTS` 注入，并在日志中只显示账号名。
 
 阶段 1 验证（项目根目录，第二个终端）：
 
@@ -199,6 +201,14 @@ solve/imports/commit 自动执行，防止未保护的创建请求重复写入�
 在本地服务环境中用 `CHRISDISPATCH_AUTH_ACCOUNTS` 配置账号到密码的 JSON 映射。配置至少两个独立账号后，同一 Plan 会显示在线人员和车辆占用。使用独立的浏览器会话分别登录。圈选先保留在各自页面。拖动时占用来源车辆和停点，放下时同时占用目标车辆。占用随拖动完成、退出页面或心跳超时释放。Undo 和 Redo 操作当前账号此前保存的路线编辑，相关路线被他人改动后会提示复核。
 
 当前协作实例使用单应用进程，账号操作记录保存在该实例的 SQLite 中，在线状态和临时占用随进程重启重新建立。
+
+## Docker 部署路网
+
+各城市共用应用镜像和引擎。将预处理好的 OSRM MLD 文件放进独立数据目录，再参考 `deploy/.env.example` 设置 `CHRISDISPATCH_OSRM_DATA_DIR`、`CHRISDISPATCH_OSRM_DATASET`、`CHRISDISPATCH_OSRM_DATA_VERSION` 和 `CHRISDISPATCH_OSRM_PROBE`。现有蒙特利尔部署沿用示例里的 `quebec.osrm` 和已准备好的文件。
+
+直接运行 Compose 时传入 `--env-file deploy/.env`。`deploy/push.sh` 和 `deploy/bootstrap.sh` 会自行读取它。探测点填服务区内两个可双向通行的 `经度,纬度` 点，用分号分隔。普通 `/api/health` 检查应用启动，登录后可通过 `/api/health/road` 查看配置的路网版本与覆盖探测结果。
+
+更新路网时，将新文件放在新的版本目录，切换目录和路网版本后重建该实例的应用与 OSRM 容器。预处理工具 `scripts/osrm-setup.sh` 可通过 `CHRISDISPATCH_OSRM_PBF_URL` 获取与数据集同名的 `.osm.pbf` 文件。本地开发默认使用现有蒙特利尔路网。
 
 ## Windows 便携版
 
