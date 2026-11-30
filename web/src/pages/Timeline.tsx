@@ -128,6 +128,12 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
     if(a.gaps.length){const sorted=[...a.gaps].sort((x,y)=>x-y),mean=a.gaps.reduce((sum,gap)=>sum+gap,0)/a.gaps.length;console.debug('dispatch-drag',JSON.stringify({frames:a.gaps.length,mean_frame_ms:mean,mean_fps:1000/mean,median_frame_ms:sorted[Math.floor(sorted.length/2)],p95_frame_ms:sorted[Math.floor((sorted.length-1)*.95)],max_frame_ms:sorted.at(-1),over_budget_frames:a.gaps.filter(gap=>gap>1000/60).length}));}
   }
   const changedRef=useRef(changed);changedRef.current=changed;
+  const onErrorRef=useRef(onError);onErrorRef.current=onError;
+  useEffect(()=>{
+    if(solution && solution.project_version>project.version){
+      void changedRef.current().catch(onErrorRef.current);
+    }
+  },[solution?.project_version,project.version]);
   const select=useCallback((id:number)=>{anchor.current=id;setSelected(new Set([id]));clearTimeout(highlightTimer.current);highlightTimer.current=setTimeout(()=>setSelected(new Set()),2000);},[]);
   useEffect(()=>()=>clearTimeout(highlightTimer.current),[]);
   const [locks,setLocks]=useState<Map<number,boolean>>(new Map());

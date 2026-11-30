@@ -1,8 +1,10 @@
-import {useEffect,useState,type MouseEvent} from 'react';
-import {api} from '../api';
+import {useEffect,useRef,useState,type MouseEvent} from 'react';
+import {api,listAll} from '../api';
 import type {Project} from '../types';
 import ViewState from '../components/ViewState';
 import {hrefFor} from '../lib/route';
+import {downloadFile} from '../lib/download';
+import './loading-sheet.css';
 
 type Format = {filename:string;columns:string[];rows:string[][];total:number};
 type Preview = {solution_id:number;project_id:number;version_no:number;project_version:number;unit:string;formats:Record<string,Format>};
@@ -12,35 +14,34 @@ export default function Export({project,onError}:{project:Project;onError:(e:unk
   const [kind,setKind] = useState('solution');
   const [reviewLink,setReviewLink] = useState('');
   const [downloading,setDownloading] = useState(false);
+  const downloadLock = useRef(false);
+  const [loadingProjects,setLoadingProjects] = useState<Project[]>([]);
+  const [selectedProjects,setSelectedProjects] = useState<number[]>([project.id]);
+  const [chooseProjects,setChooseProjects] = useState(false);
   useEffect(()=>{void api<Preview>(`/projects/${project.id}/export/preview`).then(setPreview).catch(onError);},[project.id,project.version]);
+  useEffect(()=>{void listAll<Project>('/projects').then(items=>setLoadingProjects(items.filter(item=>item.plan_date===project.plan_date))).catch(onError);},[project.id,project.plan_date]);
+  useEffect(()=>setSelectedProjects([project.id]),[project.id]);
   const table = preview?.formats[kind];
-  async function download(event: MouseEvent<HTMLAnchorElement>, format: string) {
-    if (format === 'summary' || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  async function download(event: MouseEvent<HTMLAnchorElement>, url: string, fallbackFilename: string) {
     event.preventDefault();
-    if (downloading) return;
+    if (downloadLock.current) return;
+    downloadLock.current = true;
     setDownloading(true);
     setReviewLink('');
     try {
-      const response = await fetch(event.currentTarget.href);
-      if (response.status === 401) window.dispatchEvent(new Event('dispatch-session-expired'));
-      if (!response.ok) {
-        const error = await response.json().catch(() => null);
-        throw new Error(error?.message || '下载失败，请重试');
-      }
-      const file = URL.createObjectURL(await response.blob());
-      const anchor = document.createElement('a');
-      const filename = response.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-      anchor.href = file;
-      anchor.download = filename ? decodeURIComponent(filename) : format === 'all' ? 'Solution.zip' : 'Solution.csv';
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(file), 30_000);
+      const response = await downloadFile(url, fallbackFilename);
       const reviewId = response.headers.get('X-Dispatch-Engine-Review');
       if (reviewId) setReviewLink(hrefFor({project: project.id, view: 'export', reviewId}));
     } catch (error) {
       onError(error);
     } finally {
+      downloadLock.current = false;
       setDownloading(false);
     }
+  }
+  function downloadExport(event: MouseEvent<HTMLAnchorElement>, format: string) {
+    if (format === 'summary' || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    void download(event, `/api/projects/${project.id}/export/${format}`, format === 'all' ? 'Solution.zip' : 'Solution.csv');
   }
   return <section className="export-page">
     <p>UTF-8 无 BOM · CRLF · 31 列固定契约 · 距离 km、时间分钟。</p>
@@ -49,11 +50,23 @@ export default function Export({project,onError}:{project:Project;onError:(e:unk
     </p>}
     <div className="actions">
       <label>预览<select value={kind} onChange={e=>setKind(e.target.value)}><option value="solution">solution</option><option value="summary">summary</option></select></label>
-      {['solution','summary','all'].map(format=><a className="download-link" key={format} href={`/api/projects/${project.id}/export/${format}`} download
-        onClick={event => void download(event, format)}>
+      {['solution','summary','all'].map(format=><a className="download-link" key={format} href={`/api/projects/${project.id}/export/${format}`} download aria-busy={downloading}
+        onClick={event => downloadExport(event, format)}>
         下载 {format==='all'?'两份 CSV (ZIP)':format+'.csv'}
       </a>)}
+      <button type="button" aria-expanded={chooseProjects} aria-controls="loading-sheet-projects" onClick={()=>setChooseProjects(!chooseProjects)}>下载装车表</button>
     </div>
+    {chooseProjects && <section className="loading-sheet-panel" id="loading-sheet-projects" aria-label="选择装车表项目">
+      <div className="loading-sheet-heading"><div><strong>选择项目</strong><p>{project.plan_date} · 按勾选顺序合并司机</p></div><span>已选 {selectedProjects.length} 个</span></div>
+      <div className="loading-sheet-list">
+        {loadingProjects.map(item=><label key={item.id} className="loading-sheet-row">
+          <input type="checkbox" checked={selectedProjects.includes(item.id)} onChange={event=>setSelectedProjects(old=>event.target.checked?[...old,item.id]:old.filter(id=>id!==item.id))}/>
+          <span className="loading-sheet-name">{item.name}</span><span className="loading-sheet-meta">{item.driver_count} 位司机</span>
+          {selectedProjects.includes(item.id)&&<span className="loading-sheet-order">第 {selectedProjects.indexOf(item.id)+1} 个</span>}
+        </label>)}
+      </div>
+      <div className="loading-sheet-footer">{selectedProjects.length>0 ? <a className="download-link" aria-busy={downloading} href={`/api/projects/${project.id}/export/loading-sheet?project_ids=${selectedProjects.join(',')}`} download onClick={event=>void download(event,event.currentTarget.href,'装车表.xlsx')}>导出装车表</a> : <span>请至少选择一个项目</span>}</div>
+    </section>}
     {reviewLink && <p><a className="download-link" href={reviewLink} target="_blank" rel="noopener">评审本次 Solution（选填）</a></p>}
     {table?<><p>{table.filename} · {table.total} 行 · 前 5 行预览</p>
       <details><summary>冻结列配置（{table.columns.length} 列）</summary><ol>{table.columns.map(column=><li key={column}>{column}</li>)}</ol></details>

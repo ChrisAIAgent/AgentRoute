@@ -187,11 +187,11 @@ progress { accent-color: var(--c-primary); }
 .assign-driver-trigger .assign-driver-name { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .assign-driver-trigger svg { flex:none; }
 .assign-driver-list { position:fixed; z-index:1100; overflow:auto; padding:4px; background:var(--c-bg-surface); border:1px solid var(--c-border-strong); border-radius:var(--r-md); box-shadow:var(--shadow-2); font-size:var(--fs-label); }
-.assign-driver-option { display:grid; grid-template-columns:8px minmax(0,1fr) auto; align-items:center; gap:8px; min-height:30px; padding:5px 8px; border-radius:var(--r-sm); cursor:pointer; }
+.assign-driver-option { display:grid; grid-template-columns:8px minmax(0,1fr) auto auto; align-items:center; gap:8px; min-height:30px; padding:5px 8px; border-radius:var(--r-sm); cursor:pointer; }
 .assign-driver-option:hover,.assign-driver-option[data-active="true"] { background:var(--c-primary-soft); }
 .assign-driver-option[aria-selected="true"] { font-weight:var(--fw-bold); }
 .assign-driver-option .assign-driver-name { overflow-wrap:anywhere; }
-.assign-driver-load { color:var(--c-text-secondary); font-variant-numeric:tabular-nums; text-align:right; }
+.assign-driver-stops,.assign-driver-load { color:var(--c-text-secondary); font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap; }
 .map-selection-panel label { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
 .map-selection-panel small { margin-left:auto; color:var(--c-text-secondary); }
 /* Road-route readout: top-right under the search box, clear of the lasso tools (left) and selection bar (bottom). */
@@ -478,7 +478,7 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 
 /* ===== M6-09 圈选工具：绘制态光标、Clear、提示；地图撑满时不遮挡操作 ===== */
 .map-tools { display:flex; flex-direction:column; align-items:flex-start; gap:4px; }
-.map-tools button { pointer-events:auto; }
+.map-tools button { pointer-events:auto; min-width:96px; min-height:40px; padding:8px 12px; font-size:13px; touch-action:manipulation; }
 .map-tools small { display:block; max-width:280px; padding:4px 6px; background:var(--c-bg-surface); border:1px solid var(--c-border); border-radius:var(--r-sm); box-shadow:var(--shadow-1); color:var(--c-text-secondary); font-size:var(--fs-tiny); }
 .map-canvas.draw-mode { cursor:crosshair; }
 .lasso-shape { stroke:var(--c-primary); fill:var(--c-primary); }
@@ -538,7 +538,7 @@ body.diag-hide-map .leaflet-marker-pane { visibility:hidden; }
 .gantt-block strong { font-weight:500; }
 .route-ribbon.route-wait { height:8px; pointer-events:auto; background:repeating-linear-gradient(90deg,var(--driver) 0 5px,#fff 5px 10px) center/100% 3px no-repeat white; }
 .driver-drop-actions { position:absolute; inset:1px; display:grid; grid-template-columns:1fr 1fr; align-items:stretch; z-index:2; background:white; } .driver-drop-actions>div {display:grid;place-content:center;text-align:center;border:1px dashed #80a6ad;border-radius:4px;color:#244b57;font-size:11px} .driver-drop-actions>.drop-over { background:#dbf5ed;border-color:#277966 }
-.draw-mode .lasso-shape {pointer-events:visiblePainted;cursor:move}
+.draw-mode .lasso-shape {pointer-events:none;cursor:default}
 .draw-mode .lasso-handle {pointer-events:all;cursor:grab}
 .lasso-mode .map-selection-panel {left:auto;right:12px;bottom:24px;width:min(330px,85%);padding:14px;gap:8px;border-radius:10px;box-shadow:0 4px 20px #19374022}
 .lasso-mode .map-selection-panel strong {width:100%;font-weight:650;color:#214e54}

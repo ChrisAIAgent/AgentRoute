@@ -1,10 +1,14 @@
 .lab-planning-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
 .lab-planning h1, .lab-planning h2 { margin: 0; }
 .lab-planning small { font-size: .75em; color: #53666d; }
-.lab-planning-workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); gap: 12px; }
-.lab-planning-map { min-height: 420px; height: calc(100dvh - 295px); border: 1px solid #c6d3d8; border-radius: 8px; }
+.lab-planning-workspace { display: block; }
+.lab-planning-map { min-height: 420px; height: calc(100dvh - 230px); border: 1px solid #c6d3d8; border-radius: 8px; }
 .lab-planning-map-column { min-width: 0; }
 .lab-map-wrapper { position: relative; }
+.lab-planning-editor { position: absolute; z-index: 750; top: 12px; right: 12px; width: min(360px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto; border: 1px solid #c6d3d8; border-radius: 8px; background: white; box-shadow: 0 4px 20px #1c353d33; }
+.lab-planning-editor fieldset { margin: 0; padding: 14px; border: 0; }
+.lab-planning-editor label { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; margin-bottom: 8px; }
+.lab-planning-editor [role="alert"] { color: #9e2a21; }
 .lab-drawing-tools { position: absolute; z-index: 700; top: 10px; left: 55px; display: flex; gap: 4px; }
 .lab-drawing-tools button[aria-pressed="true"] { background: #236788; color: white; }
 .lab-region-summary { margin-top: 12px; overflow-x: auto; background: white; border: 1px solid #c6d3d8; border-radius: 8px; }

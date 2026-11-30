@@ -96,12 +96,13 @@ export default function AssignDriverPicker({drivers, value, onChange}: Props) {
           event.stopPropagation();
         }}>
         {drivers.map((driver, index) => <div key={driver.id} id={`${id}-${driver.id}`} role="option"
-          aria-selected={index === selectedIndex} aria-label={`${driver.name}，已分配货量 ${driver.total_load}`}
+          aria-selected={index === selectedIndex} aria-label={`${driver.name}，${driver.number_of_stops} 站，已分配货量 ${driver.total_load}`}
           data-active={index === active} data-driver-id={driver.id}
           className={`assign-driver-option ${driverColorClass(index)}`}
           onMouseDown={event => event.preventDefault()} onClick={() => choose(index)}>
           <span className="driver-dot" aria-hidden="true"/>
           <span className="assign-driver-name">{driver.name}</span>
+          <span className="assign-driver-stops">{driver.number_of_stops} 站</span>
           <span className="assign-driver-load">{driver.total_load}</span>
         </div>)}
       </div>, document.body)}

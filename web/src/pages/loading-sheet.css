@@ -1,0 +1,16 @@
+.loading-sheet-panel { max-width: 650px; margin: 18px 0 24px; padding: 20px; border: 1px solid #d5e0e3; border-radius: 8px; background: #f8fafb; }
+.loading-sheet-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.loading-sheet-heading strong { font-size: 16px; }
+.loading-sheet-heading p { margin: 5px 0 14px; color: #60747a; }
+.loading-sheet-heading > span { color: #60747a; white-space: nowrap; }
+.loading-sheet-list { max-height: 260px; overflow-y: auto; border: 1px solid #dce5e7; border-radius: 5px; background: white; }
+.loading-sheet-row { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 8px 12px; cursor: pointer; }
+.loading-sheet-row + .loading-sheet-row { border-top: 1px solid #edf1f2; }
+.loading-sheet-row:hover { background: #f2f7f8; }
+.loading-sheet-row input { flex: none; margin: 0; }
+.loading-sheet-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.loading-sheet-meta, .loading-sheet-order { color: #60747a; white-space: nowrap; }
+.loading-sheet-order { color: #17657a; }
+.loading-sheet-footer { display: flex; align-items: center; min-height: 40px; margin-top: 16px; }
+.loading-sheet-footer .download-link { background: #214650; border-color: #214650; color: white; }
+@media (max-width: 600px) { .loading-sheet-panel { padding: 14px; } .loading-sheet-row { flex-wrap: wrap; gap: 8px; } }

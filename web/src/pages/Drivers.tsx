@@ -1,5 +1,5 @@
 import {useEffect, useState, type FormEvent} from 'react';
-import {api, listAll} from '../api';
+import {api, ApiError, listAll} from '../api';
 import {type Driver, type Project, hhmm} from '../types';
 
 type RosterDriver = Driver & {location_issues?: string[]};
@@ -22,7 +22,7 @@ function EndpointInputs({side, driver}: {side: 'start' | 'end'; driver?: Driver}
     <label>{label}地址<input name={`${side}_address`} defaultValue={address ?? ''}/></label>
     <label>{label}纬度<input name={`${side}_lat`} type="number" step="any" min="-90" max="90" defaultValue={lat ?? ''}/></label>
     <label>{label}经度<input name={`${side}_lng`} type="number" step="any" min="-180" max="180" defaultValue={lng ?? ''}/></label>
-    <small>{side === 'start' ? '地址和坐标都留空时，使用设置中已配置的项目仓库。' : '留空时返回本司机发车点。'} 填写地址后请核对经纬度。</small>
+    <small>{side === 'start' ? '坐标留空时使用设置中的项目仓库；地址仅作辅助。' : '坐标留空时返回本司机发车点；地址仅作辅助。'}</small>
   </fieldset>;
 }
 
@@ -35,6 +35,7 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
   const [speedPct,setSpeedPct] = useState('100');
   const [busy,setBusy] = useState(false);
   const [formError,setFormError] = useState('');
+  const [notice,setNotice] = useState('');
   useEffect(() => {
     listAll<RosterDriver>(`/projects/${project.id}/drivers`).then(setItems).catch(onError);
     setVersion(project.version);
@@ -71,18 +72,26 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
   }
   async function remove(ids:number[]){
     if(locked||!ids.length||!confirm(`删除所选 ${ids.length} 个司机？当前路线上的停点将转入未分配。`))return;
-    setBusy(true);
-    let version=project.version;
+    setBusy(true);setNotice('');
+    const latestVersion=async()=> (await api<Project>(`/projects/${project.id}`)).version;
     let deleted=0;
     try{
+      let version=await latestVersion();
       for(const id of ids){
-        const result=await api<{version:number}>(`/drivers/${id}`,'DELETE',undefined,version);
-        version=result.version;
-        deleted++;
+        let result:{version:number};
+        try{result=await api<{version:number}>(`/drivers/${id}`,'DELETE',undefined,version);}
+        catch(error){
+          if(!(error instanceof ApiError)||error.status!==409)throw error;
+          version=await latestVersion();
+          result=await api<{version:number}>(`/drivers/${id}`,'DELETE',undefined,version);
+        }
+        version=result.version;deleted++;
         setSelected(previous=>previous.filter(value=>value!==id));
       }
+      setNotice(`已删除 ${deleted} 个司机`);
     }catch(error){
-      onError(new Error(`已删除 ${deleted} / ${ids.length} 个司机：${error instanceof Error?error.message:String(error)}`));
+      if(deleted)setNotice(`已删除 ${deleted} 个司机，剩余 ${ids.length-deleted} 个未删除`);
+      onError(error);
     }finally{
       try{await changed();}catch(error){onError(error);}finally{setBusy(false);}
     }
@@ -117,7 +126,8 @@ export default function Drivers({project,onError,changed}: {project:Project;onEr
     await changed().catch(onError);
   }
   return <>
-    <div className="actions"><button disabled={locked} onClick={()=>void selectAll()}>全选</button><button disabled={busy||!selected.length} onClick={()=>setSelected([])}>取消选择</button><button disabled={locked||!selected.length} onClick={()=>void remove(selected)}>删除所选（{selected.length}）</button><button disabled={busy} onClick={()=>{setFormError('');setAdding(true);}}>添加司机</button></div>
+    <div className="actions"><button disabled={locked} onClick={()=>void selectAll()}>全选</button><button disabled={busy||!selected.length} onClick={()=>setSelected([])}>取消选择</button><button disabled={locked||!selected.length} onClick={()=>void remove(selected)}>删除所选（{selected.length}）</button><button disabled={locked} onClick={()=>{setFormError('');setAdding(true);}}>添加司机</button></div>
+    {notice&&<p role="status">{notice}</p>}
     {adding&&<div className="modal-backdrop"><form className="modal" role="dialog" aria-label="添加司机" onSubmit={create}>
       <h2>添加司机</h2><label>司机姓名<input name="name" required autoFocus/></label>
       <EndpointInputs side="start"/>

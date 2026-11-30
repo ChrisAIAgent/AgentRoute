@@ -129,7 +129,7 @@ export class MapAdapter {
   private hovered: number | null = null;
   private selected = new Set<number>();
   private markerFrame = 0;
-  private routeRenderer = L.canvas();
+  private routeRenderer = L.svg();
   private routes: L.Polyline[] = [];
   private roadLine?: L.Polyline;
   private overlayLines: L.Polyline[] = [];
@@ -276,10 +276,12 @@ export class MapAdapter {
     const editDown = (event:PointerEvent) => {
       if(!this.enabled||!this.closed)return;
       const target=event.target as Element;
-      if(!target.closest('.lasso-handle,.lasso-shape'))return;
-      editing=target.hasAttribute('data-index')?Number(target.getAttribute('data-index')):-1;
+      if(!target.closest('.lasso-handle'))return;
+      const index=target.getAttribute('data-index');
+      if(index===null)return;
+      editing=Number(index);
       start=geoAt(point(event));
-      if(target.getAttribute('data-mid')==='true')this.points.splice(++editing,0,start);
+      if(target.getAttribute('data-mid')==='true')this.points.splice(editing+1,0,start);
       initial=this.points.map(p=>({...p}));
       this.map!.dragging.disable();
       el.setPointerCapture(event.pointerId);
@@ -299,7 +301,7 @@ export class MapAdapter {
     const editMove=(event:PointerEvent)=>{
       if(editing===null)return;
       const here=geoAt(point(event));
-      this.points=initial.map((p,i)=>editing===-1?{lat:p.lat+here.lat-start.lat,lng:p.lng+here.lng-start.lng}:editing===i?here:p);
+      this.points=initial.map((p,i)=>editing===i?here:p);
       if(!editFrame)editFrame=requestAnimationFrame(refreshEdit);
     };
     const editUp=()=>{
@@ -312,6 +314,7 @@ export class MapAdapter {
     const down = (event: PointerEvent) => {
       swallowClick = false;
       if (this.closed || !this.enabled || event.button !== 0 || (event.target as Element).closest('.leaflet-control')) return;
+      if (!this.points.length && (event.target as Element).closest('.planning-region, .lab-region-tooltip')) return;
       pressing = true;
       moved = false;
       origin = point(event);
@@ -453,7 +456,7 @@ export class MapAdapter {
     this.restoreShape?.();
   }
 
-  showRegions(regions: {points: GeoPoint[]; number: number; label: string; editing: boolean}[]): void {
+  showRegions(regions: {points: GeoPoint[]; number: number; label: string; editing: boolean}[], onSelect?: (number: number) => void): void {
     if (!this.map) return;
     this.planningRegions?.remove();
     this.planningRegions = L.layerGroup().addTo(this.map);
@@ -464,10 +467,16 @@ export class MapAdapter {
       number.className = 'lab-region-number';
       number.textContent = String(region.number);
       label.append(number, document.createTextNode(region.label));
-      L.polygon(region.points.map(p => [p.lat, p.lng]), {
-        color:'#3980ad', weight:2, interactive:false, stroke:!region.editing, fill:!region.editing,
-      })
-        .bindTooltip(label, {permanent:true, direction:'center', className:'lab-region-tooltip'}).addTo(this.planningRegions);
+      const open = (event: L.LeafletMouseEvent) => {
+        L.DomEvent.stopPropagation(event);
+        if (!this.points.length && !this.closed) onSelect?.(region.number);
+      };
+      const polygon = L.polygon(region.points.map(p => [p.lat, p.lng]), {
+        color:'#3980ad', weight:2, interactive:!region.editing, className:'planning-region', stroke:!region.editing, fill:!region.editing,
+      }).on('click', open).bindTooltip(label, {
+        permanent:true, direction:'center', className:'lab-region-tooltip', interactive:!region.editing,
+      }).addTo(this.planningRegions);
+      polygon.getTooltip()?.on('click', open);
     }
   }
 
