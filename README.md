@@ -2,9 +2,9 @@
 
 ChrisDispatch 帮配送调度员把当天的订单排成每辆车能执行的路线。早上看地图分车，临时有变动就调整，司机出发前再核对站序、货量和收货时间。
 
-![ChrisDispatch 演示界面，上方显示配送停点，下方按司机展示站序和预计时间](docs/quickstart-images/timeline.png)
+![当前 Plan 界面，上方是蒙特利尔配送地图，下方是五位演示司机的时间轴](docs/quickstart-images/montreal-plan.png)
 
-*演示界面。调度员可以在地图上看订单分布，再到时间轴查看每辆车的送货顺序。*
+*当前 Plan 界面实拍。图中 5 位司机和 38 个停点均为演示数据。*
 
 ## 调度员的一天
 
