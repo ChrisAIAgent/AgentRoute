@@ -1,14 +1,14 @@
 <p align="center">
-  <img src="web/public/chrisdispatch-icon.png" width="88" height="88" alt="ChrisDispatch icon">
+  <img src="web/public/chrisdispatch-icon.png" width="88" height="88" alt="AgentRoute icon">
 </p>
 
-# ChrisDispatch
+# AgentRoute
 
-**Plan delivery routes, adjust loads across vehicles, and hand off a confirmed plan before trucks leave the warehouse.** ChrisDispatch is a dispatch workspace for food wholesalers, store replenishment teams, and local delivery fleets running multiple vehicles and stops each day.
+**Plan delivery routes, adjust loads across vehicles, and hand off a confirmed plan before trucks leave the warehouse.** AgentRoute is a dispatch workspace for food wholesalers, store replenishment teams, and local delivery fleets running multiple vehicles and stops each day.
 
 Dispatchers can turn order and driver spreadsheets into a route plan they can review on a map and timeline. When a customer changes their receiving hours or a vehicle is close to capacity, the team can adjust the affected routes and share the updated plan with the warehouse and drivers.
 
-![ChrisDispatch Plan interface with a Montreal delivery map and five driver timelines](docs/quickstart-images/montreal-plan.png)
+![AgentRoute Plan interface with a Montreal delivery map and five driver timelines](docs/quickstart-images/montreal-plan.png)
 
 *Current Plan interface with 38 sample stops and five demo drivers.*
 
