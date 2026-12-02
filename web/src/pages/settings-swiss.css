@@ -33,3 +33,12 @@
 .settings-swiss fieldset p { margin: 0; }
 .settings-swiss button.primary { background: #262925; border-color: #262925; color: white; border-radius: 3px; margin-bottom: 20px; }
 .settings-swiss :focus-visible { outline: 2px solid #a52d20; outline-offset: 2px; }
+.city-settings-back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.settings-form.settings-swiss .city-depot-fields { grid-template-columns: minmax(0, 3fr) repeat(2, minmax(0, 1fr)); }
+.city-settings-advanced { margin: 0 0 20px; padding: 12px 0; border-top: 1px solid #aeb2aa; }
+.city-settings-advanced summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
+.city-settings label:has(:disabled) { color: #707772; }
+@media (max-width: 640px) {
+  .settings-form.settings-swiss .city-depot-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .city-depot-fields > label:first-of-type { grid-column: 1 / -1; }
+}

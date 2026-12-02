@@ -8,7 +8,7 @@ import type {PlanningHandoff} from './pages/QuickPlanning';
 import Projects from './pages/Projects';
 import Provinces from './pages/Provinces';
 import ViewState from './components/ViewState';
-import { hrefFor, isManagement, parseHash, provincesRoute, cityRoute, sameRoute, type ProjectView, type Route } from './lib/route';
+import { hrefFor, isManagement, parseHash, provincesRoute, cityRoute, citySettingsRoute, settingsHistoryState, sameRoute, type ProjectView, type Route } from './lib/route';
 import { resolveCity } from './lib/geo';
 
 const Planning = lazy(() => import('./pages/Planning'));
@@ -34,7 +34,7 @@ export default function App(){
 }
 
 function Workspace(){
-  const [route,setRoute]=useState<Route>(()=>parseHash(location.hash));
+  const [route,setRoute]=useState<Route>(()=>parseHash(location.hash,history.state?.settingsReturn));
   const [pageZoom,setPageZoom]=useState(readPageZoom);
   const planningDirty=useRef(false);
   const [handoff,setHandoff] = useState<PlanningHandoff>();
@@ -48,6 +48,8 @@ function Workspace(){
   const [engines,setEngines]=useState<EngineCatalog>();
   const [engineStatusUnavailable,setEngineStatusUnavailable]=useState(false);
   const [geo,setGeo]=useState<GeoProvince[]>();
+  const projectId = route.view === 'city-settings' ? route.returnTo?.project ?? null : route.project;
+  const settingsProject = route.view === 'city-settings' && project?.id === projectId && project.city_code === route.city ? project : null;
 
   useEffect(()=>{
     let active=true;
@@ -71,7 +73,7 @@ function Workspace(){
 
   useEffect(()=>{
     const sync=()=>{
-      const previous=routeRef.current, next=parseHash(location.hash);
+      const previous=routeRef.current, next=parseHash(location.hash,history.state?.settingsReturn);
       if(sameRoute(previous,next))return;
       if(previous.view==='planning'&&!canLeavePlanning()){history.pushState(null,'',hrefFor(previous));return;}
       if(previous.view==='quick-planning'&&!canLeaveQuickPlanning()){history.pushState(null,'',hrefFor(previous));return;}
@@ -83,7 +85,7 @@ function Workspace(){
   },[]);
 
   useEffect(()=>{
-    if(route.view!=='city'||geo===undefined)return;
+    if(!('city' in route)||geo===undefined)return;
     if(resolveCity(geo,route.city))return;
     history.replaceState(null,'',hrefFor(provincesRoute));
     setRoute(provincesRoute);
@@ -97,19 +99,29 @@ function Workspace(){
     planningDirty.current=false;quickPlanningDirty.current=false;
     if(view!=='planning') setHandoff(undefined);
     let next: Route;
+    const contextId = previous.view === 'city-settings'
+      ? project?.city_code === previous.city && project.id === previous.returnTo?.project ? project.id : null
+      : previous.project;
     if (view === 'projects') {
       if (previous.project!=null&&project?.city_code) next = cityRoute(project.city_code);
-      else if (previous.view==='city'||previous.view==='provinces') next = previous;
+      else if ('city' in previous) next = cityRoute(previous.city);
       else next = provincesRoute;
+    } else if (view === 'settings') {
+      if (previous.view === 'city-settings') return;
+      const code = 'city' in previous ? previous.city : project?.city_code;
+      if (!code) return;
+      next = citySettingsRoute(code, previous.project != null ? previous : undefined);
     } else if (view === 'planning' || view === 'quick-planning') {
       next = {project: null, view};
     } else if (view === 'upload' && (previous.view === 'stops' || previous.view === 'drivers')) {
       next = {project: previous.project, view, uploadKind: previous.view === 'stops' ? 'visits' : 'drivers'};
     } else {
-      next = {project: previous.project!, view};
+      if (contextId == null) return;
+      next = {project: contextId, view};
     }
     if(sameRoute(previous,next))return;
-    history[replace?'replaceState':'pushState'](null,'',hrefFor(next));
+    const state=settingsHistoryState(next);
+    history[replace?'replaceState':'pushState'](state && !replace ? {...state,settingsBack:true} : state,'',hrefFor(next));
     setRoute(next);
   },[project]);
 
@@ -127,13 +139,26 @@ function Workspace(){
   },[]);
 
   useEffect(()=>{
-    if(route.project==null){setProject(null);setLoadedId(null);return;}
-    if(loadedId===route.project)return;
+    if(projectId==null){setProject(null);setLoadedId(null);return;}
+    if(loadedId===projectId)return;
     let active=true;
-    api<Project>(`/projects/${route.project}`).then(value=>{if(active){setProject(value);setLoadedId(value.id);}})
-      .catch(e=>{if(!active)return;setError(e instanceof Error?e.message:String(e));setProject(null);setLoadedId(null);history.replaceState(null,'',hrefFor(provincesRoute));setRoute(provincesRoute);});
+    api<Project>(`/projects/${projectId}`).then(value=>{if(active){setProject(value);setLoadedId(value.id);}})
+      .catch(e=>{
+        if(!active)return;
+        const current=routeRef.current;
+        const next=current.view==='city-settings' ? citySettingsRoute(current.city) : provincesRoute;
+        setError(e instanceof Error?e.message:String(e));setProject(null);setLoadedId(null);
+        history.replaceState(null,'',hrefFor(next));setRoute(next);
+      });
     return()=>{active=false;};
-  },[route.project,loadedId]);
+  },[projectId,loadedId]);
+
+  useEffect(()=>{
+    if(route.view!=='settings'||project?.id!==route.project)return;
+    const next=project.city_code ? citySettingsRoute(project.city_code,{project:project.id,view:'plan'}) : provincesRoute;
+    history.replaceState(settingsHistoryState(next),'',hrefFor(next));
+    setRoute(next);
+  },[route,project]);
 
   const refresh=useCallback(async()=>{
     if(route.project==null)return;
@@ -146,7 +171,7 @@ function Workspace(){
 
   function onError(value:unknown){setError(value instanceof Error?value.message:String(value));if(value instanceof ApiError&&value.status===409&&['E_VERSION_CONFLICT','E_INPUT_CHANGED'].includes(value.code)){void refresh().catch(()=>{});setRefreshKey(k=>k+1);}}
 
-  const shadowProjectId=project?.city_code==='montreal' && project.id===route.project ? project.id : null;
+  const shadowProjectId=project?.city_code==='montreal' && project.id===projectId ? project.id : null;
   const lastRecordedTrip=useRef<number|null>(null);
   useEffect(()=>{
     if(lastRecordedTrip.current===shadowProjectId)return;
@@ -165,6 +190,13 @@ function Workspace(){
     history.pushState(null,'',hrefFor(next));setRoute(next);
   };
 
+  // A 404 from the open project means it was deleted in another window: leave the
+  // stale workbench and say why instead of leaving the page on dead data.
+  const projectGone=useCallback(()=>{
+    navigate('projects',true);
+    setError('该项目已被删除，已返回项目列表。');
+  },[navigate]);
+
   const management=project&&isManagement(route.view as ProjectView)?route.view as ProjectView:null;
   const uploadKind = route.view === 'upload' ? route.uploadKind : undefined;
   const uploadSource = uploadKind === 'visits' ? 'stops' : uploadKind === 'drivers' ? 'drivers' : undefined;
@@ -173,9 +205,21 @@ function Workspace(){
     :management==='stops'?<Stops key={project!.id} project={project!} changed={inputsChanged} onError={onError} onOptimize={()=>navigate('plan')}/>
     :management==='upload'?<Upload key={`${project!.id}:${uploadKind ?? 'any'}`} project={project!} fixedKind={uploadKind} onError={onError} complete={async kind=>{await inputsChanged();navigate(kind==='visits'?'stops':'drivers');}}/>
     :null;
-  const city = route.view==='city' ? resolveCity(geo, route.city) : null;
+  const city = 'city' in route ? resolveCity(geo, route.city) : null;
+  const cityCode = city?.code ?? (project?.id===route.project ? project?.city_code : null);
+  function backFromSettings() {
+    if (route.view!=='city-settings') return;
+    const next=settingsProject && route.returnTo ? route.returnTo : cityRoute(route.city);
+    setError('');
+    if (settingsProject && history.state?.settingsBack) {
+      history.back();
+      return;
+    }
+    history.replaceState(null,'',hrefFor(next));
+    setRoute(next);
+  }
 
-  return <PageLayout view={uploadSource ?? route.view} uploading={route.view==='upload'} project={project} navigate={navigate} zoom={pageZoom} onZoom={setPageZoom} engine={engines?.local}>
+  return <PageLayout view={uploadSource ?? route.view} uploading={route.view==='upload'} project={route.project==null ? settingsProject : project} cityCode={cityCode} navigate={navigate} zoom={pageZoom} onZoom={setPageZoom} engine={engines?.local}>
     <Suspense fallback={<ViewState kind="loading">正在加载页面…</ViewState>}>
     {error&&<ViewState kind="error" hint="请按提示检查数据或刷新后重试。若仍失败，可在设置下载诊断包。">{error}</ViewState>}
     {route.view==='provinces'&&<Provinces provinces={geo} onOpenCity={openCity}/>}
@@ -187,10 +231,12 @@ function Workspace(){
     {route.view==='quick-planning'&&<QuickPlanning onDirty={dirty=>{quickPlanningDirty.current=dirty;}} onOpenPlanning={draft=>{quickPlanningDirty.current=false;setHandoff(draft);navigate('planning');}}/>}
     {project&&route.project!=null&&route.view!=='export'&&route.view!=='settings'&&
       <Timeline key={project.id} project={project} changed={refresh} inputKey={inputKey} onError={onError} onExport={()=>navigate('export')}
+        onProjectGone={projectGone}
         manage={manageNode} manageTitle={manageTitle} onBack={()=>navigate(uploadSource ?? 'plan')}
         manageBackLabel={uploadSource === 'stops' ? '返回停点' : uploadSource === 'drivers' ? '返回司机' : undefined}/>}
-    {project&&route.view==='settings'&&<Settings project={project} changed={refresh} onError={onError}
-      engines={engines} engineStatusUnavailable={engineStatusUnavailable}/>}
+    {route.view==='city-settings'&&(city
+      ? <Settings key={city.code} city={city} onBack={backFromSettings} backToProject={Boolean(settingsProject)} engines={engines} engineStatusUnavailable={engineStatusUnavailable}/>
+      : <ViewState kind="loading">加载城市…</ViewState>)}
     {project&&project.id===route.project&&route.view==='export'&&(route.reviewId
       ? <EngineReview key={route.reviewId} projectId={project.id} reviewId={route.reviewId}/>
       : <Export key={project.id} project={project} onError={onError}/>)}

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type MouseEvent} from 'react';
-import {api,listAll} from '../api';
+import {api} from '../api';
 import type {Project} from '../types';
 import ViewState from '../components/ViewState';
 import {hrefFor} from '../lib/route';
@@ -9,6 +9,7 @@ import './loading-sheet.css';
 
 type Format = {filename:string;columns:string[];rows:string[][];total:number};
 type Preview = {solution_id:number;project_id:number;version_no:number;project_version:number;unit:string;formats:Record<string,Format>};
+type LoadingScope = {city:string;date:string;items:{id:number;name:string;driver_count:number}[]};
 
 export default function Export({project,onError}:{project:Project;onError:(e:unknown)=>void}) {
   const [preview,setPreview] = useState<Preview|null>(null);
@@ -16,12 +17,24 @@ export default function Export({project,onError}:{project:Project;onError:(e:unk
   const [reviewLink,setReviewLink] = useState('');
   const [downloading,setDownloading] = useState(false);
   const downloadLock = useRef(false);
-  const [loadingProjects,setLoadingProjects] = useState<Project[]>([]);
+  const [loadingScope,setLoadingScope] = useState<LoadingScope|null>(null);
+  const [loadingError,setLoadingError] = useState('');
   const [selectedProjects,setSelectedProjects] = useState<number[]>([project.id]);
   const [chooseProjects,setChooseProjects] = useState(false);
   useEffect(()=>{void api<Preview>(`/projects/${project.id}/export/preview`).then(setPreview).catch(onError);},[project.id,project.version]);
-  useEffect(()=>{void listAll<Project>('/projects').then(items=>setLoadingProjects(items.filter(item=>item.plan_date===project.plan_date))).catch(onError);},[project.id,project.plan_date]);
+  useEffect(()=>{
+    if (!chooseProjects) return;
+    let active = true;
+    setLoadingScope(null);
+    setLoadingError('');
+    void api<LoadingScope>(`/projects/${project.id}/export/loading-sheet/projects`)
+      .then(scope=>{if(active)setLoadingScope(scope);})
+      .catch(error=>{if(active)setLoadingError(error instanceof Error ? error.message : String(error));});
+    return ()=>{active=false;};
+  },[chooseProjects,project.id,project.version]);
   useEffect(()=>setSelectedProjects([project.id]),[project.id]);
+  const loadingProjects = loadingScope?.items ?? [];
+  const exportIds = loadingProjects.filter(item=>selectedProjects.includes(item.id)).map(item=>item.id);
   const table = preview?.formats[kind];
   async function download(event: MouseEvent<HTMLAnchorElement>, url: string, fallbackFilename: string) {
     event.preventDefault();
@@ -61,15 +74,17 @@ export default function Export({project,onError}:{project:Project;onError:(e:unk
       <button type="button" aria-expanded={chooseProjects} aria-controls="loading-sheet-projects" onClick={()=>setChooseProjects(!chooseProjects)}>下载装车表</button>
     </div>
     {chooseProjects && <section className="loading-sheet-panel" id="loading-sheet-projects" aria-label="选择装车表项目">
-      <div className="loading-sheet-heading"><div><strong>选择项目</strong><p>{project.plan_date} · 按勾选顺序合并司机</p></div><span>已选 {selectedProjects.length} 个</span></div>
-      <div className="loading-sheet-list">
+      <div className="loading-sheet-heading"><div><strong>选择项目</strong><p>{loadingScope?.city} {loadingScope && '·'} {loadingScope?.date ?? project.plan_date} · 按列表顺序合并司机</p></div><span>已选 {exportIds.length} 个</span></div>
+      {loadingError && <p role="alert">{loadingError}</p>}
+      {!loadingScope && !loadingError && <p role="status">正在读取同城同日项目…</p>}
+      {loadingScope && <div className="loading-sheet-list">
         {loadingProjects.map(item=><label key={item.id} className="loading-sheet-row">
           <input type="checkbox" checked={selectedProjects.includes(item.id)} onChange={event=>setSelectedProjects(old=>event.target.checked?[...old,item.id]:old.filter(id=>id!==item.id))}/>
           <span className="loading-sheet-name">{item.name}</span><span className="loading-sheet-meta">{item.driver_count} 位司机</span>
-          {selectedProjects.includes(item.id)&&<span className="loading-sheet-order">第 {selectedProjects.indexOf(item.id)+1} 个</span>}
+          {exportIds.includes(item.id)&&<span className="loading-sheet-order">第 {exportIds.indexOf(item.id)+1} 个</span>}
         </label>)}
-      </div>
-      <div className="loading-sheet-footer">{selectedProjects.length>0 ? <a className="download-link" aria-busy={downloading} href={`/api/projects/${project.id}/export/loading-sheet?project_ids=${selectedProjects.join(',')}`} download onClick={event=>void download(event,event.currentTarget.href,'装车表.xlsx')}>导出装车表</a> : <span>请至少选择一个项目</span>}</div>
+      </div>}
+      {loadingScope && <div className="loading-sheet-footer">{exportIds.length>0 ? <a className="download-link" aria-busy={downloading} href={`/api/projects/${project.id}/export/loading-sheet?project_ids=${exportIds.join(',')}`} download onClick={event=>void download(event,event.currentTarget.href,'装车表.xlsx')}>导出装车表</a> : <span>请至少选择一个项目</span>}</div>}
     </section>}
     {reviewLink && <p><a className="download-link" href={reviewLink} target="_blank" rel="noopener">评审本次 Solution（选填）</a></p>}
     {table?<><p>{table.filename} · {table.total} 行 · 前 5 行预览</p>

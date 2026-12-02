@@ -47,9 +47,10 @@ def coordinate(value, bound):
 
 
 def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), placeholder_pattern=DEFAULT_PLACEHOLDER_PATTERN,
-             *, project_depot_configured=True, driver_addresses=None):
+             *, project_depot_configured=True, driver_addresses=None, visit_defaults=None):
     rows, issues, seen = [], [], set(existing)
     required = {"name", "shift_start", "shift_end"} if kind == "drivers" else {"name", "duration_min"}
+    visit_defaults = visit_defaults or {}
     for done, (line, raw) in enumerate(raw_rows, 1):
         row, custom = {}, {}
 
@@ -66,7 +67,7 @@ def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), plac
                 if sources and source == sources[0]:
                     value = next((raw[col] for col in sources if text(raw[col])), None)
             if text(value) == "":
-                if field in required:
+                if field in required and field not in visit_defaults:
                     issue("blocker", field, "必填值缺失，请填写或修改列映射")
                 continue
             try:
@@ -97,12 +98,15 @@ def validate(kind, raw_rows, mapping, progress=lambda _: None, existing=(), plac
                     row[field] = text(value)
             except (ValueError, TypeError, OverflowError) as exc:
                 issue("blocker", field, str(exc))
-        for field in required - mapping.keys():
+        for field in required - mapping.keys() - visit_defaults.keys():
             issue("blocker", field, "未映射必填列，请选择源列")
         if row.get("name") in seen:
             issue("blocker" if kind == "drivers" else "warning", "name", "名称重复，请检查源表或已有数据")
         seen.add(row.get("name"))
         if kind == "visits":
+            for field, default in visit_defaults.items():
+                if not text(raw.get(mapping.get(field))):
+                    row[field] = default
             if row.get("duration_min") == 0:
                 issue("blocker", "duration_min", "服务时长必须大于 0，请修正单元格")
             if row.get("tw_start") is not None and row.get("tw_end") is not None and row["tw_start"] > row["tw_end"]:

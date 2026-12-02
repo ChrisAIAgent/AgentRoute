@@ -70,7 +70,7 @@ function warningText(w:PlanWarning):string{
   return `${w.code} · ${w.detail??''}`;
 }
 
-export default function Timeline({project,changed,inputKey,onError,onExport,manage,manageTitle='',onBack,manageBackLabel='返回分单'}:{project:Project;changed:()=>Promise<void>;inputKey:number;onError:(e:unknown)=>void;onExport:()=>void;manage?:ReactNode;manageTitle?:string;onBack?:()=>void;manageBackLabel?:string}){
+export default function Timeline({project,changed,inputKey,onError,onExport,manage,manageTitle='',onBack,manageBackLabel='返回分单',onProjectGone}:{project:Project;changed:()=>Promise<void>;inputKey:number;onError:(e:unknown)=>void;onExport:()=>void;manage?:ReactNode;manageTitle?:string;onBack?:()=>void;manageBackLabel?:string;onProjectGone?:()=>void}){
   const settings=JSON.parse(project.settings||'{}');
   const scene=useMemo(()=>readScene(project.id),[project.id]);
   const mapRef=useRef<MapHandle>(null),ganttRef=useRef<GanttHandle>(null);
@@ -109,6 +109,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
   const plan=useSolution(project,onError,activeId!=null||editing||drawing||starting||!!jobId);
   const {solution}=plan;
   const collaboration=usePlanCollaboration(project.id);
+  useEffect(()=>{if(collaboration.gone)onProjectGone?.();},[collaboration.gone,onProjectGone]);
   const dragLease=useRef<Promise<boolean>>(Promise.resolve(true));
   useEffect(()=>{void collaboration.refresh().catch(()=>{});},[solution?.id,collaboration.refresh]);
   const [localTargets,setLocalTargets]=useState<Set<number>|null>(null);
@@ -616,6 +617,7 @@ export default function Timeline({project,changed,inputKey,onError,onExport,mana
       showDistance={showDistance} onShowDistance={setShowDistance}
       online={personal?collaboration.state.accounts??[]:undefined}/>
     {(error||plan.error)&&<ViewState kind="error" hint="请检查当前方案，刷新后再试。">{plan.error||error}</ViewState>}
+    {collaboration.gone&&<ViewState kind="error" hint="该项目已被删除。请从项目列表重新进入；此页面已停止刷新。">项目不存在或已被删除</ViewState>}
     {driverLocationWarnings.length > 0 && <ViewState kind="error" hint={driverLocationWarnings[0].detail}>
       {driverLocationWarnings.length} 条路线的起终点待核对
     </ViewState>}

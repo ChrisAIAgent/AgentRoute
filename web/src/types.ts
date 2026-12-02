@@ -1,5 +1,5 @@
 import type { EngineIdentity } from './branding';
-export interface Project { id: number; name: string; plan_date: string; city_code?: string | null; version: number; visit_count: number; driver_count: number; status: string; current_solution: number | null; depot_lat?:number|null; depot_lng?:number|null; read_only?:boolean; settings?:string }
+export interface Project { id: number; name: string; plan_date: string; city_code?: string | null; version: number; visit_count: number; driver_count: number; status: string; current_solution: number | null; depot_lat?:number|null; depot_lng?:number|null; depot_address?:string|null; read_only?:boolean; settings?:string }
 export interface GeoCity { code: string; name_zh: string; name_en: string; province: string }
 export interface GeoProvince { code: string; name_zh: string; name_en: string; cities: GeoCity[] }
 export interface CityContext extends GeoCity { province_zh: string; province_en: string }

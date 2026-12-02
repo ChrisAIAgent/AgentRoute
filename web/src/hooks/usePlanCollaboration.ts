@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {api,planTab} from '../api';
+import {ApiError,api,planTab} from '../api';
+import {collaborationOutcome} from '../lib/collaboration';
 
 interface Presence {
   enabled: boolean;
@@ -12,36 +13,56 @@ interface Presence {
 export function usePlanCollaboration(pid:number){
   const path=`/projects/${pid}/collaboration`;
   const [state,setState]=useState<Presence>({enabled:false});
+  const [gone,setGone]=useState(false);
   const enabled=useRef<boolean>();
+  const dead=useRef(false);
   const holding=useRef(false);
   const generation=useRef(0);
   const pending=useRef<Promise<unknown>>(Promise.resolve());
+  const stop=useCallback((error:unknown)=>{
+    if(collaborationOutcome(error)==='stop'){
+      // The project itself is gone (deleted in another window); stop the
+      // poll/heartbeat loop instead of hammering a 404 forever.
+      dead.current=true;
+      enabled.current=false;
+      setGone(true);
+      setState({enabled:false});
+      return true;
+    }
+    return false;
+  },[]);
   const write=useCallback((body?:{driver_ids?:number[];visit_ids?:number[]})=>{
+    if(dead.current)return Promise.reject(new ApiError(404,'项目已删除','E_NOT_FOUND'));
     const version=generation.current;
     const next=pending.current.then(async()=>{
       if(version!==generation.current||enabled.current===false)return;
       const result=await api<Presence>(path,'PUT',body);
       if(version===generation.current){enabled.current=result.enabled;setState(result);}
     });
-    pending.current=next.catch(()=>{});
+    pending.current=next.catch(stop);
     return next;
-  },[path]);
+  },[path,stop]);
   const refresh=useCallback(async()=>{
-    if(!enabled.current)return;
+    if(dead.current||!enabled.current)return;
     const version=generation.current;
-    const result=await api<Presence>(path);
-    if(version===generation.current)setState(result);
-  },[path]);
+    try{
+      const result=await api<Presence>(path);
+      if(version===generation.current)setState(result);
+    }catch(error){
+      stop(error);
+      throw error;
+    }
+  },[path,stop]);
   useEffect(()=>{
     enabled.current=undefined;
     holding.current=false;
     generation.current++;
-    const join=()=>{void write(holding.current?undefined:{}).catch(()=>{});};
+    const join=()=>{if(dead.current)return;void write(holding.current?undefined:{}).catch(()=>{});};
     const leave=()=>{
       if(enabled.current)void fetch('/api'+path,{method:'DELETE',headers:{'X-Plan-Tab':planTab},keepalive:true}).catch(()=>{});
     };
     join();
-    const poll=window.setInterval(()=>void refresh().catch(()=>{}),1000);
+    const poll=window.setInterval(()=>{if(!dead.current)void refresh().catch(()=>{});},1000);
     const heartbeat=window.setInterval(join,6000);
     window.addEventListener('pagehide',leave);
     return ()=>{
@@ -62,7 +83,7 @@ export function usePlanCollaboration(pid:number){
     }
     return {drivers,visits};
   },[state.locks]);
-  return {state,foreign,refresh,
+  return {state,foreign,refresh,gone,
     lease:(visit_ids:number[],driver_ids:number[]=[])=>{
       holding.current=true;
       return write({visit_ids,driver_ids});

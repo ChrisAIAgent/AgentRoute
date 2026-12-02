@@ -15,10 +15,22 @@ from app.services import audit
 from app.models import Driver, Visit
 from app.services.projects import claim_version, get_project
 from app.services.validator import text, validate
-from app.services.driver_locations import coordinate_ok
+from app.services.driver_locations import LOCATION_FIELDS, coordinate_ok
 from app.services import driver_address_book
 
+
+def visit_defaults(settings):
+    return {field: settings[key] for field, key in (('duration_min', 'default_duration_min'), ('load', 'default_load'))
+            if key in settings}
+
 ALIASES = COLUMN_ALIASES
+
+
+def import_fields(job):
+    fields = ALIASES[job['kind']]
+    if job['defaults'].get('use_city_warehouse'):
+        return {field: names for field, names in fields.items() if field not in LOCATION_FIELDS}
+    return fields
 
 
 class ImportStore:
@@ -60,17 +72,7 @@ class ImportStore:
     def _parse(self, job, filename, content, mapping, existing):
         try:
             raw = self.read_file(job, filename, content)
-            targets = ALIASES[job["kind"]]
-            if job['kind']=='visits' and job['defaults']:
-                for field,key in [('duration_min','default_duration_min'),('load','default_load')]:
-                    if key not in job['defaults']:
-                        continue
-                    source=next((col for alias in targets[field] for col in job['columns'] if col.casefold()==alias.casefold()),targets[field][0])
-                    if source not in job['columns']:
-                        job['columns'].append(source)
-                    for _,values in raw:
-                        if not text(values.get(source)):
-                            values[source]=job['defaults'][key]
+            targets = import_fields(job)
             automatic = {}
             for field, names in targets.items():
                 source = next((col for name in names for col in job["columns"]
@@ -78,13 +80,16 @@ class ImportStore:
                 if source is not None:
                     automatic[field] = source
             mapping = automatic if mapping is None else mapping
+            if job['defaults'].get('use_city_warehouse'):
+                mapping = {field: column for field, column in mapping.items() if field not in LOCATION_FIELDS}
             if any(k not in targets or v not in job["columns"] for k, v in mapping.items()):
                 raise ValueError("列映射含未知字段或源列，请重新选择")
             job["mapping"], job["raw"] = mapping, raw
             job["state"], job["done"], job["total"] = "validating", 0, len(raw)
             pattern = job["defaults"].get("placeholder_driver_pattern", DEFAULT_PLACEHOLDER_PATTERN)
             rows, issues = validate(job["kind"], raw, mapping, lambda done: job.update(done=done), existing, pattern,
-                                    project_depot_configured=job['defaults'].get('project_depot_configured', True))
+                                    project_depot_configured=job['defaults'].get('project_depot_configured', True),
+                                    visit_defaults=visit_defaults(job['defaults']) if job['kind'] == 'visits' else None)
             job.update(rows=rows, issues=issues, state="ready")
         except Exception as exc:
             job.update(state="failed", error=f"文件解析失败：{exc}；请检查格式后重新上传")
@@ -137,7 +142,7 @@ class ImportStore:
             out = {k: v for k, v in job.items() if k not in ("created", "raw", "rows")}
             out["blockers"] = sum(i["level"] == "blocker" for i in job["issues"])
             out["warnings"] = sum(i["level"] == "warning" for i in job["issues"])
-            out["fields"] = list(ALIASES[job["kind"]])
+            out["fields"] = list(import_fields(job))
             return out
 
 
@@ -147,6 +152,7 @@ def start_preview(db, store, pid, kind, filename, content, mapping):
     existing = list(db.scalars(select(model.name).where(model.project_id == pid)))
     defaults = json.loads(project.settings)
     defaults['project_depot_configured'] = coordinate_ok(project.depot_lat, project.depot_lng)
+    defaults['use_city_warehouse'] = kind == 'drivers' and bool(project.city_code)
     return store.start(pid, kind, filename, content, mapping, existing, defaults)
 
 
@@ -154,15 +160,28 @@ def validate_import(db, project, job):
     is_drivers = job['kind'] == 'drivers'
     model = Driver if is_drivers else Visit
     existing = list(db.scalars(select(model.name).where(model.project_id == project.id)))
-    pattern = json.loads(project.settings).get('placeholder_driver_pattern', DEFAULT_PLACEHOLDER_PATTERN)
-    addresses = driver_address_book.for_import(db) if is_drivers else None
+    settings = json.loads(project.settings)
+    pattern = settings.get('placeholder_driver_pattern', DEFAULT_PLACEHOLDER_PATTERN)
+    addresses = None
+    if is_drivers and not project.city_code:
+        addresses = driver_address_book.for_import(db)
     rows, issues = validate(job['kind'], job['raw'], job['mapping'], existing=existing, placeholder_pattern=pattern,
                             project_depot_configured=coordinate_ok(project.depot_lat, project.depot_lng),
-                            driver_addresses=addresses)
+                            driver_addresses=addresses, visit_defaults=None if is_drivers else visit_defaults(settings))
+    if is_drivers and project.city_code:
+        from app import cities
+
+        depot_address = project.depot_address
+        if not depot_address and (project.depot_lat, project.depot_lng) == cities.default_depot(project.city_code):
+            depot_address = cities.require_city(project.city_code).get('depot_address')
+        for row in rows:
+            row.update(start_address=depot_address or '', end_address=depot_address)
     return rows, issues, addresses.report() if addresses else None
 
 
 def bind_addresses(db, store, project, key, data):
+    if project.city_code:
+        raise AppError(422, 'E_VALIDATION', '城市项目的司机表统一使用项目仓库发车和回仓')
     if (data.location_id is None) == (data.new_location is None):
         raise AppError(422, 'E_VALIDATION', '请选择现有地点或填写一个新地点')
     with store.lock:

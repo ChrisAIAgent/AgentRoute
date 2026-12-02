@@ -57,7 +57,10 @@ function routeEndpoints(driver: PlannedDriver) {
 export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, solution, selected, onSelect, busy, write, onDelete, onStopClick, mapDrop, brushPlan, onRendered, drawing, onDrawingChange, onBrushOpenChange, hidden, onLocate, onShowRoute, road, onRoadClose, overlayDrivers, showRoads, onShowRoadsChange, onHover, onTacApplied}: Props, ref) {
   const host = useRef<HTMLDivElement>(null);
   const [mapCorner, setMapCorner] = useState<HTMLElement | null>(null);
-  const [basemap, setBasemap] = useState<'original' | 'bright' | 'positron' | 'mtl'>('mtl');
+  const [basemap, setBasemap] = useState<'original' | 'bright' | 'positron' | 'mtl'>(()=>{
+    const value = JSON.parse(project.settings || '{}').plan_basemap;
+    return value === 'original' || value === 'bright' || value === 'positron' ? value : 'mtl';
+  });
   const [mapError, setMapError] = useState(false);
   const adapter = useRef<MapAdapter>();
   const zoomBrushMap = useCallback((event: WheelEvent) => adapter.current?.zoomAtPointer(event), []);

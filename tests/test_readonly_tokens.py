@@ -20,6 +20,7 @@ def test_dual_scope_is_same_source_without_writes(tmp_path, monkeypatch):
         'second':{'name':'hermes-b','cities':['montreal']},
         'restricted':{'name':'restricted','projects':[2]},
         'intersection':{'name':'intersection','cities':['montreal'],'projects':[2]},
+        'single':{'name':'single','projects':[1]},
     }))
     app=create_app(f'sqlite:///{(tmp_path/"scope.db").as_posix()}')
     with TestClient(app) as c:
@@ -61,6 +62,10 @@ def test_dual_scope_is_same_source_without_writes(tmp_path, monkeypatch):
         assert exported.headers['X-Dispatch-Engine-Review']
         with c.app.state.sessions() as db:
             assert db.scalar(select(func.count()).select_from(EngineReview))==1
+        other_mtl=make_project(c)
+        candidates=prefix+'/export/loading-sheet/projects'
+        assert {p['id'] for p in c.get(candidates,headers=a).raise_for_status().json()['items']}=={mid,other_mtl['id']}
+        assert [p['id'] for p in c.get(candidates,headers=bearer('single')).raise_for_status().json()['items']]==[mid]
 
 
 def test_shot_scope_media_size_timeline_and_cleanup(tmp_path,monkeypatch):

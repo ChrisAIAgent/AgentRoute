@@ -38,7 +38,7 @@ def list_projects(request: Request, limit:int=Query(50,ge=1,le=500),offset:int=Q
 
 @router.post("", status_code=201)
 def create(data: ProjectCreate, db=Depends(get_db)):
-    return projects.create_project(db, data.model_dump(mode="json"))
+    return projects.create_project(db, data.model_dump(mode="json", exclude_unset=True))
 
 @router.get("/{pid}")
 def read(pid: int, request: Request, db=Depends(get_db)):

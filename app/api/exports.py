@@ -1,14 +1,16 @@
 import hashlib
 import json
+import re
 from io import BytesIO
 from datetime import date
 from typing import Literal
 from urllib.parse import quote
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response
 from pydantic import BaseModel, Field
+from app import cities
 from app.db import get_db
-from app.models import Solution, Driver
-from sqlalchemy import select
+from app.models import Solution, Driver, Project
+from sqlalchemy import func, select
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, Side
 from app.services import engine_reviews, exporter
@@ -24,6 +26,34 @@ router = APIRouter(prefix='/api/projects')
 @router.get('/{pid}/export/preview')
 def preview(pid:int,db=Depends(get_db)):
     return exporter.preview(db,pid)
+
+
+def loading_order(project):
+    name = project.name
+    if re.search(r'第?一\s*车|(?<!\d)第?1\s*车', name):
+        return 0
+    if '远线' in name:
+        return 1
+    if '全部' in name:
+        return 2
+    return 3
+
+
+@router.get('/{pid}/export/loading-sheet/projects')
+def loading_sheet_projects(pid: int, request: Request, response: Response, db=Depends(get_db)):
+    project = get_project(db, pid)
+    city = cities.city_or_none(project.city_code)
+    same_city = Project.city_code == project.city_code if project.city_code else Project.id == pid
+    query = (select(Project.id, Project.name, func.count(Driver.id).label('driver_count'))
+             .outerjoin(Driver, (Driver.project_id == Project.id) & (Driver.is_placeholder == 0))
+             .where(same_city, Project.plan_date == project.plan_date)
+             .group_by(Project.id).order_by(Project.id.desc()))
+    if scope := getattr(request.state, 'readonly_scope', None):
+        query = query.where(scope.filter())
+    rows = sorted(db.execute(query), key=loading_order)
+    response.headers['Cache-Control'] = 'no-store'
+    return {'city': city['name_zh'] if city else project.city_code or '未归属城市', 'date': project.plan_date,
+            'items': [dict(row._mapping) for row in rows]}
 
 
 @router.get('/{pid}/export/loading-sheet')
@@ -47,6 +77,9 @@ def loading_sheet(pid: int, project_ids: str = '', db=Depends(get_db)):
     for selected in selected_projects:
         if selected.plan_date != project.plan_date:
             raise AppError(422, 'E_VALIDATION', '只能合并同一天的项目')
+        if selected.id != pid and (not project.city_code or selected.city_code != project.city_code):
+            raise AppError(422, 'E_VALIDATION', '只能合并同一城市的项目')
+    for selected in sorted(selected_projects, key=loading_order):
         drivers.extend(db.scalars(select(Driver).where(
             Driver.project_id == selected.id, Driver.is_placeholder == 0
         ).order_by(Driver.seq, Driver.id)))
@@ -77,7 +110,9 @@ def loading_sheet(pid: int, project_ids: str = '', db=Depends(get_db)):
                 cell.data_type = 's'
     output = BytesIO()
     workbook.save(output)
-    name = f'装车顺序_{project.plan_date}.xlsx'
+    city = cities.city_or_none(project.city_code)
+    prefix = city['name_en'] if city else ''
+    name = f'{prefix}装车顺序_{project.plan_date}.xlsx'
     return Response(output.getvalue(), media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                     headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(name)}", 'Cache-Control': 'no-store'})
 

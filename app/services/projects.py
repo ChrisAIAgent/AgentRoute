@@ -4,7 +4,7 @@ from sqlalchemy import select, update, func
 
 from app import cities
 from app.errors import AppError
-from app.services import audit
+from app.services import audit, city_settings
 from app.models import Project, Driver, Visit, Solution, ColumnConfig, timestamp
 from app.services.driver_locations import coordinate_ok, driver_locations, missing_endpoints
 
@@ -46,12 +46,19 @@ def detail(db, project):
 def create_project(db, data):
     if data.get("city_code") is not None:
         data["city_code"] = cities.require_city(data["city_code"])["code"]
-    # City-level warehouse is the default; an explicit coordinate in the request wins.
-    if data.get("city_code") and not all(data.get(field) is not None for field in DEPOT_FIELDS):
-        default_lat, default_lng = cities.default_depot(data["city_code"])
-        for field, value in zip(DEPOT_FIELDS, (default_lat, default_lng)):
-            if data.get(field) is None:
-                data[field] = value
+        defaults = city_settings.read(db, data['city_code'])
+        settings = defaults['settings']
+        point = tuple(data.get(field) for field in DEPOT_FIELDS)
+        city_point = tuple(defaults[field] for field in DEPOT_FIELDS)
+        if point == (None, None):
+            data.update(zip(DEPOT_FIELDS, city_point))
+            point = city_point
+        if not data.get('depot_address') and point == city_point:
+            data['depot_address'] = defaults['depot_address'] or None
+        data.setdefault('distance_unit', settings['distance_unit'])
+        settings['distance_unit'] = data['distance_unit']
+        data['export_prefix'] = settings['export_prefix']
+        data['settings'] = json.dumps(settings, ensure_ascii=False)
     validate_depot(tuple(data.get(field) for field in DEPOT_FIELDS))
     project = Project(**data)
     db.add(project)
@@ -140,6 +147,8 @@ def patch_project(db, pid, data, header, *, actor="local"):
         raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '求解中或已派单，不能更改项目仓库')
     for key, value in data.items():
         setattr(project, key, value)
+    if depot_changed:
+        project.depot_address = None
     if prepared:
         sid, snapshot, stored, plan = prepared
         snapshot['project']['version'] = project.version

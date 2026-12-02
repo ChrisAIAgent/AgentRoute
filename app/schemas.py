@@ -23,6 +23,7 @@ class ProjectCreate(StrictModel):
     distance_unit: Literal["km", "mi"] = "km"
     depot_lat: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
     depot_lng: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    depot_address: str | None = Field(default=None, max_length=500)
 
     @field_validator("city_code")
     @classmethod
@@ -192,6 +193,7 @@ class ProjectSettings(StrictModel):
     distance_unit: Literal['km', 'mi'] = 'km'
     time_unit: Literal['min', 'h'] = 'min'
     map_provider: Literal['osm', 'custom'] = 'osm'
+    plan_basemap: Literal['original', 'bright', 'positron', 'mtl'] = 'mtl'
     map_key: str = ''
     tile_url: str = ''
     tile_attribution: str = ''
@@ -216,6 +218,14 @@ class ProjectSettings(StrictModel):
         except re.error as exc:
             raise ValueError('占位司机正则无效') from exc
         return value
+class CitySettings(StrictModel):
+    version: int = Field(ge=0)
+    depot_address: str = Field(default='', max_length=500)
+    depot_lat: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
+    depot_lng: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    settings: ProjectSettings
+
+
 class TacStart(StrictModel):
     driver_id: int = Field(gt=0, strict=True)
     instruction: str = Field(min_length=1, max_length=2000)

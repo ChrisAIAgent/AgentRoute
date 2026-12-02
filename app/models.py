@@ -96,9 +96,18 @@ class Project(Base):
     version = Column(Integer, nullable=False, default=0)
     depot_lat = Column(Float)
     depot_lng = Column(Float)
+    depot_address = Column(Text)
     active_solution_id = Column(Integer)
     created_at = Column(Text, nullable=False, default=timestamp)
     updated_at = Column(Text, nullable=False, default=timestamp)
+
+
+class CityDefaults(Base):
+    __tablename__ = 'city_defaults'
+
+    city_code = Column(Text, primary_key=True)
+    version = Column(Integer, nullable=False)
+    payload = Column(Text, nullable=False)
 
 
 class Driver(Base):

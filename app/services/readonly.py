@@ -49,7 +49,7 @@ def configured_scopes(raw):
 
 
 PUBLIC = {'/api/health', '/api/health/road', '/api/engines', '/api/projects', '/api/dashboard-data'}
-PROJECT = re.compile(r'/api/projects/([1-9][0-9]{0,18})(?:/(?:settings|visits|drivers|dispatch|solutions|plan-edits|timeline|shots(?:/[a-f0-9]{32})?|export/(?:preview|solution|summary|all|loading-sheet)|engine-reviews/[a-f0-9]{64}(?:/road/[1-9][0-9]*/(?:engine|exported))?))?')
+PROJECT = re.compile(r'/api/projects/([1-9][0-9]{0,18})(?:/(?:settings|visits|drivers|dispatch|solutions|plan-edits|timeline|shots(?:/[a-f0-9]{32})?|export/(?:preview|solution|summary|all|loading-sheet(?:/projects)?)|engine-reviews/[a-f0-9]{64}(?:/road/[1-9][0-9]*/(?:engine|exported))?))?')
 SOLUTION = re.compile(r'/api/solutions/([1-9][0-9]{0,18})(?:/(?:road-routes|drivers/[1-9][0-9]*/road-route))?')
 
 

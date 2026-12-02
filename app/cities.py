@@ -25,9 +25,11 @@ PROVINCES = (
 CITIES = {
     'toronto': {'code': 'toronto', 'name_zh': '多伦多', 'name_en': 'Toronto', 'province': 'on'},
     'ottawa': {'code': 'ottawa', 'name_zh': '渥太华', 'name_en': 'Ottawa', 'province': 'on',
-               'depot_lat': 45.3753034, 'depot_lng': -75.670233},
+               'depot_lat': 45.3753034, 'depot_lng': -75.670233,
+               'depot_address': '2481 Kaladar Ave, Ottawa, ON K1V 8B9'},
     'montreal': {'code': 'montreal', 'name_zh': '蒙特利尔', 'name_en': 'Montreal', 'province': 'qc',
-                 'depot_lat': 45.40021, 'depot_lng': -73.51757},
+                 'depot_lat': 45.40021, 'depot_lng': -73.51757,
+                 'depot_address': "25 Av. d'Inverness, Candiac, QC"},
 }
 
 
