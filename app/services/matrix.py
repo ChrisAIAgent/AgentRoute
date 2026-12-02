@@ -12,6 +12,7 @@ from collections import OrderedDict
 from app.config import DEFAULT_MATRIX_MODE, DEFAULT_ROAD_FACTOR, TRAVEL_TIME_FACTOR, OSRM_URL
 from app.services import road_matrix
 from app.services.driver_locations import coordinate_ok, driver_locations
+from app.services.osrm_endpoint import endpoint_for_city
 
 _cache = OrderedDict()
 _lock = threading.Lock()
@@ -36,9 +37,10 @@ def build_matrix(snapshot):
     mode = DEFAULT_MATRIX_MODE
     ends = [end for _, end in locations]
     separate_ends = ends != depots
+    osrm_url = endpoint_for_city(project.get('city_code'))
     key = (project['id'], project['version'], visit_hash, tuple(depots), tuple(ends), factor,
            tuple(d.get('speed_kmh') for d in drivers), tuple(d.get('speed_factor') for d in drivers),
-           mode, OSRM_URL)
+           mode, osrm_url)
     with _lock:
         if key in _cache:
             _cache.move_to_end(key)
@@ -54,14 +56,14 @@ def build_matrix(snapshot):
     speed_metres = [row[:] for row in travel_metres]
     base_seconds = [[m/1000/40*3600 for m in row] for row in travel_metres]
     source, degraded, fallback_cells = 'geometric', None, 0
-    if not OSRM_URL:
+    if not osrm_url:
         degraded = 'OSRM_URL 未配置'
     else:
         valid = [i for i,p in enumerate(points) if coordinate_ok(*p)]
         position = {i:k for k,i in enumerate(valid)}
         try:
             if len(valid) >= 2:
-                road_m, road_s = road_matrix.table_matrix([points[i] for i in valid])
+                road_m, road_s = road_matrix.table_matrix([points[i] for i in valid], url=osrm_url)
             else:
                 road_m, road_s = [[0.0]], [[0.0]]
         except road_matrix.RoadMatrixUnavailable as exc:
@@ -100,7 +102,7 @@ def build_matrix(snapshot):
               'mode':mode, 'source':source, 'degraded':degraded, 'fallback_cells':fallback_cells}
     with _lock:
         # A degraded road matrix must not stick after OSRM recovers (same rule as road_route).
-        if not degraded or not OSRM_URL:
+        if not degraded or not osrm_url:
             _cache[key] = result
             while len(_cache)>32:
                 _cache.popitem(last=False)

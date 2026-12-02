@@ -22,6 +22,11 @@
   line-height: 1.1;
   letter-spacing: -.04em;
 }
+.projects-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 20px; }
+.city-back { flex-basis: 100%; justify-content: flex-start; color: #28454a; font-weight: 600; }
+.city-back:hover { text-decoration: underline; text-underline-offset: 3px; }
+.city-name-en { font-size: .55em; letter-spacing: .01em; color: #66705f; font-weight: 600; }
+.city-breadcrumb { margin: 0; font-size: 14px; color: #555b50; flex-basis: 100%; }
 .projects-index-header .actions { margin: 0; flex-wrap: wrap; }
 .projects-index button:not(.link) {
   background: white;

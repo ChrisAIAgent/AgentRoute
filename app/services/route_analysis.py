@@ -4,6 +4,7 @@ from collections import defaultdict
 from app.errors import AppError
 from app.services.matrix import build_matrix, haversine_m
 from app.services.driver_locations import driver_locations, require_driver_locations
+from app.services.osrm_endpoint import endpoint_for_city
 from app.services.road_route import road_route
 from app.services.scheduler import lay_out_route, shift_end
 from app.services.route_pipeline import FixedRoute, optimize
@@ -368,7 +369,7 @@ def analyze_driver(solution, driver_id, snapshot=None, *, archives=()):
     geometry = None
     if source == 'osrm':
         coordinates = [start] + [(visits[vid]['lat'], visits[vid]['lng']) for vid in best['order']] + [end]
-        geometry = road_route(coordinates)
+        geometry = road_route(coordinates, url=endpoint_for_city((snapshot.get('project') or {}).get('city_code')))
     findings = []
     if baseline['group_violations']:
         findings.append({'code': 'SAME_ADDRESS_SPLIT', 'groups': baseline['group_violations']})

@@ -1,5 +1,8 @@
 import type { EngineIdentity } from './branding';
-export interface Project { id: number; name: string; plan_date: string; version: number; visit_count: number; driver_count: number; status: string; current_solution: number | null; depot_lat?:number|null; depot_lng?:number|null; read_only?:boolean; settings?:string }
+export interface Project { id: number; name: string; plan_date: string; city_code?: string | null; version: number; visit_count: number; driver_count: number; status: string; current_solution: number | null; depot_lat?:number|null; depot_lng?:number|null; read_only?:boolean; settings?:string }
+export interface GeoCity { code: string; name_zh: string; name_en: string; province: string }
+export interface GeoProvince { code: string; name_zh: string; name_en: string; cities: GeoCity[] }
+export interface CityContext extends GeoCity { province_zh: string; province_en: string }
 export interface Driver { id: number; name: string; person_key: string; trip_seq: number; plate: string | null; phone: string | null; capacity: number; shift_start: number; shift_end: number; start_address: string; start_lat?:number|null; start_lng?:number|null; locked?:number; is_placeholder?:number; speed_kmh?:number|null; speed_factor?:number|null; breaks?:string|{start:number;end:number}[]; end_address?:string|null; end_lat?:number|null; end_lng?:number|null }
 export interface Visit { id: number; name: string; address: string; lat: number | null; lng: number | null; tw_start: number | null; tw_end: number | null; duration_min: number; load: number; notes: string | null; notes2: string | null; types: string | null; custom_notes: Record<string,string>; geocode_state: string }
 export interface Issue { row: number; level: string; field: string; message: string }

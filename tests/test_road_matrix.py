@@ -9,6 +9,7 @@ import urllib.parse
 import pytest
 
 from app.services import matrix as matrix_service
+from app.services import osrm_endpoint
 from app.services import road_matrix
 from app.services.manual_plan import recompute
 from app.services.matrix import build_matrix, haversine_m
@@ -28,6 +29,8 @@ def _clear_caches():
 def _fake_osrm(monkeypatch, points, null_pairs=(), fail=None, record=None):
     monkeypatch.setattr(matrix_service, 'OSRM_URL', 'http://fake-osrm')
     monkeypatch.setattr(road_matrix, 'OSRM_URL', 'http://fake-osrm')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://fake-osrm')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
 
     def road_m(i, j):
         if i == j:
@@ -143,6 +146,8 @@ def test_null_pair_falls_back_per_cell_with_warning(monkeypatch):
     result = build_matrix(snapshot)
     assert result['source'] == 'osrm' and result['fallback_cells'] == 1
     monkeypatch.setattr(matrix_service, 'OSRM_URL', '')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', '')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     geo = build_matrix(_snapshot(mode='geometric'))
     assert result['metres'][1][2] == geo['metres'][1][2]
     assert result['travel'][1][2] == geo['travel'][1][2]
@@ -151,6 +156,8 @@ def test_null_pair_falls_back_per_cell_with_warning(monkeypatch):
 
 def test_road_mode_without_osrm_degrades_visibly(monkeypatch):
     monkeypatch.setattr(matrix_service, 'OSRM_URL', '')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', '')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     road = build_matrix(_snapshot(mode='road'))
     geo = build_matrix(_snapshot(mode='geometric'))
     assert road['mode'] == 'road' and road['source'] == 'geometric'
@@ -211,6 +218,8 @@ def test_invalid_coordinate_row_falls_back(monkeypatch):
     _fake_osrm(monkeypatch, points)
     result = build_matrix(snapshot)
     monkeypatch.setattr(matrix_service, 'OSRM_URL', '')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', '')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     geo = build_matrix(_snapshot(visits=visits, mode='geometric'))
     assert result['fallback_cells'] == 4  # row+col of the invalid point, off-diagonal
     assert result['metres'][1] == geo['metres'][1]
@@ -299,6 +308,8 @@ def test_settings_roundtrip_and_solve_export_consistency(client, project, small_
     monkeypatch.setenv('CHRISDISPATCH_OSRM_URL', url)
     monkeypatch.setattr(matrix_service, 'OSRM_URL', url)
     monkeypatch.setattr(road_matrix, 'OSRM_URL', url)
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', url)
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     try:
         assert client.patch(f'/api/projects/{pid}/settings', json={'matrix_mode': 'air'}, headers={'If-Match': '2'}).status_code == 422
         assert client.patch(f'/api/projects/{pid}/settings', json={'matrix_mode': 'road'}, headers={'If-Match': '2'}).status_code == 200

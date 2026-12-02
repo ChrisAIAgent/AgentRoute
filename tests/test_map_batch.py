@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from test_solution_moves import seed, patch, navigation
-from app.services import manual_plan, matrix, solution_edits, visits as visits_service
+from app.services import manual_plan, matrix, osrm_endpoint, solution_edits, visits as visits_service
 from app.services.projects import claim_version, get_project
 
 def test_nine_stops_one_atomic_version(client, project):
@@ -133,6 +133,8 @@ def test_visit_edits_prewarm_changed_matrix_before_write_lock(client, project, m
     monkeypatch.setattr(manual_plan, 'build_matrix', matrix_mock)
     monkeypatch.setattr(manual_plan, 'recompute', recompute_mock)
     monkeypatch.setattr(matrix, 'OSRM_URL', '')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', '')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
 
     if operation == 'patch':
         response = client.patch(f'/api/visits/{vid}', json={'lat': 45.49, 'lng': -73.49},
@@ -177,6 +179,8 @@ def test_visit_edits_recheck_version_after_prewarm(client, project, monkeypatch,
     monkeypatch.setattr(visits_service, 'build_matrix', matrix_mock)
     monkeypatch.setattr(manual_plan, 'recompute', recompute_mock)
     monkeypatch.setattr(matrix, 'OSRM_URL', '')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', '')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     if operation == 'patch':
         response = client.patch(f'/api/visits/{vid}', json={'load': 9},
                                 headers={'If-Match': str(original['project_version'])})

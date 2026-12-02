@@ -11,6 +11,7 @@ import pytest
 
 from app.models import Driver, Visit
 from app.services import road_route as rr
+from app.services import osrm_endpoint
 from app.services.solutions import capture_inputs
 from app.services.solution_edits import save_plan
 from app.services.manual_plan import recompute
@@ -54,6 +55,8 @@ def test_unknown_driver_404(client, project):
 
 def test_ok_parses_km_minutes_geometry_legs_waypoints(client, project, monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     geometry = {'type': 'LineString', 'coordinates': [[-73.518, 45.401], [-73.517, 45.402]]}
     monkeypatch.setattr(rr, '_get', lambda url: _ok_body(geometry=geometry))
     s = seed(client, project)
@@ -69,6 +72,8 @@ def test_ok_parses_km_minutes_geometry_legs_waypoints(client, project, monkeypat
 
 def test_distant_osrm_snap_rejects_geometry_even_with_ok_status(monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     coordinates = [(43.64, -79.39), (43.69, -79.38), (43.70, -79.37)]
     result = _ok_body(distance=0, duration=0)
     result['waypoints'] = [
@@ -91,6 +96,8 @@ def test_distant_osrm_snap_rejects_geometry_even_with_ok_status(monkeypatch):
 
 def test_unreachable_points_at_first_broken_leg(client, project, monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     pair = {'n': 0}
 
     def fake_get(url):
@@ -110,6 +117,8 @@ def test_unreachable_points_at_first_broken_leg(client, project, monkeypatch):
 
 def test_distinct_start_and_end_depot(client, project, monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     seen = {}
 
     def fake_get(url):
@@ -144,6 +153,8 @@ def test_service_single_point_empty_and_offline(monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', '')
     assert rr.road_route([(45.4, -73.5)])['status'] == 'offline'
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     one = rr.road_route([(45.4, -73.5)])
     assert one['status'] == 'ok' and one['reason'] == 'single-point' and one['road_km'] == 0.0
     assert rr.road_route([])['reason'] == 'single-point'
@@ -151,12 +162,16 @@ def test_service_single_point_empty_and_offline(monkeypatch):
 
 def test_service_same_address_stops_still_route(monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     monkeypatch.setattr(rr, '_get', lambda url: _ok_body(distance=0.0, duration=0.0))
     assert rr.road_route([(45.4, -73.5), (45.4, -73.5), (45.4, -73.5)])['status'] == 'ok'
 
 
 def test_service_cache_reuses_coordinate_sequence(monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     calls = {'n': 0}
 
     def fake_get(url):
@@ -173,6 +188,8 @@ def test_service_cache_reuses_coordinate_sequence(monkeypatch):
 
 def test_service_network_error_degrades_offline(monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
 
     def boom(url):
         raise urllib.error.URLError('connection refused')
@@ -184,6 +201,8 @@ def test_service_network_error_degrades_offline(monkeypatch):
 
 def test_service_transient_offline_is_not_cached(monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     state = {'down': True}
 
     def flaky(url):
@@ -221,6 +240,8 @@ def _save_route(client, project, specs, driver_kwargs=None):
 
 def _no_osrm(monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     monkeypatch.setattr(rr, '_get', lambda url: pytest.fail('OSRM must not be called for an incomplete route'))
 
 
@@ -242,6 +263,8 @@ def test_missing_middle_stop_refuses_whole_route(client, project, monkeypatch):
 
 def test_partial_start_depot_uses_project_depot(client, project, monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     monkeypatch.setattr(rr, '_get', lambda url: _ok_body())
     sid, did, _ = _save_route(client, project, [('A', 45.401, -73.518)],
                               driver_kwargs={'start_lat': 45.5, 'start_lng': None})
@@ -253,6 +276,8 @@ def test_partial_start_depot_uses_project_depot(client, project, monkeypatch):
 
 def test_partial_end_depot_uses_start(client, project, monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     monkeypatch.setattr(rr, '_get', lambda url: _ok_body())
     sid, did, _ = _save_route(client, project, [('A', 45.401, -73.518)],
                               driver_kwargs={'start_lat': 45.5, 'start_lng': -73.6,
@@ -280,6 +305,8 @@ def test_multiple_missing_lists_stop_numbers_and_orders(client, project, monkeyp
 
 def test_same_address_distinct_orders_still_route(client, project, monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     monkeypatch.setattr(rr, '_get', lambda url: _ok_body(distance=0.0, duration=0.0))
     sid, did, ids = _save_route(client, project, [('A', 45.4, -73.5), ('B', 45.4, -73.5)])
     body = client.get(f"/api/solutions/{sid}/drivers/{did}/road-route").json()
@@ -305,12 +332,14 @@ def test_coordinates_restored_then_routes_ok(client, project, monkeypatch):
 def test_route_url_pins_continue_straight_false():
     # The self-hosted OSRM build defaults continue_straight to true when omitted, forcing
     # via-point detours that diverge from the /table matrix; the parameter must stay explicit.
-    url = rr._route_url([(45.40021, -73.51757), (45.421, -73.518)])
+    url = rr._route_url([(45.40021, -73.51757), (45.421, -73.518)], 'http://osrm.test')
     assert 'continue_straight=false' in url
 
 
 def test_batch_returns_every_driver_in_saved_order(client, project, monkeypatch):
     monkeypatch.setattr(rr, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URL', 'http://osrm.test')
+    monkeypatch.setattr(osrm_endpoint, 'OSRM_URLS', {})
     monkeypatch.setattr(rr, '_get', lambda url: _ok_body())
     s = seed(client, project)
     before = client.get(f"/api/projects/{project['id']}/solutions").json()['total']

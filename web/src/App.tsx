@@ -1,13 +1,15 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import SessionGate from "./components/SessionGate";
 import { api, ApiError } from './api';
-import { Project } from './types';
+import { Project, GeoProvince } from './types';
 import PageLayout from './components/PageLayout';
 import type { EngineCatalog } from './branding';
 import type {PlanningHandoff} from './pages/QuickPlanning';
 import Projects from './pages/Projects';
+import Provinces from './pages/Provinces';
 import ViewState from './components/ViewState';
-import { hrefFor, isManagement, parseHash, projectList, sameRoute, type ProjectView, type Route } from './lib/route';
+import { hrefFor, isManagement, parseHash, provincesRoute, cityRoute, sameRoute, type ProjectView, type Route } from './lib/route';
+import { resolveCity } from './lib/geo';
 
 const Planning = lazy(() => import('./pages/Planning'));
 const QuickPlanning = lazy(() => import('./pages/QuickPlanning'));
@@ -45,11 +47,19 @@ function Workspace(){
   const [inputKey,setInputKey]=useState(0);
   const [engines,setEngines]=useState<EngineCatalog>();
   const [engineStatusUnavailable,setEngineStatusUnavailable]=useState(false);
+  const [geo,setGeo]=useState<GeoProvince[]>();
 
   useEffect(()=>{
     let active=true;
     api<EngineCatalog>('/engines').then(value=>{if(active)setEngines(value);})
       .catch(()=>{if(active)setEngineStatusUnavailable(true);});
+    return()=>{active=false;};
+  },[]);
+
+  useEffect(()=>{
+    let active=true;
+    api<GeoProvince[]>('/geo/provinces').then(value=>{if(active)setGeo(value);})
+      .catch(value=>{if(active){setGeo([]);setError(value instanceof Error?value.message:String(value));}});
     return()=>{active=false;};
   },[]);
 
@@ -72,6 +82,13 @@ function Workspace(){
     return()=>{window.removeEventListener('popstate',sync);window.removeEventListener('hashchange',sync);};
   },[]);
 
+  useEffect(()=>{
+    if(route.view!=='city'||geo===undefined)return;
+    if(resolveCity(geo,route.city))return;
+    history.replaceState(null,'',hrefFor(provincesRoute));
+    setRoute(provincesRoute);
+  },[route,geo]);
+
   const navigate=useCallback((view:ProjectView|'projects'|'planning'|'quick-planning',replace=false)=>{
     setError('');
     const previous=routeRef.current;
@@ -80,7 +97,11 @@ function Workspace(){
     planningDirty.current=false;quickPlanningDirty.current=false;
     if(view!=='planning') setHandoff(undefined);
     let next: Route;
-    if (view === 'projects' || view === 'planning' || view === 'quick-planning') {
+    if (view === 'projects') {
+      if (previous.project!=null&&project?.city_code) next = cityRoute(project.city_code);
+      else if (previous.view==='city'||previous.view==='provinces') next = previous;
+      else next = provincesRoute;
+    } else if (view === 'planning' || view === 'quick-planning') {
       next = {project: null, view};
     } else if (view === 'upload' && (previous.view === 'stops' || previous.view === 'drivers')) {
       next = {project: previous.project, view, uploadKind: previous.view === 'stops' ? 'visits' : 'drivers'};
@@ -90,6 +111,19 @@ function Workspace(){
     if(sameRoute(previous,next))return;
     history[replace?'replaceState':'pushState'](null,'',hrefFor(next));
     setRoute(next);
+  },[project]);
+
+  const openCity=useCallback((code:string)=>{
+    const next=cityRoute(code);
+    if(sameRoute(routeRef.current,next))return;
+    setError('');
+    history.pushState(null,'',hrefFor(next));setRoute(next);
+  },[]);
+
+  const openProvinces=useCallback(()=>{
+    if(sameRoute(routeRef.current,provincesRoute))return;
+    setError('');
+    history.pushState(null,'',hrefFor(provincesRoute));setRoute(provincesRoute);
   },[]);
 
   useEffect(()=>{
@@ -97,7 +131,7 @@ function Workspace(){
     if(loadedId===route.project)return;
     let active=true;
     api<Project>(`/projects/${route.project}`).then(value=>{if(active){setProject(value);setLoadedId(value.id);}})
-      .catch(e=>{if(!active)return;setError(e instanceof Error?e.message:String(e));setProject(null);setLoadedId(null);history.replaceState(null,'',hrefFor(projectList));setRoute(projectList);});
+      .catch(e=>{if(!active)return;setError(e instanceof Error?e.message:String(e));setProject(null);setLoadedId(null);history.replaceState(null,'',hrefFor(provincesRoute));setRoute(provincesRoute);});
     return()=>{active=false;};
   },[route.project,loadedId]);
 
@@ -126,11 +160,16 @@ function Workspace(){
     :management==='stops'?<Stops key={project!.id} project={project!} changed={inputsChanged} onError={onError} onOptimize={()=>navigate('plan')}/>
     :management==='upload'?<Upload key={`${project!.id}:${uploadKind ?? 'any'}`} project={project!} fixedKind={uploadKind} onError={onError} complete={async kind=>{await inputsChanged();navigate(kind==='visits'?'stops':'drivers');}}/>
     :null;
+  const city = route.view==='city' ? resolveCity(geo, route.city) : null;
 
   return <PageLayout view={uploadSource ?? route.view} uploading={route.view==='upload'} project={project} navigate={navigate} zoom={pageZoom} onZoom={setPageZoom} engine={engines?.local}>
     <Suspense fallback={<ViewState kind="loading">正在加载页面…</ViewState>}>
     {error&&<ViewState kind="error" hint="请按提示检查数据或刷新后重试。若仍失败，可在设置下载诊断包。">{error}</ViewState>}
-    {route.view==='projects'&&<Projects refreshKey={refreshKey} onError={onError} open={open} onPlanning={()=>navigate('planning')} onQuickPlanning={()=>navigate('quick-planning')}/>}
+    {route.view==='provinces'&&<Provinces provinces={geo} onOpenCity={openCity}/>}
+    {route.view==='city'&&(city
+      ? <Projects city={city} refreshKey={refreshKey} onError={onError} open={open} onBack={openProvinces}
+          onPlanning={()=>navigate('planning')} onQuickPlanning={()=>navigate('quick-planning')}/>
+      : <ViewState kind="loading">加载城市…</ViewState>)}
     {route.view==='planning'&&<Planning handoff={handoff} onDirty={dirty=>{planningDirty.current=dirty;}}/>}
     {route.view==='quick-planning'&&<QuickPlanning onDirty={dirty=>{quickPlanningDirty.current=dirty;}} onOpenPlanning={draft=>{quickPlanningDirty.current=false;setHandoff(draft);navigate('planning');}}/>}
     {project&&route.project!=null&&route.view!=='export'&&route.view!=='settings'&&

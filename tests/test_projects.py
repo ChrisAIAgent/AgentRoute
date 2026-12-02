@@ -73,6 +73,30 @@ def test_depot_coordinates_persist_and_new_driver_uses_them(client):
     assert roster[0]['location_issues'] == []
 
 
+def test_city_depot_is_inherited_on_create(client):
+    cases = {
+        'montreal': (45.40021, -73.51757),
+        'ottawa': (45.3753034, -75.670233),
+    }
+    for city, (lat, lng) in cases.items():
+        created = client.post('/api/projects', json={'name': f'City depot {city}', 'plan_date': '2026-12-02',
+                                                     'city_code': city})
+        assert created.status_code == 201, created.text
+        project = created.json()
+        assert (project['depot_lat'], project['depot_lng']) == (lat, lng)
+
+    explicit = client.post('/api/projects', json={'name': 'City depot explicit', 'plan_date': '2026-12-02',
+                                                  'city_code': 'montreal',
+                                                  'depot_lat': 45.5, 'depot_lng': -73.6})
+    assert explicit.status_code == 201, explicit.text
+    assert (explicit.json()['depot_lat'], explicit.json()['depot_lng']) == (45.5, -73.6)
+
+    toronto = client.post('/api/projects', json={'name': 'City depot toronto', 'plan_date': '2026-12-02',
+                                                 'city_code': 'toronto'})
+    assert toronto.status_code == 201, toronto.text
+    assert (toronto.json()['depot_lat'], toronto.json()['depot_lng']) == (None, None)
+
+
 def test_optional_project_depot_resolves_existing_draft(client):
     response = client.post('/api/projects', json={'name': 'No city default', 'plan_date': '2026-11-29'})
     assert response.status_code == 201

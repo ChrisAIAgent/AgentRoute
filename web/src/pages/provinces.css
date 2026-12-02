@@ -1,0 +1,91 @@
+.province-pick {
+  background: #fafaf8;
+  color: #202220;
+  padding: clamp(16px, 2.5vw, 40px);
+  font-family: "Helvetica Neue", Arial, "Microsoft YaHei", sans-serif;
+  min-height: 60vh;
+}
+.province-pick-head { padding: 0 0 22px; border-bottom: 3px solid #242724; }
+.province-pick-head h1 {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin: 0;
+  font-size: clamp(28px, 3vw, 44px);
+  line-height: 1.1;
+  letter-spacing: -.04em;
+}
+.province-pick-en { font-size: .42em; letter-spacing: .02em; color: #66705f; font-weight: 600; }
+.province-pick-head p { margin: 10px 0 0; color: #555b50; }
+.province-grid { margin-top: 26px; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 18px; }
+.province-card {
+  background: #fff;
+  border: 1px solid #d9dcd5;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: box-shadow .15s ease;
+}
+.province-card.has-cities:hover { box-shadow: 0 8px 22px rgba(32, 34, 32, .10); }
+.province-card.open { border-color: #242724; box-shadow: 0 10px 26px rgba(32, 34, 32, .14); }
+.province-card-head {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.province-card-head:hover { background: none; }
+.province-art {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  background: linear-gradient(135deg, #e7ece2, #cfd8d2 45%, #b9c6c0);
+}
+.province-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.province-chip {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(24, 26, 24, .78);
+  color: #fff;
+  font-size: 12px;
+  letter-spacing: .02em;
+}
+.province-names { display: flex; align-items: baseline; gap: 10px; padding: 12px 14px 14px; }
+.province-names strong { font-size: 18px; }
+.province-names em { font-style: normal; font-size: 13px; color: #66705f; }
+.province-cities {
+  border-top: 1px dashed #cfd3ca;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #f6f7f1;
+}
+.city-pick {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #fff;
+  border: 1px solid #c9cec3;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.city-pick:hover:enabled { background: #edf5ee; border-color: #8da98f; }
+.city-pick-names { display: flex; align-items: baseline; gap: 8px; }
+.city-pick-names strong { font-size: 15px; }
+.city-pick-names em { font-style: normal; font-size: 12px; color: #66705f; }
+.city-enter { color: #2c5133; font-size: 13px; font-weight: 600; }
+.province-empty { margin: 2px 4px; color: #767c6e; font-size: 14px; }
+.province-empty em { font-style: normal; color: #98a08d; }

@@ -6,6 +6,7 @@ from pydantic import Field
 from app.db import get_db
 from app.services.pagination import page
 from app.models import Project
+from app import cities
 from app.schemas import ProjectCreate, ProjectPatch, Duplicate, StrictModel
 from app.services import projects
 from app.services import settings
@@ -25,8 +26,11 @@ def patch_settings(pid:int,data:ProjectSettings,request:Request,if_match:str|Non
     return result
 
 @router.get("")
-def list_projects(limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0),db=Depends(get_db)):
-    return page(db,Project,select(Project).order_by(Project.id.desc()),lambda p:projects.detail(db,p),limit,offset)
+def list_projects(limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0),city:str|None=Query(None),db=Depends(get_db)):
+    query=select(Project).order_by(Project.id.desc())
+    if city is not None:
+        query=query.where(Project.city_code==cities.require_city(city)["code"])
+    return page(db,Project,query,lambda p:projects.detail(db,p),limit,offset)
 
 @router.post("", status_code=201)
 def create(data: ProjectCreate, db=Depends(get_db)):

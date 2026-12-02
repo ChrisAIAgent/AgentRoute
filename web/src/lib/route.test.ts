@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {parseHash, hrefFor, sameRoute, isManagement, projectList} from './route';
+import {parseHash, hrefFor, sameRoute, isManagement, provincesRoute, cityRoute} from './route';
 
 describe('project routes are deep-linkable', () => {
   it('opens a project on the plan by default', () => {
@@ -7,18 +7,25 @@ describe('project routes are deep-linkable', () => {
     expect(parseHash('#/p/12/plan')).toEqual({project: 12, view: 'plan'});
     expect(parseHash('#/p/12/drivers')).toEqual({project: 12, view: 'drivers'});
   });
-  it('falls back to the project list for unknown or malformed hashes', () => {
-    for (const hash of ['', '#', '#/projects', '#/p/0/plan', '#/p/abc/plan', '#/p/12/unknown']) {
-      const route = parseHash(hash);
-      if (hash === '#/p/12/unknown') expect(route).toEqual({project: 12, view: 'plan'});
-      else expect(route).toEqual(projectList);
+  it('falls back to the province picker for unknown or malformed hashes', () => {
+    for (const hash of ['', '#', '#/projects', '#/p/0/plan', '#/p/abc/plan', '#/c/Toronto']) {
+      expect(parseHash(hash)).toEqual(provincesRoute);
     }
+    expect(parseHash('#/p/12/unknown')).toEqual({project: 12, view: 'plan'});
   });
   it('round-trips every view', () => {
     for (const view of ['plan', 'drivers', 'stops', 'upload', 'export', 'settings'] as const) {
       expect(parseHash(hrefFor({project: 7, view}))).toEqual({project: 7, view});
     }
-    expect(hrefFor(projectList)).toBe('#/projects');
+    expect(hrefFor(provincesRoute)).toBe('#/');
+    expect(parseHash('#/')).toEqual(provincesRoute);
+  });
+  it('opens a city by its code', () => {
+    expect(cityRoute('toronto')).toEqual({project: null, view: 'city', city: 'toronto'});
+    expect(hrefFor(cityRoute('toronto'))).toBe('#/c/toronto');
+    expect(parseHash('#/c/toronto')).toEqual({project: null, view: 'city', city: 'toronto'});
+    expect(sameRoute(cityRoute('toronto'), cityRoute('ottawa'))).toBe(false);
+    expect(sameRoute(cityRoute('toronto'), cityRoute('toronto'))).toBe(true);
   });
   it('separates projects and identifies management views', () => {
     expect(sameRoute({project: 1, view: 'plan'}, {project: 2, view: 'plan'})).toBe(false);

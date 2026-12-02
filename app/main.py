@@ -11,7 +11,7 @@ from app.session import install_sessions
 from app.config import DATABASE_URL, WEB_DIST
 from app.db import make_engine, migrate
 from app.errors import AppError
-from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes, events, planning, planning_intake, tac
+from app.api import health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes, events, planning, planning_intake, tac, geo
 from app.api import plan_collaboration
 from app.services.importer import ImportStore
 from app.services.jobs import JobStore
@@ -78,7 +78,7 @@ def create_app(database_url=DATABASE_URL):
     install_sessions(application)
     application.state.agent_activity = {}
     application.state.events = EventBus()
-    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes, events, planning, planning_intake, tac, plan_collaboration):
+    for module in (health, projects, imports, drivers, visits, solve, jobs, solutions, schema, exports, maintenance, road_routes, events, planning, planning_intake, tac, plan_collaboration, geo):
         application.include_router(module.router)
     application.include_router(imports.lab_router)
     application.include_router(imports.address_router)

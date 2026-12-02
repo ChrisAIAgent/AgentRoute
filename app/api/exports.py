@@ -13,6 +13,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, Side
 from app.services import engine_reviews, exporter
 from app.services.matrix import coordinate_ok
+from app.services.osrm_endpoint import endpoint_for_city
 from app.services.projects import serialize, get_project
 from app.services.road_route import road_route
 from app.errors import AppError
@@ -135,7 +136,7 @@ def review_road(pid: int, review_id: str, driver_id: int, view: Literal["exporte
     points = [selected["start"], *((s["lat"], s["lng"]) for s in selected["stops"]), selected["end"]]
     if not all(coordinate_ok(*point) for point in points):
         return {"geometry": None}
-    return {"geometry": road_route(points)["geometry"]}
+    return {"geometry": road_route(points, url=endpoint_for_city(get_project(db, pid).city_code))["geometry"]}
 
 
 @router.post("/{pid}/engine-reviews/{review_id}")

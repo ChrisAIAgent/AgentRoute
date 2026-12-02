@@ -28,8 +28,8 @@ def chunk_ranges(n, size):
     return [list(range(start, min(n, start + size))) for start in range(0, n, size)]
 
 
-def _key(points):
-    return (OSRM_URL, OSRM_PROFILE, tuple((round(lat, 6), round(lng, 6)) for lat, lng in points))
+def _key(points, url):
+    return (url, OSRM_PROFILE, tuple((round(lat, 6), round(lng, 6)) for lat, lng in points))
 
 
 def _get(url):
@@ -38,17 +38,21 @@ def _get(url):
         return json.loads(response.read().decode('utf-8'))
 
 
-def _table_url(points, sources, destinations):
+def _table_url(points, sources, destinations, url):
     path = ';'.join(f'{lng:.6f},{lat:.6f}' for lat, lng in points)
     src = 'all' if sources is None else ';'.join(map(str, sources))
     dst = 'all' if destinations is None else ';'.join(map(str, destinations))
-    return (f'{OSRM_URL}/table/v1/{OSRM_PROFILE}/{path}'
+    return (f'{url}/table/v1/{OSRM_PROFILE}/{path}'
             f'?sources={src}&destinations={dst}&annotations=distance,duration')
 
 
-def table_matrix(points):
-    """points: ordered [(lat, lng)], all coordinate_ok. Directed (distance, duration) matrices."""
-    key = _key(points)
+def table_matrix(points, url=None):
+    """points: ordered [(lat, lng)], all coordinate_ok. Directed (distance, duration) matrices.
+
+    url selects the province's OSRM instance; None keeps the default OSRM_URL.
+    """
+    url = url or OSRM_URL
+    key = _key(points, url)
     with _lock:
         if key in _cache:
             _cache.move_to_end(key)
@@ -70,7 +74,7 @@ def table_matrix(points):
                 with _slots:
                     body = _get(_table_url([points[i] for i in used],
                                            None if whole else [local[i] for i in source_block],
-                                           None if whole else [local[i] for i in dest_block]))
+                                           None if whole else [local[i] for i in dest_block], url))
                 if body.get('code') != 'Ok':
                     raise RoadMatrixUnavailable(f'OSRM table 错误：{body.get("code")}')
                 far_sources = {i for i, point in enumerate(body.get('sources', []))

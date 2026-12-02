@@ -70,7 +70,7 @@ def test_driver_import_location_guard_and_route_recalculation(client, project, m
     assert step_data(montreal) == step_data(before['drivers'][1])
 
     captured = []
-    def road(points):
+    def road(points, url=None):
         captured.extend(points)
         return {'status': 'ok'}
     monkeypatch.setattr('app.api.road_routes.road_route', road)

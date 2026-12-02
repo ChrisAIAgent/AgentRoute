@@ -3,10 +3,16 @@ from fastapi import APIRouter, Depends
 from app.db import get_db
 from app.errors import AppError
 from app.services.solutions import read_solution
+from app.services.projects import get_project
+from app.services.osrm_endpoint import endpoint_for_city
 from app.services.road_route import road_route
 from app.services.driver_locations import coordinate_ok
 
 router = APIRouter(prefix='/api')
+
+
+def _endpoint(solution, db):
+    return endpoint_for_city(get_project(db, solution['project_id']).city_code)
 
 
 @router.get('/solutions/{sid}/drivers/{did}/road-route')
@@ -16,19 +22,20 @@ def driver_road_route(sid: int, did: int, db=Depends(get_db)):
     driver = next((d for d in solution['drivers'] if d['id'] == did), None)
     if driver is None:
         raise AppError(404, 'E_DRIVER_NOT_FOUND', '司机不属于此方案', {'driver_id': did})
-    return _driver_payload(solution, driver)
+    return _driver_payload(solution, driver, _endpoint(solution, db))
 
 
 @router.get('/solutions/{sid}/road-routes')
 def solution_road_routes(sid: int, db=Depends(get_db)):
     """Read-only road geometry for every driver's saved stop order, for the default map overlay."""
     solution = read_solution(db, sid)
+    url = _endpoint(solution, db)
     return {'solution_id': solution['id'], 'version_no': solution['version_no'],
             'project_version': solution['project_version'],
-            'drivers': [_driver_payload(solution, d) for d in solution['drivers']]}
+            'drivers': [_driver_payload(solution, d, url) for d in solution['drivers']]}
 
 
-def _driver_payload(solution, driver):
+def _driver_payload(solution, driver, url):
     start = tuple(driver['route_start']) if driver['route_start'] else (None, None)
     end = tuple(driver['route_end']) if driver['route_end'] else (None, None)
     order, coordinates, missing = [], [start], []
@@ -61,7 +68,7 @@ def _driver_payload(solution, driver):
         result = {'status': 'error', 'source': 'offline', 'reason': '方案起终点已过期，请在司机页核对坐标并重算',
                   'geometry': None, 'road_km': None, 'base_drive_min': None, 'legs': [], 'waypoints': []}
     else:
-        result = road_route(coordinates)
+        result = road_route(coordinates, url=url)
     return {'solution_id': solution['id'], 'driver_id': driver['id'], 'version_no': solution['version_no'],
             'project_version': solution['project_version'], 'order': order,
             'plan_distance_km': plan_distance_km, 'depot': start, 'endpoint': end, **result}

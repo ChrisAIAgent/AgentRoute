@@ -2,6 +2,7 @@ import json
 
 from sqlalchemy import select, update, func
 
+from app import cities
 from app.errors import AppError
 from app.models import Project, Driver, Visit, Solution, ColumnConfig, timestamp
 from app.services.driver_locations import coordinate_ok, driver_locations, missing_endpoints
@@ -42,6 +43,14 @@ def detail(db, project):
 
 
 def create_project(db, data):
+    if data.get("city_code") is not None:
+        data["city_code"] = cities.require_city(data["city_code"])["code"]
+    # City-level warehouse is the default; an explicit coordinate in the request wins.
+    if data.get("city_code") and not all(data.get(field) is not None for field in DEPOT_FIELDS):
+        default_lat, default_lng = cities.default_depot(data["city_code"])
+        for field, value in zip(DEPOT_FIELDS, (default_lat, default_lng)):
+            if data.get(field) is None:
+                data[field] = value
     validate_depot(tuple(data.get(field) for field in DEPOT_FIELDS))
     project = Project(**data)
     db.add(project)

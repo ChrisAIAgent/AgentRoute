@@ -63,6 +63,7 @@ class Project(Base):
     id = Column(Integer, primary_key=True)
     name = Column(Text, nullable=False)
     plan_date = Column(Text, nullable=False)
+    city_code = Column(Text)
     timezone = Column(Text, nullable=False, default="America/Toronto")
     distance_unit = Column(Text, nullable=False, default="km")
     export_prefix = Column(Text, nullable=False, default="Routific")

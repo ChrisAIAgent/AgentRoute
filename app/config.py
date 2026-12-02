@@ -20,6 +20,13 @@ DATABASE_URL = os.getenv("CHRISDISPATCH_DATABASE_URL", f"sqlite:///{(ROOT / 'dat
 WEB_DIST = ROOT / "web/dist"
 # Road routing is an optional internal OSRM service. Empty URL = offline straight-line fallback.
 OSRM_URL = os.getenv("CHRISDISPATCH_OSRM_URL", "http://127.0.0.1:5000").rstrip("/")
+# One OSRM instance per province (transport never crosses province borders) plus
+# optional cross-border metro overrides: JSON map of province code ("qc", "on")
+# or city code ("ottawa") to base URL. A city key wins over its province key;
+# cities in an unmapped province fall back to OSRM_URL.
+OSRM_URLS = {key.strip().lower(): value.strip().rstrip("/") for key, value in
+             json.loads(os.getenv("CHRISDISPATCH_OSRM_URLS", "{}") or "{}").items()
+             if value.strip()}
 OSRM_PROFILE = os.getenv("CHRISDISPATCH_OSRM_PROFILE", "driving")
 OSRM_DATASET = os.getenv("CHRISDISPATCH_OSRM_DATASET", "")
 OSRM_DATA_VERSION = os.getenv("CHRISDISPATCH_OSRM_DATA_VERSION", "")

@@ -18,6 +18,11 @@ class CityKnowledge:
 
 
 def project_city(project):
+    code = str(getattr(project, 'city_code', None) or '').strip().lower()
+    if code:
+        return code
+    # Legacy rows created before city_code existed; keep the old inference
+    # only until they are backfilled.
     settings = json.loads(project.settings or '{}')
     explicit = str(settings.get('city') or '').strip().lower()
     if explicit:

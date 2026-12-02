@@ -16,10 +16,18 @@ class StrictModel(BaseModel):
 class ProjectCreate(StrictModel):
     name: str = Field(min_length=1, max_length=200)
     plan_date: date
+    # No default: a project stays reset (NULL) until an operator assigns its city;
+    # the web UI always sends the city the project was created in.
+    city_code: str | None = Field(default=None, min_length=2, max_length=40)
     timezone: str = "America/Toronto"
     distance_unit: Literal["km", "mi"] = "km"
     depot_lat: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
     depot_lng: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+
+    @field_validator("city_code")
+    @classmethod
+    def normalize_city_code(cls, value):
+        return value.strip().lower() if value is not None else None
 
     @field_validator("timezone")
     @classmethod

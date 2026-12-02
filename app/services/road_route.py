@@ -17,8 +17,8 @@ _slots = threading.Semaphore(OSRM_MAX_CONCURRENCY)
 MAX_CACHE = 128
 
 
-def _key(coordinates):
-    return (OSRM_URL, OSRM_PROFILE, tuple((round(lat, 6), round(lng, 6)) for lat, lng in coordinates))
+def _key(coordinates, url):
+    return (url, OSRM_PROFILE, tuple((round(lat, 6), round(lng, 6)) for lat, lng in coordinates))
 
 
 def _get(url):
@@ -27,11 +27,11 @@ def _get(url):
         return json.loads(response.read().decode('utf-8'))
 
 
-def _route_url(coordinates):
+def _route_url(coordinates, url):
     path = ';'.join(f'{lng:.6f},{lat:.6f}' for lat, lng in coordinates)
     # Explicit false: this OSRM build defaults continue_straight to true when omitted, which
     # forces via-point detours (+6% vs the /table matrix on the B2 sample).
-    return (f'{OSRM_URL}/route/v1/{OSRM_PROFILE}/{path}'
+    return (f'{url}/route/v1/{OSRM_PROFILE}/{path}'
             '?overview=full&geometries=geojson&annotations=distance,duration&steps=false&continue_straight=false')
 
 
@@ -51,14 +51,14 @@ def _ok(body, coordinates):
             'base_drive_min': route.get('duration', 0.0) / 60, 'legs': legs, 'waypoints': waypoints}
 
 
-def _first_broken_leg(coordinates):
+def _first_broken_leg(coordinates, url):
     """Locate the first consecutive pair OSRM cannot route, so the UI can point at a segment."""
     for index in range(len(coordinates) - 1):
         pair = coordinates[index:index + 2]
         if pair[0] == pair[1]:
             continue
         try:
-            body = _get(_route_url(pair))
+            body = _get(_route_url(pair, url))
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             return {'from_index': index, 'to_index': index + 1, 'from': pair[0], 'to': pair[1], 'cause': 'offline'}
         if body.get('code') != 'Ok':
@@ -66,22 +66,26 @@ def _first_broken_leg(coordinates):
     return None
 
 
-def road_route(coordinates):
-    """coordinates: ordered [(lat, lng), ...] depot -> stops -> depot. Returns a display payload."""
+def road_route(coordinates, url=None):
+    """coordinates: ordered [(lat, lng), ...] depot -> stops -> depot. Returns a display payload.
+
+    url selects the province's OSRM instance; None keeps the default OSRM_URL.
+    """
+    url = url or OSRM_URL
     coordinates = [(lat, lng) for lat, lng in coordinates if lat is not None and lng is not None]
-    if not OSRM_URL:
+    if not url:
         return _offline('OSRM_URL 未配置')
     if len(coordinates) < 2:
         return {'status': 'ok', 'source': 'osrm', 'reason': 'single-point', 'geometry': None,
                 'road_km': 0.0, 'base_drive_min': 0.0, 'legs': [], 'waypoints': []}
-    key = _key(coordinates)
+    key = _key(coordinates, url)
     with _lock:
         if key in _cache:
             _cache.move_to_end(key)
             return _cache[key]
     with _slots:
         try:
-            body = _get(_route_url(coordinates))
+            body = _get(_route_url(coordinates, url))
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             return _offline(f'OSRM 不可达：{exc}')
         except ValueError as exc:
@@ -103,7 +107,7 @@ def road_route(coordinates):
     elif code == 'NoRoute':
         result = {'status': 'unreachable', 'source': 'osrm', 'reason': 'OSRM 无法连通这些停点',
                   'geometry': None, 'road_km': None, 'base_drive_min': None, 'legs': [], 'waypoints': [],
-                  'failed_leg': _first_broken_leg(coordinates)}
+                  'failed_leg': _first_broken_leg(coordinates, url)}
     else:
         result = {'status': 'error', 'source': 'osrm', 'reason': body.get('message') or code or 'OSRM 错误',
                   'geometry': None, 'road_km': None, 'base_drive_min': None, 'legs': [], 'waypoints': []}
