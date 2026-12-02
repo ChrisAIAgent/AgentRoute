@@ -1,8 +1,8 @@
-# ChrisDispatch
+# AgentRoute
 
-ChrisDispatch 帮配送调度员把当天的订单排成每辆车能执行的路线。早上看地图分车，临时有变动就调整，司机出发前再核对站序、货量和收货时间。
+AgentRoute 帮配送调度员把当天的订单排成每辆车能执行的路线。早上看地图分车，临时有变动就调整，司机出发前再核对站序、货量和收货时间。
 
-**[打开当前项目代码（Canada 分支）](https://github.com/ChrisAIAgent/ChrisDispatch/tree/Canada)**
+**[打开当前项目代码（Canada 分支）](https://github.com/ChrisAIAgent/AgentRoute/tree/Canada)**
 
 ![当前 Plan 界面，上方是蒙特利尔配送地图，下方是五位演示司机的时间轴](docs/quickstart-images/montreal-plan.png)
 
@@ -22,4 +22,4 @@ ChrisDispatch 帮配送调度员把当天的订单排成每辆车能执行的路
 
 ## 使用入口
 
-[快速上手](https://github.com/ChrisAIAgent/ChrisDispatch/blob/Canada/docs/快速上手.md)
+[快速上手](https://github.com/ChrisAIAgent/AgentRoute/blob/Canada/docs/快速上手.md)
