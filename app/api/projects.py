@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import Field
 
 from app.db import get_db
+from app.services import audit
 from app.services.pagination import page
 from app.models import Project
 from app import cities
@@ -21,13 +22,16 @@ def read_settings(pid:int,db=Depends(get_db)):
 
 @router.patch('/{pid}/settings')
 def patch_settings(pid:int,data:ProjectSettings,request:Request,if_match:str|None=Header(None),db=Depends(get_db)):
-    result=settings.patch(db,pid,data.model_dump(exclude_unset=True),if_match)
+    result=settings.patch(db,pid,data.model_dump(exclude_unset=True),if_match, actor=audit.actor_name(request))
     publish_project(request,pid)
     return result
 
 @router.get("")
-def list_projects(limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0),city:str|None=Query(None),db=Depends(get_db)):
+def list_projects(request: Request, limit:int=Query(50,ge=1,le=500),offset:int=Query(0,ge=0),city:str|None=Query(None),db=Depends(get_db)):
     query=select(Project).order_by(Project.id.desc())
+    scope = getattr(request.state, 'readonly_scope', None)
+    if scope:
+        query = query.where(scope.filter())
     if city is not None:
         query=query.where(Project.city_code==cities.require_city(city)["code"])
     return page(db,Project,query,lambda p:projects.detail(db,p),limit,offset)
@@ -61,7 +65,7 @@ def report_agent_activity(pid: int, data: AgentActivity, request: Request, db=De
 
 @router.patch("/{pid}")
 def patch(pid: int, data: ProjectPatch, request:Request, if_match: str | None = Header(None), db=Depends(get_db)):
-    result=projects.patch_project(db, pid, data.model_dump(mode="json", exclude_unset=True), if_match)
+    result=projects.patch_project(db, pid, data.model_dump(mode="json", exclude_unset=True), if_match, actor=audit.actor_name(request))
     publish_project(request,pid)
     return result
 

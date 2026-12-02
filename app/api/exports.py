@@ -92,7 +92,7 @@ def download(pid: int, kind: Literal['solution','summary','all'], request: Reque
         'X-Dispatch-Export-Version': str(prepared[1]['project_version']),
         'Cache-Control': 'no-store',
     }
-    if kind in ("solution", "all"):
+    if kind in ("solution", "all") and not getattr(request.state, 'readonly_scope', None):
         project, plan, tables = prepared
         saved = db.get(Solution, plan["id"])
         stored = json.loads(saved.options) if saved else {}

@@ -3,6 +3,7 @@ import json
 from fastapi import APIRouter, Depends, File, Form, Header, Request, UploadFile
 
 from app.db import get_db
+from app.services import audit
 from app.errors import AppError
 from app.schemas import DriverAddressBinding, DriverAddressLocationEdit, ImportCommit
 from app.services import driver_address_book, importer
@@ -115,6 +116,6 @@ def commit(pid: int, data: ImportCommit, request: Request, if_match: str | None 
            idempotency_key: str | None = Header(None), db=Depends(get_db)):
     result = request.app.state.idempotency.execute(idempotency_key,f'{pid}:imports/commit',
         {'body':data.model_dump(mode='json'),'if_match':if_match},200,
-        lambda: importer.commit(db, request.app.state.imports, pid, data.import_id, if_match))
+        lambda: importer.commit(db, request.app.state.imports, pid, data.import_id, if_match, actor=audit.actor_name(request)))
     publish_project(request, pid)
     return result

@@ -2,6 +2,7 @@
 import json
 from sqlalchemy import func, select
 from app.errors import AppError
+from app.services import audit
 from app.models import Driver, Solution
 from app.services import solution_edits as edits
 from app.services.manual_plan import recompute
@@ -9,7 +10,7 @@ from app.services.projects import claim_version, get_project, serialize
 from app.services.settings import unavailable
 
 
-def change_roster(db, pid, header, *, values=None, did=None):
+def change_roster(db, pid, header, *, values=None, did=None, actor="local"):
     with edits.transaction(db):
         if did is not None:
             driver = db.get(Driver, did)
@@ -19,6 +20,7 @@ def change_roster(db, pid, header, *, values=None, did=None):
         project = get_project(db, pid)
         if unavailable(db, project):
             raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '求解中或已派单，不能更改司机')
+        before = audit.capture(db, project)
         claim_version(db, pid, header)
         deleted_driver = None
         if values is not None:
@@ -62,4 +64,6 @@ def change_roster(db, pid, header, *, values=None, did=None):
         if deleted_driver is not None:
             db.delete(deleted_driver)
         db.flush()
+        audit.record_input(db, project, actor, 'driver_add' if values is not None else 'driver_delete',
+                           before, driver=serialize(driver) if values is not None else item)
         return {'item':serialize(driver) if values is not None else item, 'version':project.version, 'project_id':pid}

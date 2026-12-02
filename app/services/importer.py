@@ -11,6 +11,7 @@ from sqlalchemy import select, func
 
 from app.config import COLUMN_ALIASES, DEFAULT_PLACEHOLDER_PATTERN
 from app.errors import AppError
+from app.services import audit
 from app.models import Driver, Visit
 from app.services.projects import claim_version, get_project
 from app.services.validator import text, validate
@@ -178,22 +179,23 @@ def bind_addresses(db, store, project, key, data):
         return store.snapshot(db, project, key)
 
 
-def commit(db, store, pid, key, header):
+def commit(db, store, pid, key, header, *, actor="local"):
     try:
-        return _commit(db,store,pid,key,header)
+        return _commit(db,store,pid,key,header,actor)
     except Exception:
         db.rollback()
         raise
 
 
-def _commit(db, store, pid, key, header):
+def _commit(db, store, pid, key, header, actor):
     with store.lock:
         job = store.get(pid, key)
         if job["state"] != "ready":
             raise AppError(409, "IMPORT_NOT_READY", "预览尚未就绪或已提交，请重新预览")
+        project = get_project(db, pid)
+        before = audit.capture(db, project)
         claim_version(db, pid, header)
         model = Driver if job["kind"] == "drivers" else Visit
-        project = get_project(db, pid)
         rows, issues, _ = validate_import(db, project, job)
         if any(i["level"] == "blocker" for i in issues):
             db.rollback()
@@ -212,6 +214,8 @@ def _commit(db, store, pid, key, header):
         result={"imported":len(rows),"blockers":0,"warnings":sum(i["level"]=="warning" for i in issues),
                 "version":get_project(db,pid).version}
         from app.services.idempotency import persist_response
+        audit.record_input(db, project, actor, 'import_commit', before,
+                           import_kind=job["kind"], count=len(rows))
         persist_response(db,result)
         db.commit()
         job["state"] = "committed"

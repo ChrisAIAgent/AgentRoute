@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, Integer, Float, Text, ForeignKey, CheckConstraint, UniqueConstraint
+from sqlalchemy import Column, Integer, Float, Text, ForeignKey, CheckConstraint, UniqueConstraint, Boolean, Index
 from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
@@ -8,18 +8,26 @@ Base = declarative_base()
 
 class PlanEdit(Base):
     __tablename__ = 'plan_edit'
-    __table_args__ = (UniqueConstraint('project_id', 'version'),)
+    __table_args__ = (
+        Index('ix_plan_edit_project_id_id', 'project_id', 'id'),
+        Index('ix_plan_edit_project_created', 'project_id', 'created_at'),
+        {'sqlite_autoincrement': True},
+    )
 
     id = Column(Integer, primary_key=True)
     project_id = Column(Integer, ForeignKey('project.id', ondelete='CASCADE'), nullable=False)
     version = Column(Integer, nullable=False)
     account = Column(Text, nullable=False)
-    before_solution = Column(Integer, nullable=False)
-    after_solution = Column(Integer, nullable=False)
+    before_solution = Column(Integer)
+    after_solution = Column(Integer)
     resources = Column(Text, nullable=False)
     delta = Column(Text)
     state = Column(Text)
     transition_version = Column(Integer)
+    created_at = Column(Text, nullable=False, default=lambda: timestamp(), server_default='')
+    kind = Column(Text, nullable=False, default='move', server_default='move')
+    orphaned_at = Column(Text)
+    journal = Column(Boolean, nullable=False, default=False, server_default='0')
 
 
 class EngineReview(Base):
@@ -30,6 +38,22 @@ class EngineReview(Base):
     snapshot = Column(Text, nullable=False)
     submission = Column(Text)
     submitted_at = Column(Text)
+    created_at = Column(Text, nullable=False, default=lambda: timestamp(), server_default='')
+
+
+class AuditShot(Base):
+    __tablename__ = 'audit_shot'
+    __table_args__ = (Index('ix_audit_shot_project_created', 'project_id', 'created_at'),)
+    id = Column(Text, primary_key=True)
+    project_id = Column(Integer, ForeignKey('project.id', ondelete='CASCADE'), nullable=False)
+    review_id = Column(Text)
+    plan_edit_id = Column(Integer)
+    milestone = Column(Text, nullable=False)
+    slot = Column(Text, nullable=False)
+    content_type = Column(Text, nullable=False)
+    file_path = Column(Text, nullable=False)
+    byte_size = Column(Integer, nullable=False)
+    created_at = Column(Text, nullable=False, default=lambda: timestamp())
 
 
 class DriverAddressLocation(Base):

@@ -76,6 +76,16 @@ class Maintenance:
             log.removeHandler(handler)
             handler.close()
 
+    def clean_shots(self, sessions):
+        from app.services.shots import cleanup
+        folder = self.database.parent / 'shots'
+        if folder.is_dir():
+            try:
+                with sessions() as db:
+                    cleanup(db, folder)
+            except Exception:
+                log.warning('Audit shot cleanup failed', exc_info=True)
+
     def snapshots(self):
         return sorted(self.backups.glob('snapshot-*.db'), reverse=True)
 

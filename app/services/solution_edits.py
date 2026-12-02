@@ -5,7 +5,8 @@ from sqlalchemy import select, delete, func, or_
 from app.config import retired_placeholder_name
 from app.engine_versions import local_engine_identity
 from app.errors import AppError
-from app.models import Driver, Solution, Step, Visit
+from app.models import Driver, PlanEdit, Solution, Step, Visit
+from app.services import audit
 from app.services.projects import claim_version, get_project, serialize
 from app.services.manual_plan import recompute
 from app.services.matrix import build_matrix
@@ -49,6 +50,8 @@ def claim_active(db, row, header, *, check_only=False):
 
 
 def truncate(db, pid, number):
+    removed = list(db.scalars(select(Solution.id).where(Solution.project_id == pid, Solution.version_no > number)))
+    audit.orphan_solutions(db, pid, removed)
     db.execute(delete(Solution).where(Solution.project_id == pid, Solution.version_no > number))
 
 
@@ -61,14 +64,22 @@ def prune(db, pid, current_id):
     keep.add(current_id)
     if solved:
         keep.update((solved[0].id, solved[-1].id))
-    for row in rows:
-        if row.id not in keep:
-            db.delete(row)
+    if get_project(db, pid).city_code == 'montreal':
+        # Keep the latest 60 audit references available in MTL. Older audit rows
+        # retain their embedded replay evidence even when a solution is pruned.
+        events = db.scalars(select(PlanEdit).where(
+            PlanEdit.project_id == pid, PlanEdit.orphaned_at.is_(None),
+        ).order_by(PlanEdit.id.desc()).limit(60))
+        keep.update(sid for event in events for sid in (event.before_solution, event.after_solution) if sid is not None)
+    removed = [row for row in rows if row.id not in keep]
+    audit.orphan_solutions(db, pid, [row.id for row in removed])
+    for row in removed:
+        db.delete(row)
     db.flush()
 
 
 def purge_input_history(db, pid, *, driver_ids=(), visit_ids=(), keep_solution_id=None):
-    from app.models import PlanEdit, EngineReview, TacConversation, TacRouteChoice
+    from app.models import EngineReview, TacConversation, TacRouteChoice
     from app.models import TacRun, TacRouteSnapshot, TacExportObservation
 
     driver_ids = set(driver_ids)
@@ -85,10 +96,7 @@ def purge_input_history(db, pid, *, driver_ids=(), visit_ids=(), keep_solution_i
             removed_solutions.add(row.id)
 
     if removed_solutions:
-        db.execute(delete(PlanEdit).where(or_(
-            PlanEdit.before_solution.in_(removed_solutions),
-            PlanEdit.after_solution.in_(removed_solutions),
-        )))
+        audit.orphan_solutions(db, pid, removed_solutions)
         for review in db.scalars(select(EngineReview).where(EngineReview.project_id == pid)):
             data = json.loads(review.snapshot)
             routes = data.get('routes', [])
@@ -229,7 +237,7 @@ def best_gap(db, sid, group, did, header, *, command=None):
     return {'gap': min(range(len(base) + 1), key=rank)}
 
 
-def move(db, sid, moves, header, *, optimize=False, on_saved=None, command=None):
+def move(db, sid, moves, header, *, optimize=False, on_saved=None, command=None, actor="local", kind=None):
     # Pre-warm matrix cache outside write lock to avoid OSRM HTTP inside transaction
     matrix = None
     if optimize or command:
@@ -247,8 +255,8 @@ def move(db, sid, moves, header, *, optimize=False, on_saved=None, command=None)
             project = claim_active(db, row, str(project.version))
         else:
             row = require_solution(db, sid)
-            project = claim_active(db, row, header)
             current = complete(db, row)
+            project = claim_active(db, row, header)
         stored = json.loads(row.options)
         snapshot = stored['_snapshot']
         orders = {d['id']:[s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in current['drivers']}
@@ -295,8 +303,8 @@ def move(db, sid, moves, header, *, optimize=False, on_saved=None, command=None)
         if optimize and recipients:
             plan['metrics']['local_engine'] = {**local_engine_identity(engine.version), 'driver_ids': sorted(recipients)}
         saved = complete(db, append_version(db, row, snapshot, stored, plan))
-        if command:
-            command.record(db, project, current, saved)
+        audit.record_route(db, project, actor, kind or ('move_optimize' if optimize else 'move'),
+                           current, saved, command, moves=moves, engine=optimize)
         if on_saved:
             on_saved(saved)
         return saved
@@ -322,7 +330,7 @@ def route_state(current):
     return orders, departures, pending
 
 
-def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None, command=None):
+def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None, command=None, actor="local"):
     # Pre-warm matrix cache outside write lock to avoid OSRM HTTP inside transaction
     _pre = require_solution(db, sid)
     if not command:
@@ -349,6 +357,8 @@ def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None, command=N
         require_current_locations(current, set(targets))
         orders, departures, pending = route_state(current)
         if visit_ids is None and not any(orders[did] for did in targets):
+            audit.record_route(db, project if command else get_project(db, active.project_id), actor,
+                               'optimize', current, current, driver_ids=targets)
             return current
         if visit_ids is not None:
             selected = set(visit_ids)
@@ -370,8 +380,8 @@ def optimize_selection(db, sid, driver_ids, header, *, visit_ids=None, command=N
                          retained=retained, matrix=matrix)
         plan['metrics']['local_engine'] = {**local_engine_identity(engine.version), 'driver_ids': targets}
         after = complete(db, append_version(db, active, snapshot, stored, plan))
-        if command:
-            command.record(db, project, current, after)
+        audit.record_route(db, project, actor, 'assign_optimize' if visit_ids is not None else 'optimize',
+                           current, after, command, driver_ids=targets, visit_ids=visit_ids or [])
         return after
 
 
@@ -421,9 +431,10 @@ def refresh_import(db, project, *, is_visits):
     append_version(db, active, snapshot, stored, plan, status='edited' if active else 'draft')
 
 
-def navigate(db, sid, action, header):
+def navigate(db, sid, action, header, *, actor="local"):
     with transaction(db):
         row = require_solution(db, sid)
+        before = complete(db, row)
         project = claim_active(db, row, header)
         query = select(Solution).where(Solution.project_id == row.project_id)
         if action == 'revert-to-solved':
@@ -446,6 +457,8 @@ def navigate(db, sid, action, header):
         require_current_locations(restored)
         project.active_solution_id = target.id
         db.flush()
+        audit.record_route(db, project, actor, 'revert' if action == 'revert-to-solved' else action,
+                           before, restored)
         return restored
 
 
@@ -460,7 +473,7 @@ def activate(db, sid, header):
         return dict(solution_id=sid, version=project.version, project_id=row.project_id)
 
 
-def swap(db, sid, driver_a, driver_b, header, *, command=None):
+def swap(db, sid, driver_a, driver_b, header, *, command=None, actor="local"):
     current = complete(db, require_solution(db, sid))
     orders = {d['id']:[s['visit_id'] for s in d['steps'] if s['visit_id'] is not None] for d in current['drivers']}
     if driver_a == driver_b or driver_a not in orders or driver_b not in orders:
@@ -471,10 +484,10 @@ def swap(db, sid, driver_a, driver_b, header, *, command=None):
     db.rollback()
     if not moves:
         raise AppError(422, 'E_VALIDATION', '两条路线均为空，无需交换')
-    return move(db, sid, moves, header, command=command)
+    return move(db, sid, moves, header, command=command, actor=actor, kind="swap")
 
 
-def force_schedule(db, sid, header):
+def force_schedule(db, sid, header, *, actor="local"):
     # Pre-warm matrix cache outside write lock to avoid OSRM HTTP inside transaction
     _pre = require_solution(db, sid)
     claim_active(db, _pre, header, check_only=True)
@@ -483,8 +496,8 @@ def force_schedule(db, sid, header):
         build_matrix(_snap)
     with transaction(db):
         row = require_solution(db, sid)
-        claim_active(db, row, header)
         current = complete(db, row)
+        project = claim_active(db, row, header)
         require_current_locations(current)
         stored = json.loads(row.options)
         snapshot = stored['_snapshot']
@@ -520,4 +533,6 @@ def force_schedule(db, sid, header):
         identity = (db.scalar(select(func.max(Solution.id))) or 0)+1
         truncate(db,row.project_id,row.version_no)
         new = persist(db,snapshot,{k:v for k,v in stored.items() if not k.startswith('_')},plan,row.version_no+1,'edited',identity)
-        return complete(db,new)
+        saved = complete(db, new)
+        audit.record_route(db, project, actor, 'force_schedule', current, saved)
+        return saved

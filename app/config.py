@@ -44,3 +44,5 @@ TAC_MODEL_BASE_URL = os.getenv("CHRISDISPATCH_TAC_MODEL_BASE_URL", "")
 TAC_MODEL_API_KEY_ENV = os.getenv("CHRISDISPATCH_TAC_MODEL_API_KEY_ENV", "OPENAI_API_KEY")
 TAC_MODEL_CONFIG_FILE = os.getenv("CHRISDISPATCH_TAC_MODEL_CONFIG_FILE", str(ROOT / "data" / "tac_model.json"))
 COLUMN_ALIASES = json.loads((ROOT / "app/config/column_aliases.json").read_text(encoding="utf-8"))
+
+READONLY_TOKENS_ENV = 'CHRISDISPATCH_READONLY_TOKENS'

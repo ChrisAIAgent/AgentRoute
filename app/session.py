@@ -7,11 +7,13 @@ import time
 from collections import deque
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from app.config import READONLY_TOKENS_ENV
 from app.errors import AppError
+from app.services import readonly
 from app.services.plan_collaboration import Collaboration
 
 
@@ -34,6 +36,7 @@ def _source_ip(request: Request) -> str:
 
 
 def install_sessions(app: FastAPI) -> None:
+    readonly_scopes = readonly.configured_scopes(os.getenv(READONLY_TOKENS_ENV, ''))
     username = os.getenv("CHRISDISPATCH_AUTH_USER", "")
     password = os.getenv("CHRISDISPATCH_AUTH_PASSWORD", "")
     if bool(username) != bool(password):
@@ -72,6 +75,30 @@ def install_sessions(app: FastAPI) -> None:
     async def enforce_session(request: Request, call_next):
         path = request.url.path.rstrip("/")
         if path.startswith("/api/"):
+            authorization = request.headers.get('Authorization', '')
+            if authorization.lower().startswith('bearer '):
+                scope = readonly.match_token(readonly_scopes, authorization[7:])
+                if (not scope or request.method not in {'GET', 'HEAD', 'OPTIONS'}
+                    or not await run_in_threadpool(readonly.allowed, request, path, scope)):
+                    return JSONResponse({'code':'E_READONLY_SCOPE','message':'Read-only scope denied'}, status_code=403)
+                request.state.readonly_scope = scope
+                if request.method == 'OPTIONS':
+                    return Response(status_code=204, headers={'Allow':'GET, HEAD, OPTIONS', 'Cache-Control':'no-store'})
+                head = request.method == 'HEAD'
+                if head:
+                    request.scope['method'] = 'GET'
+                try:
+                    response = await call_next(request)
+                    response.headers['Cache-Control'] = 'no-store'
+                    if head:
+                        # Consume the response so the request's read-only connection closes.
+                        async for _ in response.body_iterator:
+                            pass
+                        return Response(status_code=response.status_code, headers=dict(response.headers))
+                    return response
+                finally:
+                    if head:
+                        request.scope['method'] = 'HEAD'
             if request.method not in {"GET", "HEAD", "OPTIONS"}:
                 if request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}:
                     return JSONResponse({"message": "Request origin denied"}, status_code=403)

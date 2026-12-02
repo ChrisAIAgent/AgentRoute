@@ -4,6 +4,7 @@ from sqlalchemy import select, update, func
 
 from app import cities
 from app.errors import AppError
+from app.services import audit
 from app.models import Project, Driver, Visit, Solution, ColumnConfig, timestamp
 from app.services.driver_locations import coordinate_ok, driver_locations, missing_endpoints
 
@@ -115,7 +116,7 @@ def prepare_depot_update(db, project, depot):
     return active.id, snapshot, stored, plan
 
 
-def patch_project(db, pid, data, header):
+def patch_project(db, pid, data, header, *, actor="local"):
     from app.services import settings, solution_edits as edits
 
     claim_version(db, pid, header, check_only=True)
@@ -133,6 +134,7 @@ def patch_project(db, pid, data, header):
         if settings.unavailable(db, project):
             raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '求解中或已派单，不能更改项目仓库')
         prepared = prepare_depot_update(db, project, depot)
+    before = audit.capture(db, project)
     claim_version(db, pid, header)
     if depot_changed and settings.unavailable(db, project):
         raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '求解中或已派单，不能更改项目仓库')
@@ -142,6 +144,10 @@ def patch_project(db, pid, data, header):
         sid, snapshot, stored, plan = prepared
         snapshot['project']['version'] = project.version
         edits.append_version(db, db.get(Solution, sid), snapshot, stored, plan)
+    current = serialize(project)
+    audit.record_input(db, project, actor, 'project_edit', before,
+                       changes=audit.fields_changed({k:before['project'][k] for k in data},
+                                                    {k:current[k] for k in data}))
     db.commit()
     return detail(db, project)
 

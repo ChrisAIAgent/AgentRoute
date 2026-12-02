@@ -88,7 +88,7 @@ def capture(sessions, review_id, project, plan, snapshot, sources):
                 "version_no": plan["version_no"], "routes": routes}
         with sessions.begin() as db:
             db.execute(insert(EngineReview).values(id=review_id, project_id=project["id"],
-                      snapshot=json.dumps(data, ensure_ascii=False)).on_conflict_do_nothing())
+                      snapshot=json.dumps(data, ensure_ascii=False), created_at=timestamp()).on_conflict_do_nothing())
     except Exception:
         LOG.exception("Could not save engine review %s", review_id)
 
@@ -101,7 +101,7 @@ def get(db, pid, review_id):
 
 
 def read(row):
-    return {**json.loads(row.snapshot), "submitted_at": row.submitted_at,
+    return {**json.loads(row.snapshot), "created_at": row.created_at, "submitted_at": row.submitted_at,
             "submission": json.loads(row.submission) if row.submission else None}
 
 

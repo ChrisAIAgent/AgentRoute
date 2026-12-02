@@ -1,4 +1,5 @@
 from app.errors import AppError
+from app.services import audit
 from app.models import Visit
 from app.services.matrix import build_matrix
 from app.services.projects import claim_version, serialize, get_project
@@ -15,7 +16,7 @@ def _require_visits(db, project_id, ids):
     return visits
 
 
-def patch_visit(db, vid, data, header):
+def patch_visit(db, vid, data, header, *, actor="local"):
     import json
     from app.models import Solution
     from app.services import solution_edits as edits
@@ -46,6 +47,9 @@ def patch_visit(db, vid, data, header):
         visit = db.get(Visit, vid)
         if visit is None:
             raise AppError(404, "E_NOT_FOUND", "停点不存在，请刷新列表")
+        project = get_project(db, visit.project_id)
+        before = audit.capture(db, project)
+        old = serialize(visit)
         claim_version(db, visit.project_id, header)
         for key, value in data.items():
             setattr(visit, key, value)
@@ -66,14 +70,16 @@ def patch_visit(db, vid, data, header):
                 plan = recompute(snapshot, orders, departures, list(pending.values()),
                                  current['metrics']['solver_version'], retained=retained, matrix=warm_matrix)
                 edits.append_version(db, active, snapshot, stored, plan)
+        audit.record_input(db, project, actor, 'visit_edit', before, visit_id=vid,
+                           changes=audit.fields_changed(old, serialize(visit)))
         return {"item": serialize(visit), "version": project.version, "project_id": visit.project_id}
 
 
-def delete_visit(db, vid, header):
-    return delete_visits(db, None, [vid], header)
+def delete_visit(db, vid, header, *, actor="local"):
+    return delete_visits(db, None, [vid], header, actor=actor)
 
 
-def delete_visits(db, project_id, ids, header):
+def delete_visits(db, project_id, ids, header, *, actor="local"):
     import json
     from sqlalchemy import select, func
     from app.models import Solution
@@ -100,8 +106,13 @@ def delete_visits(db, project_id, ids, header):
     with edits.transaction(db):
         visits = _require_visits(db, project_id, ids)
         project_id = visits[0].project_id
-        claim_version(db, project_id, header)
         project = get_project(db, project_id)
+        before = audit.capture(db, project)
+        owners = {step['visit_id']: driver['id']
+                  for driver in (before['solution'] or {}).get('drivers', [])
+                  for step in driver['steps'] if step['visit_id'] is not None}
+        deleted = [{**serialize(visit), 'driver_id': owners.get(visit.id)} for visit in visits]
+        claim_version(db, project_id, header)
         active = db.get(Solution, project.active_solution_id) if project.active_solution_id else None
         solution_id = None
         if active:
@@ -122,4 +133,5 @@ def delete_visits(db, project_id, ids, header):
         for visit in visits:
             db.delete(visit)
         db.flush()
+        audit.record_input(db, project, actor, 'visit_delete', before, visits=deleted)
         return {'version': project.version, 'project_id': project_id, 'deleted': len(ids), 'solution_id': solution_id}

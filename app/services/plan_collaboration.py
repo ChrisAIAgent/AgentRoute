@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 from app.errors import AppError
 from app.models import Job, PlanEdit
 from app.services.manual_plan import STEP_FIELDS, recompute
+from app.services import audit
 from app.services.projects import expected_version, get_project
 
 
@@ -100,13 +101,14 @@ def require_idle(db, pid):
 
 def history(db, pid, account, state):
     return db.scalar(select(PlanEdit).where(PlanEdit.project_id==pid, PlanEdit.account==account,
-                                           PlanEdit.state==state).order_by(
+                                           PlanEdit.state==state, PlanEdit.journal.is_(True),
+                                           PlanEdit.orphaned_at.is_(None)).order_by(
         (PlanEdit.version if state=='applied' else PlanEdit.transition_version).desc()).limit(1))
 
 
 def intervening(db, project, version):
     rows = list(db.scalars(select(PlanEdit).where(
-        PlanEdit.project_id==project.id, PlanEdit.version>version,
+        PlanEdit.project_id==project.id, PlanEdit.journal.is_(True), PlanEdit.version>version,
         PlanEdit.version<=project.version).order_by(PlanEdit.version)))
     if version < 0 or project.version-version != len(rows):
         raise AppError(409, 'E_VERSION_CONFLICT', '项目条件已改变，请刷新后重试')
@@ -144,20 +146,19 @@ class PlanCommand:
             raise AppError(409, 'E_PLAN_EDIT_CONFLICT', '相关车辆或停点已变更，请核对后重新操作')
         return project, row, current, keys
 
-    def record(self, db, project, before, after):
+    def record(self, db, project, before, after, *, kind, detail):
         delta = changes(before, after)
         if delta['drivers'] or delta['pending']:
             db.execute(update(PlanEdit).where(PlanEdit.project_id==project.id, PlanEdit.account==self.actor[0],
                 PlanEdit.state=='undone').values(state='superseded'))
-            self.event(db, project, before, after, changed_keys(delta), delta, 'applied')
+            self.event(db, project, before, after, changed_keys(delta), kind, {**detail, **delta}, 'applied')
         else:
-            self.event(db, project, before, after, set())
+            self.event(db, project, before, after, set(), kind, detail)
 
-    def event(self, db, project, before, after, keys, delta=None, state=None):
-        db.add(PlanEdit(project_id=project.id, version=project.version, account=self.actor[0],
-                        before_solution=before['id'], after_solution=after['id'], resources=json.dumps(sorted(keys)),
-                        delta=json.dumps(delta) if delta else None, state=state,
-                        transition_version=project.version if state else None))
+    def event(self, db, project, before, after, keys, kind, delta=None, state='noop'):
+        return audit.record_event(db, project, self.actor[0], kind, before=before, after=after,
+                                  delta=delta, resources=keys, state=state, journal=True,
+                                  transition_version=project.version if state == 'applied' else None)
 
 
 def layouts(sol):
@@ -218,5 +219,6 @@ def navigate(db, command, sid, action, header):
         after = edits.complete(db, edits.append_version(db, row, snapshot, stored, plan))
         target.state = 'undone' if undo else 'applied'
         target.transition_version = project.version
-        command.event(db, project, before, after, keys)
+        command.event(db, project, before, after, keys, action,
+                      {'target_edit_id': target.id, 'sequence_changed': audit.route_order(before) != audit.route_order(after)})
         return after

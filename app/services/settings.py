@@ -1,6 +1,7 @@
 import json
 from sqlalchemy import select
 from app.errors import AppError
+from app.services import audit
 from app.models import Job, Driver, Solution
 from app.schemas import ProjectSettings
 from app.services.projects import get_project, claim_version, serialize
@@ -23,19 +24,22 @@ def unavailable(db, project):
     return bool(db.scalar(select(Driver.id).where(Driver.project_id == project.id, Driver.dispatch_status == 'DISPATCHED')) or db.scalar(select(Job.id).where(Job.project_id == project.id, Job.state.in_(['running', 'cancelling']))))
 
 
-def patch(db, pid, data, header):
+def patch(db, pid, data, header, *, actor="local"):
     project = get_project(db, pid)
     if unavailable(db, project):
         raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '设置不可更改：求解中或方案已派单')
-    values = ProjectSettings.model_validate({**json.loads(project.settings), **data}).model_dump()
+    original = json.loads(project.settings)
+    values = ProjectSettings.model_validate({**original, **data}).model_dump()
+    before = audit.capture(db, project)
     claim_version(db, pid, header)
     project.settings = json.dumps(values, ensure_ascii=False)
     project.export_prefix = values['export_prefix']
+    audit.record_input(db, project, actor, 'settings_edit', before, changes=audit.fields_changed(original, values))
     db.commit()
     return read(db, pid)
 
 
-def driver_patch(db, did, values, header):
+def driver_patch(db, did, values, header, *, actor="local"):
     from app.services import solution_edits as edits
     from app.services.manual_plan import recompute
 
@@ -108,31 +112,42 @@ def driver_patch(db, did, values, header):
                                  current['metrics']['solver_version'], retained=retained, matrix=matrix)
 
     with edits.transaction(db):
-        claim_version(db, pid, header)
         project = get_project(db, pid)
+        before = audit.capture(db, project)
+        claim_version(db, pid, header)
         if unavailable(db, project):
             raise AppError(409, 'SETTINGS_CANNOT_BE_CHANGED', '求解中或已派单，不能更改司机约束')
         if project.active_solution_id != sid:
             raise AppError(409, 'VERSION_CONFLICT', '方案已被其他窗口修改，请刷新后重试')
         driver = db.get(Driver, did)
+        if driver is None:
+            raise AppError(404, 'E_NOT_FOUND', '司机不存在')
+        old = serialize(driver)
         for key, value in values.items():
             setattr(driver, key, json.dumps(value or []) if key == 'breaks' else value)
         if plan is not None:
             saved.update({key: getattr(driver, key) for key in values})
             snapshot['project']['version'] = project.version
             edits.append_version(db, db.get(Solution, sid), snapshot, stored, plan)
+        audit.record_input(db, project, actor, 'driver_edit', before, driver_id=did,
+                           changes=audit.fields_changed(old, serialize(driver)))
         response = {'item': serialize(driver), 'version': project.version, 'project_id': pid}
     return response
 
 
-def lock(db, pid, ids, locked, header):
+def lock(db, pid, ids, locked, header, *, actor="local"):
     rows = list(db.scalars(select(Driver).where(Driver.project_id == pid)))
     chosen = set(ids) if ids else {d.id for d in rows}
     if chosen - {d.id for d in rows}:
         raise AppError(422, 'E_DRIVER_NOT_FOUND', '司机不属于此项目')
+    project = get_project(db, pid)
+    before = audit.capture(db, project)
+    previous = {d.id: d.locked for d in rows if d.id in chosen}
     claim_version(db, pid, header)
     for driver in rows:
         if driver.id in chosen:
             driver.locked = int(locked)
+    audit.record_input(db, project, actor, 'driver_lock', before,
+                       changes={d.id: {'locked': [previous[d.id], d.locked]} for d in rows if d.id in chosen})
     db.commit()
     return {'items': [serialize(d) for d in rows], 'version': get_project(db, pid).version, 'project_id': pid}
