@@ -146,6 +146,19 @@ function Workspace(){
 
   function onError(value:unknown){setError(value instanceof Error?value.message:String(value));if(value instanceof ApiError&&value.status===409&&['E_VERSION_CONFLICT','E_INPUT_CHANGED'].includes(value.code)){void refresh().catch(()=>{});setRefreshKey(k=>k+1);}}
 
+  const shadowProjectId=project?.city_code==='montreal' && project.id===route.project ? project.id : null;
+  const lastRecordedTrip=useRef<number|null>(null);
+  useEffect(()=>{
+    if(lastRecordedTrip.current===shadowProjectId)return;
+    lastRecordedTrip.current=shadowProjectId;
+    if(shadowProjectId==null)return;
+    void api(`/projects/${shadowProjectId}/shadow-observations`, 'POST', {kind:'trip_open'})
+      .catch(error=>{
+        if(lastRecordedTrip.current===shadowProjectId)lastRecordedTrip.current=null;
+        console.warn('Shadow trip capture failed', error);
+      });
+  },[shadowProjectId]);
+
   const open=(p:Project,upload?:boolean)=>{
     setProject(p);setLoadedId(p.id);setError('');
     const next:Route={project:p.id,view:upload?'upload':'plan'};

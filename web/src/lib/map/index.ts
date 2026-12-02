@@ -30,6 +30,7 @@ export interface MapView {
 export interface MapHooks {
   onStopHover?: (id: number | null) => void;
   onPolygon?: (points: GeoPoint[]) => void;
+  onPolygonSettled?: (points: GeoPoint[], hits: number[], selected: number[]) => void;
   onDrawingEnd?: () => void;
   onShape?: (vertices: number) => void;
   onView?: (view: MapView) => void;
@@ -266,6 +267,7 @@ export class MapAdapter {
       paint();
       handles();
       this.hooks.onPolygon?.(this.points);
+      this.hooks.onPolygonSettled?.(this.points, selected, [...mergeSelection(this.selectionAtDrawStart, selected, this.mode)]);
     };
     let editing: number | null = null;
     let initial: GeoPoint[] = [];
@@ -318,6 +320,10 @@ export class MapAdapter {
     const editUp=()=>{
       if(editing===null)return;
       if(editFrame){cancelAnimationFrame(editFrame);refreshEdit();}
+      if(this.hooks.onPolygonSettled){
+        const hits=selectPolygon(this.stops.filter(s=>!s.depot),this.points);
+        this.hooks.onPolygonSettled(this.points,hits,[...mergeSelection(this.selectionAtDrawStart,hits,this.mode)]);
+      }
       editing=null;
       this.map?.dragging.enable();
       swallowClick=true;

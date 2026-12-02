@@ -4,6 +4,7 @@ import type {Project} from '../types';
 import ViewState from '../components/ViewState';
 import {hrefFor} from '../lib/route';
 import {downloadFile} from '../lib/download';
+import {captureExportSnapshot} from '../lib/routeSnapshot';
 import './loading-sheet.css';
 
 type Format = {filename:string;columns:string[];rows:string[][];total:number};
@@ -31,7 +32,10 @@ export default function Export({project,onError}:{project:Project;onError:(e:unk
     try {
       const response = await downloadFile(url, fallbackFilename);
       const reviewId = response.headers.get('X-Dispatch-Engine-Review');
-      if (reviewId) setReviewLink(hrefFor({project: project.id, view: 'export', reviewId}));
+      if (reviewId) {
+        setReviewLink(hrefFor({project: project.id, view: 'export', reviewId}));
+        void captureExportSnapshot(project.id,reviewId);
+      }
     } catch (error) {
       onError(error);
     } finally {

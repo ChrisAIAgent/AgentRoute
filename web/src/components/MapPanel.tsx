@@ -4,6 +4,7 @@ import {MapAdapter, type StopMarker, type RouteLine} from '../lib/map';
 import {isStopVisible, type Hidden} from '../lib/visibility';
 import {driverColor} from '../lib/driverColors';
 import {roadOverlayLines} from '../lib/road';
+import {api} from '../api';
 import {readScene, saveScene} from '../lib/scene';
 import type {BrushMapPreview} from '../lib/routeBrush';
 import StopSearch from './StopSearch';
@@ -60,6 +61,17 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
   const [mapError, setMapError] = useState(false);
   const adapter = useRef<MapAdapter>();
   const zoomBrushMap = useCallback((event: WheelEvent) => adapter.current?.zoomAtPointer(event), []);
+  const shadowSelection = useRef<(polygon: {lat:number;lng:number}[], hits:number[], selected:number[])=>void>(()=>{});
+  shadowSelection.current = (polygon, hits, selected) => {
+    if (project.city_code !== 'montreal') return;
+    const view = readScene(project.id).view;
+    void api(`/projects/${project.id}/shadow-observations`, 'POST', {
+      kind: polygon.length ? 'selection_preview' : 'selection_clear',
+      polygon, hit_ids: hits, selected_ids: selected, solution_id: solution.id, version: solution.project_version,
+      center: view ? {lat:view.lat,lng:view.lng} : undefined, zoom:view?.zoom, basemap,
+    }).catch(error => console.warn('Shadow selection capture failed', error));
+  };
+  const lastPolygon = useRef(false);
   const brushZoomLevel = useCallback(() => adapter.current?.brushZoomLevel(), []);
   const panBrushMap = useCallback((dx: number, dy: number) => adapter.current?.panByPointer(dx, dy), []);
   const brushPoint = useCallback((event: MouseEvent) => adapter.current?.brushPoint(event), []);
@@ -190,7 +202,16 @@ export default memo(forwardRef<MapHandle, Props>(function MapPanel({project, sol
 
   useEffect(() => {
     const settings = JSON.parse(project.settings || '{}');
-    const map = new MapAdapter((ids, mode) => callback.current(ids, mode), {url:settings.map_provider === 'custom' ? settings.tile_url : undefined, attribution:settings.tile_attribution}, id=>markerCallback.current(id), {onStopHover:id=>hoverCallback.current(id), onDrawingEnd:()=>drawingCallback.current(false), onShape:setShape, onView:view=>saveScene(project.id, {view:{lat:view.center.lat, lng:view.center.lng, zoom:view.zoom}})});
+    const map = new MapAdapter((ids, mode) => callback.current(ids, mode), {url:settings.map_provider === 'custom' ? settings.tile_url : undefined, attribution:settings.tile_attribution}, id=>markerCallback.current(id), {onStopHover:id=>hoverCallback.current(id), onDrawingEnd:()=>drawingCallback.current(false), onShape:vertices=>{
+      setShape(vertices);
+      if (!vertices && lastPolygon.current) {
+        lastPolygon.current=false;
+        shadowSelection.current([],[],[]);
+      }
+    }, onPolygonSettled:(points,hits,selected)=>{
+      lastPolygon.current=true;
+      shadowSelection.current(points,hits,selected);
+    }, onView:view=>saveScene(project.id, {view:{lat:view.center.lat, lng:view.center.lng, zoom:view.zoom}})});
     const saved = readScene(project.id).view;
     fitted.current = saved != null;
     adapter.current = map;
